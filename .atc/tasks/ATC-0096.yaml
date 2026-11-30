@@ -17,3 +17,5 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-01: 「Open, README first」, README and README.zh-TW only; the docs entry pages wait.'
+- 'Owner 2026-12-01: Status CI paragraph 「直接刪除」, dropped rather than moved to docs/development/TESTING.md.'
+- 'Owner 2026-12-01: section order 「採用新順序」; prose keeps the base README''s 80-column wrap.'
