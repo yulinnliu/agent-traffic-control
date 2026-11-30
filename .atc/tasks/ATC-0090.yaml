@@ -1,0 +1,20 @@
+task_id: ATC-0090
+title: Coordinator skill additions and the project-state rule
+repository: yulinnliu/agent-traffic-control
+base_sha: b66a42fc7a7b5f85271d31579197e92ce467da55
+scope: '1. `atc-coordinator` § Clearances: a task opens only on the Owner''s word for that work, its authority quoting those words; opening the worktree and record stays standard procedure once the Owner has said so. Today the section lists the task record as no-question procedure, which contradicts practice in every project. 2. `atc-coordinator` Claude overlay: reviewers run as subagents in practice (Agent tool, model by role); a SHA''s first review is a fresh subagent, a fix-only re-review continues the same subagent; writers are sessions. Source: the Owner''s earlier ruling recorded in shared memory `feedback_reviews_run_as_subagents`. 3. `atc-review` reviewer steps: when the range is not documentation-only (as the root verifier and consumers classify it), the reviewer runs `atc test <ID> --candidate` even at `tests: none`, so `atc integrate` reuses that record instead of running the verifier (ATC-0088 waited for a full verifier run on a `.gitignore` change). 4. A workspace rule for where
+  project state lives: state in the project''s repo (`docs/STATUS.md`, plans, runbooks), project-only rules in its `AGENTS.md` or docs, a handoff such as `.agents/handoffs/CURRENT.md` holds only what the next holder needs, tool memory holds no project state and only cross-project rules. It goes into governance through `GOVERNANCE_CHANGES.md`, with a one-line pointer in `shared/skills/hami-handoff-reminder/references/handoff-document.md`. Each addition is the smallest text that states the rule in its one home; then `atc-maintain sync --root` and `validate`.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: b66a42fc7a7b5f85271d31579197e92ce467da55
+branch: claude+ATC-0090
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-11-30: 「開單」 for items 1-4 merged into one root task (item 5, EGM reviewer lenses and drift check, stays separate).'
+- 'Owner 2026-11-30: one coordinator per project; project state and project rules go back to each repo, shared memory keeps cross-project rules only (source of item 4).'
