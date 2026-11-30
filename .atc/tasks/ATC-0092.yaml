@@ -1,0 +1,18 @@
+task_id: ATC-0092
+title: Stall limit for --mutants and the CI --slow run
+repository: yulinnliu/agent-traffic-control
+base_sha: 6a4ada5009dba7344246c99c0759dbeba690e39d
+scope: 'ATC-0089 resolves the stall limit (`stages.resolve_stall`: `ATC_TEST_STALL_SECONDS`, host `test_stall_seconds`, default 600, `STALL_SECONDS_INVALID` on a bad value) and exports it (`stages.export_stall`) only on the `atc test ID` stage path. `atc test ID --mutants` (`testrun._pytest_command` -> `stall.seconds`) and the CI runner''s `--slow` (`ci.py`) skip both, so they ignore `test_stall_seconds` and silently fall back to 600 on a bad variable. Make both entry points resolve and validate the limit the same way, so `docs/TESTKIT.md` § Running and logging holds for every entry point; add tests for each. Amend `docs/releases/v0.13.0.md` (atc 0.13.0 / atc-testkit 0.19.0 are integrated but not tagged) so the notes describe the fixed behaviour; no new version.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 6a4ada5009dba7344246c99c0759dbeba690e39d
+branch: claude+ATC-0092
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-11-30: 「跟 release 無關的問題也是要修吧」, after the ATC-0091 review reported the gap; fix before tagging v0.13.0.'
