@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -117,3 +119,74 @@ def test_a_session_builds_each_key_once_and_copies_it(tmp_path: Path, tmp_path_f
     assert (built[0] / "a.txt").read_text(encoding="utf-8") == "a\n"
     with pytest.raises(FileExistsError):
         git_history.copied(tmp_path_factory, key, tmp_path / "two", build)
+
+
+def test_a_template_is_settled_in_each_of_its_git_directories(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                               env: dict[str, str]) -> None:
+    outside = tmp_path / "outside"
+    git_history.new_repository(outside, [Commit({"a.txt": "a\n"}, "base")], env=env)
+    built: list[Path] = []
+
+    def build(root: Path) -> None:
+        built.append(root)
+        git_history.new_repository(root, [Commit({"a.txt": "a\n"}, "base")], env=env)
+        git(root, env, "init", "-q", "--bare", "remote.git")
+        try:
+            (root / "linked").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            pass
+
+    target = tmp_path / "copy"
+    git_history.copied(tmp_path_factory, f"test-git-history-{tmp_path.name}", target, build)
+    assert sorted(git_history.git_directories(built[0])) == [built[0] / ".git", built[0] / "remote.git"]
+    for repo in (built[0], target, target / "remote.git"):
+        assert git(repo, env, "config", "maintenance.auto") == "false"
+    assert subprocess.run(["git", "-C", str(outside), "config", "maintenance.auto"], capture_output=True, env=env,
+                          check=False).returncode == 1
+
+
+def test_a_template_is_copied_only_after_git_maintenance_releases_its_lock(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, env: dict[str, str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[Path] = []
+
+    def build(root: Path) -> None:
+        built.append(root)
+        git_history.new_repository(root, [Commit({"a.txt": "a\n"}, "base")], env=env)
+        (root / ".git" / "objects" / "maintenance.lock").write_text("", encoding="utf-8")
+
+    waiting = threading.Event()
+    monkeypatch.setattr(git_history, "_pause", lambda: (waiting.set(), time.sleep(0.01)))
+    target = tmp_path / "copy"
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            git_history.copied(tmp_path_factory, f"test-git-history-{tmp_path.name}", target, build)
+        except BaseException as error:  # noqa: BLE001 - surfaced by the assertion below
+            errors.append(error)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    try:
+        assert waiting.wait(30)
+        assert worker.is_alive() and not target.exists()
+    finally:
+        (built[0] / ".git" / "objects" / "maintenance.lock").unlink()
+        worker.join(30)
+    assert not worker.is_alive() and errors == []
+    assert not (built[0] / ".git" / "objects" / "maintenance.lock").exists()
+    assert not (target / ".git" / "objects" / "maintenance.lock").exists()
+    assert (target / "a.txt").read_text(encoding="utf-8") == "a\n"
+
+
+def test_a_lock_that_stays_stops_the_copy_naming_it(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                    env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def build(root: Path) -> None:
+        git_history.new_repository(root, [Commit({"a.txt": "a\n"}, "base")], env=env)
+        (root / ".git" / "objects" / "maintenance.lock").write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(git_history, "SETTLE_LIMIT", 0.05)
+    with pytest.raises(RuntimeError, match=r"git maintenance still holds .*maintenance\.lock after 0\.05 s"):
+        git_history.copied(tmp_path_factory, f"test-git-history-{tmp_path.name}", tmp_path / "copy", build)
+    assert not (tmp_path / "copy").exists()

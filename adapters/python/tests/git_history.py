@@ -1,7 +1,8 @@
 """A test repository's history in one `git fast-import`, and a session's built repositories copied instead of rebuilt.
 
 Each git process costs about 30 ms on Windows, and building history one `add` and `commit` at a time was the largest
-share of the suite's time (docs/design/ATC-0071.md § 2.3, § 4.1).
+share of the suite's time (docs/design/ATC-0071.md § 2.3, § 4.1). A built repository is copied only once no git
+process writes into it, and neither it nor a copy runs auto maintenance (docs/design/ATC-0093.md).
 """
 from __future__ import annotations
 
@@ -20,6 +21,9 @@ T = TypeVar("T")
 IDENTITY = ("t", "t@example.com")
 # A built repository per pytest session and key, with what its builder returned.
 _BUILT: dict[tuple[str, str], tuple[Path, object]] = {}
+# How long ``settle`` waits for a detached git maintenance to release its lock, and how often it looks.
+SETTLE_LIMIT = 60.0
+SETTLE_POLL = 0.01
 
 
 @dataclass(frozen=True)
@@ -103,14 +107,56 @@ def new_repository(root: Path, commits: Sequence[Commit], *, branch: str = "main
     return shas
 
 
+def git_directories(root: Path) -> list[Path]:
+    """Each git directory at or under ``root``: one holding a ``HEAD`` file, a ``config`` file and an ``objects``
+    directory. The walk follows no symlink or junction and stays out of a found directory's ``objects``."""
+    found = []
+    for directory, names, _files in os.walk(root):
+        here = Path(directory)
+        names[:] = [name for name in names
+                    if not (here / name).is_symlink() and not os.path.isjunction(here / name)]
+        if (here / "HEAD").is_file() and (here / "config").is_file() and (here / "objects").is_dir():
+            found.append(here)
+            names[:] = [name for name in names if name != "objects"]
+    return found
+
+
+def _pause() -> None:
+    time.sleep(SETTLE_POLL)
+
+
+def settle(root: Path) -> None:
+    """Each git directory under ``root`` with auto maintenance off, after any detached `git maintenance run --auto`
+    a build's command started has released ``objects/maintenance.lock`` (docs/design/ATC-0093.md § 1, § 2)."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    for gitdir in git_directories(root):
+        subprocess.run(["git", "config", "--file", str(gitdir / "config"), "maintenance.auto", "false"],
+                       capture_output=True, env=env, check=True)
+        lock = gitdir / "objects" / "maintenance.lock"
+        deadline = time.monotonic() + SETTLE_LIMIT
+        while True:
+            try:
+                os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                break
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(f"git maintenance still holds {lock} after {SETTLE_LIMIT} s") from None
+                _pause()
+        lock.unlink()
+
+
 def copied(factory: pytest.TempPathFactory, key: str, target: Path, build: Callable[[Path], T]) -> T:
     """``target`` as a copy of the directory ``build`` filled once in this session for ``key``; what ``build``
-    returned. ``target`` must not exist; nothing in the copy may name the built directory's path."""
+    returned. ``target`` must not exist; nothing in the copy may name the built directory's path. The built
+    directory is ``settle``d before its first copy, so no git process writes into it or a copy runs auto
+    maintenance."""
     session = (str(factory.getbasetemp()), key)
     if session not in _BUILT:
         source = factory.mktemp("git-template") / "built"
         source.mkdir()
-        _BUILT[session] = (source, build(source))
+        value = build(source)
+        settle(source)
+        _BUILT[session] = (source, value)
     source, value = _BUILT[session]
     shutil.copytree(source, target, symlinks=True)
     return value  # type: ignore[return-value]
