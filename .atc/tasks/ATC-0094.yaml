@@ -18,3 +18,5 @@ authority:
 decisions:
 - 'Owner 2026-12-01 (relayed by Hami-Coordinator, confirmed to ATC-Owner): 「交給 ATC testkit」, not per-project conftest.'
 - 'Owner 2026-12-01: 「開單，含口徑評估」.'
+- 'Owner 2026-12-01 「都照建議」 (design review): worker memory measure option A, no measure change; docs/TESTKIT.md says the committed record overstates the RAM need of private memory only; revisit when a run after the default lands fails with MemoryError or commit exhaustion.'
+- 'Owner 2026-12-01 「都照建議」 (design review): the hami-quant numeric and time comparison is not in this task; it goes to hami-quant''s testkit-upgrade task. This replaces scope item 3.'
