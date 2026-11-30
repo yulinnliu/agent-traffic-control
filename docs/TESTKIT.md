@@ -420,10 +420,12 @@ The output rule every `atc` command follows is governance `GIT_WORKFLOW.md`
   seconds; 0 turns the watchdog and the faulthandler option off. A value is 0
   or an integer from 60 to 86400. A bad variable stops the entry point with
   `STALL_SECONDS_INVALID`, a bad key with `ATC_CONFIG_INVALID` (exit 9,
-  before any check). The entry point (the verifier, the gate, the CI runner,
-  `atc test ID`) resolves it once and exports it as `ATC_TEST_STALL_SECONDS`
-  to every process it starts, so a nested run uses the outer value;
-  `atc integrate` passes its own environment to the verifier.
+  before any check). The entry point (the verifier, the gate, the CI
+  runner's `--stages` and `--slow`, `atc test ID` and
+  `atc test ID --mutants`) resolves it once and exports it as
+  `ATC_TEST_STALL_SECONDS` to every process it starts, so a nested run uses
+  the outer value; `atc integrate` passes its own environment to the
+  verifier.
 - A stuck pytest test is ended between `S` and `1.5 S` after it starts: the
   dump at `S/2` is output. A single test that is silent for more than
   `1.5 S` while no other worker prints, in the serial stage or as a parallel
@@ -433,8 +435,8 @@ The output rule every `atc` command follows is governance `GIT_WORKFLOW.md`
   is output too, so a run hanging there is ended by the CI job's own
   timeout, its stacks already in the log.
 - `atc test ID --mutants` keeps its own 900-second limit per mutant, where a
-  hang is `INCONCLUSIVE`; its pytest runs carry the faulthandler option,
-  whose dump stays in their captured output.
+  hang is `INCONCLUSIVE`, and no watchdog; its pytest runs carry the
+  faulthandler option at `S/2`, whose dump stays in their captured output.
 
 ## Stage times
 

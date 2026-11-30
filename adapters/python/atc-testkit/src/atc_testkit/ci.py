@@ -170,6 +170,11 @@ def main(args: Sequence[str] | None = None, *, context: Context | None = None, h
             rest = rest[2:]
         return run_all_stages(rest, workers)
     if arguments[:1] == ["--slow"]:
+        try:
+            stages.export_stall()
+        except locations.Refusal as refusal:
+            print(f"{refusal.token} {refusal.detail}", file=sys.stderr, flush=True)
+            return refusal.code
         slow = Stage(stages.SLOW.name, stages.SLOW.marker, config.ignored_paths(Path.cwd()))
         saved = os.environ.get(desktop_guard.GUARD_VARIABLE)
         os.environ.setdefault(desktop_guard.GUARD_VARIABLE, "0")

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from atc_testkit import ci, python_toolchain, stages
+from atc_testkit import ci, python_toolchain, stages, stall
 
 CONFTEST = 'pytest_plugins = ("atc_testkit.plugin",)\n'
 # A worker counted at 1 MiB: the runner a test starts sizes its workers without the host's free memory.
@@ -226,9 +226,37 @@ def test_the_slow_invocation_starts_no_private_desktop(project: Path, monkeypatc
 def test_the_slow_invocation_turns_the_desktop_guard_off_unless_set(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from atc_testkit import desktop_guard
     monkeypatch.chdir(project)
+    monkeypatch.setenv(stall.VARIABLE, "600")  # the run's export is restored with it
     seen = []
     monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: seen.append(os.environ.get(desktop_guard.GUARD_VARIABLE)) or 0)
     monkeypatch.delenv(desktop_guard.GUARD_VARIABLE, raising=False)
     assert ci.main(["--slow"]) == 0 and desktop_guard.GUARD_VARIABLE not in os.environ
     monkeypatch.setenv(desktop_guard.GUARD_VARIABLE, "1")
     assert ci.main(["--slow"]) == 0 and seen == ["0", "1"]
+
+
+@pytest.mark.unit
+def test_the_slow_invocation_takes_the_host_limit_and_exports_it(project: Path, tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(project)
+    config = tmp_path / "config.toml"
+    config.write_text("test_stall_seconds = 120\n", encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: config)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setenv(stall.VARIABLE, "600")
+    monkeypatch.delenv(stall.VARIABLE)  # unset for the run, removed again after it
+    seen = []
+    monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: seen.append(args) or 0)
+    assert ci.main(["--slow"]) == 0
+    assert "faulthandler_timeout=60" in seen[0] and os.environ[stall.VARIABLE] == "120"
+
+
+@pytest.mark.unit
+def test_the_slow_invocation_refuses_a_bad_limit_before_pytest(project: Path, monkeypatch: pytest.MonkeyPatch,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.chdir(project)
+    monkeypatch.setenv(stall.VARIABLE, "59")
+    seen = []
+    monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: seen.append(args) or 0)
+    assert ci.main(["--slow"]) == stall.INVALID_EXIT == 9
+    assert capsys.readouterr().err.startswith(f"{stall.INVALID} {stall.VARIABLE}='59'") and seen == []

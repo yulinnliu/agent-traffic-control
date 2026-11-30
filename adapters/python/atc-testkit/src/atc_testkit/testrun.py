@@ -644,8 +644,8 @@ def _mutants(argv: Sequence[str], environ: MutableMapping[str, str] | None,
         epilog="Exit: 0 when every mutant ran and was killed and every file is restored; 1 for a survivor (named\n"
                "on the last line), a red baseline, an aborted run or a restore mismatch; 9 for a refusal before the\n"
                "baseline (MUTANTS_RUNNING while another run holds the scratch, TREE_NOT_PRISTINE for a file left\n"
-               "mutated), 8 for an import-guard refusal; 124 when the wait for host workers passes 900 seconds,\n"
-               "130 when that wait is interrupted.\n"
+               "mutated, STALL_SECONDS_INVALID for a bad ATC_TEST_STALL_SECONDS), 8 for an import-guard refusal; 124\n"
+               "when the wait for host workers passes 900 seconds, 130 when that wait is interrupted.\n"
                "See: docs/TESTKIT.md § Commands")
     parser.add_argument("scratch", metavar="NAME", help="scratch name; NAME/tree holds the export of SHA")
     parser.add_argument("sha", metavar="SHA",
@@ -675,6 +675,7 @@ def _mutants(argv: Sequence[str], environ: MutableMapping[str, str] | None,
     args = parser.parse_args(argv)
     environ = os.environ if environ is None else environ
     check_task(args.task)
+    stages.export_stall(environ)
     worktree = os.path.abspath(args.worktree)
     verify_commit(worktree, args.sha)
     commit = (_git_lines(worktree, "rev-parse", f"{args.sha}^{{commit}}") or [args.sha])[0]

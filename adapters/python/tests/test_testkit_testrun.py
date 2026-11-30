@@ -13,8 +13,8 @@ from pathlib import Path
 import pytest
 
 import atc_testkit
-from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, python_toolchain, scratch, testrun,
-                         workers)
+from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, python_toolchain, scratch, stages, stall,
+                         testrun, workers)
 from atc_testkit.locations import Refusal
 
 TASK = "ATC-0044"
@@ -723,6 +723,39 @@ def test_a_second_run_on_a_held_scratch_is_refused_at_once(export: Export, tmp_p
     assert "BASELINE" not in run.stdout and not (export.place / "lines").exists()
     assert not (export.place / testrun.BASELINE_RECORD).exists()
     assert scratch.mutants_running(export.place) is None
+
+
+@pytest.mark.unit
+def test_a_mutant_run_refuses_a_bad_stall_limit_before_any_check(tmp_path: Path) -> None:
+    with pytest.raises(Refusal) as refused:
+        testrun.mutants(["m", "0" * 40, str(tmp_path / "absent"), str(tmp_path / "absent.json"), "--task", TASK,
+                         "--tests", "tests"], {stall.VARIABLE: "59"})
+    assert (refused.value.token, refused.value.code) == (stall.INVALID, 9)
+
+
+@pytest.mark.unit
+def test_a_mutant_run_exports_the_host_limit_to_its_pytest_runs(tree: Path, tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("test_stall_seconds = 120\n", encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: config)
+
+    class Stop(Exception):
+        pass
+
+    def stop(_worktree: str, _sha: str) -> None:
+        raise Stop
+
+    monkeypatch.setattr(testrun, "verify_commit", stop)
+    environ: dict[str, str] = {}
+    with pytest.raises(Stop):
+        testrun.mutants(["m", "0" * 40, str(tree), str(tmp_path / "absent.json"), "--task", TASK,
+                         "--tests", "tests"], environ)
+    assert environ == {stall.VARIABLE: "120"}
+    place = tmp_path / "place"
+    child = testrun.child_environment(tree, place, environ)
+    command = testrun._pytest_command(sys.executable, tree, place, child, False, ["tests"], xdist=False)
+    assert "faulthandler_timeout=60" in command
 
 
 @pytest.mark.integration
