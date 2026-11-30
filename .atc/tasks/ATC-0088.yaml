@@ -1,0 +1,19 @@
+task_id: ATC-0088
+title: Add the Python.gitignore template's main entries to the root .gitignore
+repository: yulinnliu/agent-traffic-control
+base_sha: 5ba0fb7cbe577ba9cc9d820d0eb180fd2f7bcafd
+scope: 'The workspace root `.gitignore` gains the main entries of GitHub''s Python.gitignore template that it lacks: `*.py[cod]`, `.env`, `venv/`, `.mypy_cache/`, `build/`, `dist/`, `*.egg-info/`, `.coverage`, `htmlcov/`, `.tox/`, `.ipynb_checkpoints`. `git ls-files -ci --exclude-standard` stays empty.'
+tests: none
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 5ba0fb7cbe577ba9cc9d820d0eb180fd2f7bcafd
+branch: claude+ATC-0088
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-11-30: 「開單」 for the root .gitignore Python entries (relayed request from the ria coordinator, RIA-0134 is the ria counterpart).'
+- 'Owner 2026-11-30: tests: none, text-only change to .gitignore; the reviewer reads the diff and checks `git ls-files -ci --exclude-standard` is empty.'
