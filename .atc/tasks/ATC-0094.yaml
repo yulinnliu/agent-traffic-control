@@ -1,0 +1,20 @@
+task_id: ATC-0094
+title: Single-thread BLAS in the testkit stage environment, and the worker memory measure
+repository: yulinnliu/agent-traffic-control
+base_sha: dceb8067646463e59f328ecd755a7a656d9b75e5
+scope: '1. atc-testkit sets `OPENBLAS_NUM_THREADS=1` by default in the environment of every stage it runs (and the Python children those stages start), unless the caller already set it. Evidence from hami-quant HQ-0044 (`docs/design/HQ-0044.md` in hami-quant): numpy 2.5.2''s bundled OpenBLAS starts 23 threads on this 24-CPU host, each committing 32 MiB (~0.75 GiB per importing process, working set near 0); with `=1` a bare `import numpy` commits 30 MiB instead of 769 MiB, and three t13_v1 test files on one worker went from peak commit 1453 MiB / 206 s to 715 MiB / 152 s, 75 passed. Decide in the design whether sibling variables (`OMP_NUM_THREADS`, `MKL_NUM_THREADS`, others) belong with it, from evidence, and document the default in `docs/TESTKIT.md`. 2. Evaluate the worker memory measure: on Windows `workers.py` records the stage Job''s `PeakJobMemoryUsed` (committed peak) divided by workers, while the memory cap divides physical available memory, so commit that never touches RAM is counted
+  per worker (hami-quant records 2.3-3.1 GiB/worker). The design states whether the two should share one measure and which, with evidence; changing it is in scope only if the Owner agrees at the design review. 3. The candidate run checks whether single-thread BLAS changes any numeric test result or time. The hami-quant product''s long-running processes are out of scope (hami-quant''s own task).'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: dceb8067646463e59f328ecd755a7a656d9b75e5
+branch: claude+ATC-0094
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01 (relayed by Hami-Coordinator, confirmed to ATC-Owner): 「交給 ATC testkit」, not per-project conftest.'
+- 'Owner 2026-12-01: 「開單，含口徑評估」.'
