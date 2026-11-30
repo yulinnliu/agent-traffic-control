@@ -1,0 +1,20 @@
+task_id: ATC-0089
+title: Report a stalled verifier stage and stop it instead of waiting for the timeout
+repository: yulinnliu/agent-traffic-control
+base_sha: 7692b418d6537af2772fb7c784d1a4e3c137576e
+scope: 'A test stage the testkit runs (the integration verifier''s stages, `atc test --candidate`, `atc test <ID>`) that hangs today prints nothing new until the run''s timeout (1800 s at the root), so the Owner cannot see why. Reported case: hami-quant HQ-0040 under atc 0.12.0, the parallel stage stopped at [99%], both xdist workers at 0 % CPU; the cause (a Tk test''s after() callback raised TclError, a modal dialog never closed) was only at the end of `~/.atc/tmp/systmp/<run>/pytest-parallel.log`; the candidate log and the terminal showed only 99 %. 1. At the start of verification, the STEP line (or the line after it) names each stage''s own log path, not only the candidate log. 2. Pytest stages run with pytest''s built-in `faulthandler_timeout`, so a test stuck past it dumps every thread''s stack into the stage log. 3. Stall: when a stage writes no new output for a stall limit (default 10 minutes, configurable like the other host settings), print one `STALL` line to the terminal and the
+  candidate log: the stage, how long it has been silent, the worker pids, the stage log path, then the last lines of that log. Then end that stage''s process tree and fail the run with a STALL result whose hint names the log, instead of waiting for the timeout. 4. Shared host: when the host worker budget grants fewer workers than requested because another run holds tokens, print one line naming the grant, the request and the run holding the rest. The design step (atc-review "Writer: the design step") comes first: where the watchdog lives (stage runner `stages.run_logged`, verifier), the stall default and setting name, the result token and its place in `shared/conformance/` and docs, how worker pids are found on Windows and POSIX, and what CI does.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 7692b418d6537af2772fb7c784d1a4e3c137576e
+branch: claude+ATC-0089
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-11-30: 「開單」 for the verifier stall report, relayed from Hami-Coordinator (HQ-0040 hang).'
+- 'Owner 2026-11-30: on a stall, print and stop (「印出並停掉」): print STALL with the stage log''s last lines, end the stage and refuse with the STALL reason, without waiting for the timeout.'
