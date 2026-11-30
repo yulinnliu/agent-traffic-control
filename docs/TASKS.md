@@ -54,7 +54,7 @@ may fail a task whose diff exceeds its level. CI after the push still runs.
 
 | Level | Means |
 | --- | --- |
-| `none` | text-only changes; the reviewer reads the diff, and the record carries an Owner decision line saying so |
+| `none` | text-only changes; the reviewer reads the diff and runs the candidate where `VERIFICATION.md` § Test levels calls for it, and the record carries an Owner decision line saying so |
 | `standard` | the writer runs `atc test ID`; the reviewer runs `atc test ID --lint --sha SHA` and `atc test ID --candidate` |
 | `strict` | changes to guards (refusal, deletion, authority, safety boundary, data integrity): `standard` plus `atc test ID --mutants FILE`, written and run by the reviewer from the guard list in the writer's step report |
 
