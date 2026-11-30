@@ -240,10 +240,10 @@ with the evidence. `GLOSSARY.md` defines the terms the rules use.
 
 ## Status
 
-Governance, policies, schemas, skills, conformance fixtures and the Python
-reference implementation are in place. The Release badge above shows the
-current version; `docs/development/RELEASING.md` says how a release is
-validated and published.
+Version 0.13.0, the version the Python adapter carries. Governance, policies,
+schemas, skills, conformance fixtures and the Python reference implementation
+are in place. `docs/development/RELEASING.md` says how a release is validated
+and published.
 
 ## License
 

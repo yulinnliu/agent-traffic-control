@@ -220,9 +220,9 @@ git metadata。工具只是照著這些規則做事的實作，隨時可以換�
 
 ## 狀態
 
+目前版本是 0.13.0，也就是 Python adapter 的版號。
 governance、policy、schema、skill、conformance fixture 和 Python 參考實作都
-已經到位。目前版本見上方的 Release badge；release 怎麼驗證和發布，寫在
-`docs/development/RELEASING.md`。
+已經到位。release 怎麼驗證和發布，寫在 `docs/development/RELEASING.md`。
 
 ## 授權
 
