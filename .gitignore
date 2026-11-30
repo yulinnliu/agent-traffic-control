@@ -20,6 +20,19 @@
 .pytest_cache/
 __pycache__/
 **/tests/.tmp*/
+
+# Python build output, environments and tool caches (GitHub Python.gitignore)
+*.py[cod]
+build/
+dist/
+*.egg-info/
+.env
+venv/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.ipynb_checkpoints
 # Stage logs of the testkit's runner and gate.
 /adapters/python/.tmp/
 
