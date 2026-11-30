@@ -40,6 +40,14 @@ raise SystemExit(ci.main(context=context, hints=hints, init=lambda: print("OWN_I
 """
 
 
+@pytest.fixture(autouse=True)
+def _restore_thread_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``ci.main`` sets the BLAS default in ``os.environ``; each in-process call's value is removed after the test."""
+    for name in ("OPENBLAS_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS"):
+        monkeypatch.setenv(name, "1")
+        monkeypatch.delenv(name)
+
+
 @pytest.fixture()
 def project(tmp_path: Path) -> Path:
     root = tmp_path / "project"
@@ -233,6 +241,36 @@ def test_the_slow_invocation_turns_the_desktop_guard_off_unless_set(project: Pat
     assert ci.main(["--slow"]) == 0 and desktop_guard.GUARD_VARIABLE not in os.environ
     monkeypatch.setenv(desktop_guard.GUARD_VARIABLE, "1")
     assert ci.main(["--slow"]) == 0 and seen == ["0", "1"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("form", [["--slow"], []])
+def test_the_in_process_forms_run_pytest_with_single_thread_openblas(project: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                     form: list[str]) -> None:
+    monkeypatch.chdir(project)
+    monkeypatch.setenv(stall.VARIABLE, "600")
+    seen = []
+    monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: seen.append(os.environ.get("OPENBLAS_NUM_THREADS")) or 0)
+    assert ci.main(form) == 0
+    monkeypatch.setenv("OMP_NUM_THREADS", "3")
+    monkeypatch.delenv("OPENBLAS_NUM_THREADS")
+    assert ci.main(form) == 0 and seen == ["1", None]
+
+
+@pytest.mark.unit
+def test_every_stage_of_the_stages_form_gets_single_thread_openblas(project: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("CI", "1")
+    monkeypatch.setenv(stall.VARIABLE, "600")
+    seen = []
+
+    def run_stages(*_args, stage_list, env_for, **_options):
+        seen.extend(env_for(stage).get("OPENBLAS_NUM_THREADS") for stage in stage_list)
+        return stages.Outcome()
+    monkeypatch.setattr(stages, "run_stages", run_stages)
+    assert ci.main(["--stages"]) == 0
+    assert seen == ["1"] * len(stages.STAGE_ORDER)
 
 
 @pytest.mark.unit

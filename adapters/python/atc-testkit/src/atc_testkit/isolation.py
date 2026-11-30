@@ -16,6 +16,19 @@ WORK_NAME = re.compile(r"w[0-9a-f]{6}")
 GITCONFIG = "[user]\n\tname = ATC Test\n\temail = atc-test@example.invalid\n[core]\n\tlongpaths = true\n"
 CHILD_ENCODING = ("PYTHONIOENCODING", "utf-8")  # docs/TESTKIT.md § Isolated environment
 XDG_VARIABLES = ("XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME")
+BLAS_THREADS = ("OPENBLAS_NUM_THREADS", "1")  # docs/TESTKIT.md § Isolated environment
+BLAS_THREAD_VARIABLES = ("OPENBLAS_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS")
+
+
+def default_blas_threads(environ: MutableMapping[str, str]) -> None:
+    """Set ``OPENBLAS_NUM_THREADS=1`` in ``environ`` unless it gives a value to one of the variables OpenBLAS reads
+    for its thread count; names compare case-insensitively on Windows."""
+    fold = str.upper if os.name == "nt" else str
+    named = {fold(name) for name, value in environ.items() if value}
+    if not named & {fold(name) for name in BLAS_THREAD_VARIABLES}:
+        for name in [name for name in environ if fold(name) == fold(BLAS_THREADS[0])]:
+            del environ[name]
+        environ[BLAS_THREADS[0]] = BLAS_THREADS[1]
 
 
 def drop_hami_variables(environ: MutableMapping[str, str]) -> None:
@@ -84,6 +97,7 @@ class IsolatedRun:
         env.update({name: str(path) for name, path in pointed.items()})
         env.update(locations.cache_directories(self.caller))
         env[CHILD_ENCODING[0]] = CHILD_ENCODING[1]
+        default_blas_threads(env)
         return env
 
     def run_options(self, stage: str) -> list[str]:

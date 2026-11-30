@@ -99,3 +99,30 @@ def test_the_bound_of_a_working_directory_is_fifty_six_characters(atc_tmp: Path)
 def test_every_child_writes_utf8_whatever_the_caller_set(tmp_path: Path) -> None:
     run = isolation.IsolatedRun(tmp_path, environ={"PYTHONIOENCODING": "utf-8:surrogateescape", "PATH": "p"})
     assert run.environment("parallel")["PYTHONIOENCODING"] == "utf-8"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("stage", ["parallel", "serial", "static"])
+def test_every_child_gets_single_thread_openblas_when_the_caller_sets_no_thread_count(tmp_path: Path,
+                                                                                    stage: str) -> None:
+    env = run_of(tmp_path, caller(OPENBLAS_NUM_THREADS="", KEEP="v")).environment(stage)
+    assert env["OPENBLAS_NUM_THREADS"] == "1"
+    assert [name for name in env if name.upper() == "OPENBLAS_NUM_THREADS"] == ["OPENBLAS_NUM_THREADS"]
+    assert not {"GOTO_NUM_THREADS", "OMP_NUM_THREADS"} & {name.upper() for name in env}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("name, value", [("OPENBLAS_NUM_THREADS", "4"), ("GOTO_NUM_THREADS", "2"),
+                                         ("OMP_NUM_THREADS", "3")])
+def test_a_thread_count_the_caller_gives_openblas_stays_its_own(tmp_path: Path, name: str, value: str) -> None:
+    env = run_of(tmp_path, caller(**{name: value})).environment("parallel")
+    assert env[name] == value
+    assert name == "OPENBLAS_NUM_THREADS" or "OPENBLAS_NUM_THREADS" not in env
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(os.name != "nt", reason="Windows names compare case-insensitively")
+def test_a_lower_case_thread_count_counts_as_the_callers_on_windows(tmp_path: Path) -> None:
+    env = run_of(tmp_path, caller(openblas_num_threads="2")).environment("parallel")
+    assert [(name, value) for name, value in env.items() if name.upper() == "OPENBLAS_NUM_THREADS"] == [
+        ("openblas_num_threads", "2")]

@@ -98,7 +98,7 @@ from pathlib import Path
 
 def test_environment():
     names = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME", "UV_CACHE_DIR",
-             "UV_PYTHON_INSTALL_DIR", "RUFF_CACHE_DIR", "PRE_COMMIT_HOME", "PYTHONIOENCODING", "GIT_X", "SOME_API_KEY", "MY_CRED",
+             "UV_PYTHON_INSTALL_DIR", "RUFF_CACHE_DIR", "PRE_COMMIT_HOME", "PYTHONIOENCODING", "OPENBLAS_NUM_THREADS", "GIT_X", "SOME_API_KEY", "MY_CRED",
              "QUANT_DATA_ROOT"]
     seen = {name: os.environ.get(name) for name in names}
     seen["gitconfig"] = (Path(os.environ["HOME"]) / ".gitconfig").is_file()
@@ -107,8 +107,10 @@ def test_environment():
 
 
 @pytest.mark.integration
-def test_a_runs_tests_get_the_verifiers_environment_with_the_scratch_as_working_directory(tree: Path,
-                                                                                         atc_tmp: Path) -> None:
+def test_a_runs_tests_get_the_verifiers_environment_with_the_scratch_as_working_directory(
+        tree: Path, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("OPENBLAS_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS"):
+        monkeypatch.delenv(name, raising=False)
     (tree / "pyproject.toml").write_text('[tool.atc-testkit]\ncredential_variables = ["MY_CRED"]\n', encoding="utf-8")
     (tree / "tests/test_environment.py").write_text(ENVIRONMENT_TEST, encoding="utf-8")
     run = run_tests(tree, "s", sys.executable, "-s", "-n", "0", "tests/test_environment.py", GIT_X="1",
@@ -122,7 +124,7 @@ def test_a_runs_tests_get_the_verifiers_environment_with_the_scratch_as_working_
     assert seen == {"HOME": str(place / "home"), "USERPROFILE": str(place / "home"),
                     "APPDATA": reference["APPDATA"], "LOCALAPPDATA": reference["LOCALAPPDATA"],
                     "XDG_CACHE_HOME": reference["XDG_CACHE_HOME"], **caches, "PYTHONIOENCODING": "utf-8",
-                    "GIT_X": None, "SOME_API_KEY": None, "MY_CRED": None, "QUANT_DATA_ROOT": str(place / "qdr"),
+                    "OPENBLAS_NUM_THREADS": "1", "GIT_X": None, "SOME_API_KEY": None, "MY_CRED": None, "QUANT_DATA_ROOT": str(place / "qdr"),
                     "gitconfig": True}
 
 

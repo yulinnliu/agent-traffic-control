@@ -283,7 +283,11 @@ set) use no pool.
   workers, elsewhere the largest child's peak resident size. The file keeps
   the last 10 values; the memory ceiling counts a worker at their largest
   times 1.25, at least 128 MiB, unless the project declares
-  `worker_memory_mib` (§ Stages).
+  `worker_memory_mib` (§ Stages). The Windows value is committed memory,
+  which the memory ceiling counts against available physical memory: for
+  private memory it is an upper bound of the RAM a worker uses, so memory
+  committed and never written makes the ceiling grant fewer workers.
+  File-mapped pages use RAM without commit; they are reclaimable.
 - On Windows `atc doctor -v` reports the physical memory available and the
   kernel nonpaged pool: `READY memory: 17.4 of 31.8 GiB available; kernel
   nonpaged pool 1.0 GiB`. A nonpaged pool above `max(4 GiB, physical
@@ -345,6 +349,14 @@ environment built from the caller's by these rules:
   child writes UTF-8 to its pipes and files; output read back is decoded
   as UTF-8 with replacement. `atc` sets the same value for every child it
   starts.
+- Set unless the caller gives a value to `OPENBLAS_NUM_THREADS`,
+  `GOTO_NUM_THREADS` or `OMP_NUM_THREADS`, the variables OpenBLAS reads for
+  its thread count: `OPENBLAS_NUM_THREADS=1`. The OpenBLAS that numpy and
+  scipy each bundle starts a thread per logical CPU when it loads, each
+  committing a buffer (about 0.75 GiB per copy on a 24-CPU host), and the
+  pools of parallel workers oversubscribe the CPUs. A project whose tests
+  want threaded BLAS sets one of the three in the caller's environment.
+  Python children inherit the value.
 - Written into the directory `HOME` and `USERPROFILE` name: a `.gitconfig`
   with a test identity (`user.name`, `user.email`) and
   `core.longpaths=true`. Git finds it through the profile, so it also holds
@@ -956,6 +968,12 @@ characters of the report. At interpreter shutdown it lists the non-daemon
 threads still alive. A project may add fields to the context line and hints
 to the summary, and may name one initialization function, which the runner
 calls before pytest starts, for preparation only that project needs.
+
+The runner gives its own process the BLAS thread default of § Isolated
+environment before anything else, so its pytest and every stage it starts
+get it. OpenBLAS reads the variable when it loads: a project's own runner
+script that imports numpy or scipy, directly or through its modules, before
+it calls the runner's `main` gets no default.
 
 ## Commands
 
