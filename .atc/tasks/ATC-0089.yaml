@@ -18,3 +18,6 @@ authority:
 decisions:
 - 'Owner 2026-11-30: 「開單」 for the verifier stall report, relayed from Hami-Coordinator (HQ-0040 hang).'
 - 'Owner 2026-11-30: on a stall, print and stop (「印出並停掉」): print STALL with the stage log''s last lines, end the stage and refuse with the STALL reason, without waiting for the timeout.'
+- 'Owner 2026-11-30 D1: stall limit 600 s, faulthandler at 300 s'
+- 'Owner 2026-11-30 D2: CI on with the same default'
+- 'Owner 2026-11-30 D3: atc integrate on STALL refuses with VERIFICATION_FAILED'
