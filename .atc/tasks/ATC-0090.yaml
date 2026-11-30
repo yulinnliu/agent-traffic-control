@@ -18,3 +18,4 @@ authority:
 decisions:
 - 'Owner 2026-11-30: 「開單」 for items 1-4 merged into one root task (item 5, EGM reviewer lenses and drift check, stays separate).'
 - 'Owner 2026-11-30: one coordinator per project; project state and project rules go back to each repo, shared memory keeps cross-project rules only (source of item 4).'
+- 'Owner 2026-11-30: item 3 also amends governance VERIFICATION.md § Test levels (none: the reviewer reads the diff and runs only the candidate a range outside documentation-only needs), routed with item 4 through GOVERNANCE_CHANGES.md'
