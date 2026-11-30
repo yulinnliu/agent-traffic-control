@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from . import config, scratch
+from . import config, scratch, stall
 from .evidence import Stage
 from .locations import Refusal
 
@@ -78,6 +78,13 @@ def pytest_arguments(*, quiet: bool = True, select: str | None = None, workers: 
     return arguments
 
 
+def stall_options(limit: float) -> list[str]:
+    """``-o faulthandler_timeout=<limit/2>``, so a test stuck past half the stall limit dumps every thread's stack
+    into the log before the stall ends it; nothing when the watchdog is off (docs/TESTKIT.md § Stages)."""
+    seconds = stall.faulthandler_seconds(limit)
+    return ["-o", f"faulthandler_timeout={seconds}"] if seconds else []
+
+
 def ini_options(root: Path) -> dict:
     """``[tool.pytest.ini_options]`` of the tree at ``root``."""
     options = config.read_pyproject(root).get("tool", {}).get("pytest", {}).get("ini_options", {})
@@ -117,6 +124,9 @@ class PythonToolchain:
 
     def run_options(self, basetemp: Path, cache_dir: Path) -> list[str]:
         return pytest_arguments(quiet=False, xdist=False, basetemp=basetemp, cache_dir=cache_dir)
+
+    def stall_options(self, limit: float) -> list[str]:
+        return stall_options(limit)
 
     def collect_command(self, options: Sequence[str]) -> list[str]:
         return [sys.executable, "-m", "pytest", *pytest_arguments(collect_only=True), *options]

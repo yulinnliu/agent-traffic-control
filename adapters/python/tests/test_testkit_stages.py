@@ -153,7 +153,8 @@ def test_the_parallel_stage_prints_its_count_before_it_starts(tmp_path: Path,
     stages.run_stages(["runner"], [], cwd=tmp_path, stage_list=stages.stages(), env_for=lambda stage: {},
                       options_for=lambda stage: [], log_for=lambda stage: tmp_path / f"{stage.name}.log",
                       workers=stages.Workers(5, "flag"), run=fake)
-    assert printed == ["workers: 5 (flag)\ntime slack: 2 (default)\n", "", ""]
+    assert printed == [f"parallel: log {tmp_path / 'parallel.log'}\nworkers: 5 (flag)\ntime slack: 2 (default)\n",
+                       f"serial: log {tmp_path / 'serial.log'}\n", f"interactive: log {tmp_path / 'interactive.log'}\n"]
 
 
 def test_every_stage_passes_its_worker_option_explicitly() -> None:
@@ -195,7 +196,8 @@ def test_stages_run_in_order_with_their_own_data_log_and_desktop(tmp_path: Path)
     assert [call[2].name for call in fake.calls] == ["parallel.log", "serial.log", "interactive.log"]
     assert [call[3] for call in fake.calls] == [True, True, False]
     assert fake.calls[0][0] == ["runner", "-q", "-m", stages.PARALLEL.marker, "-n", "2", "--dist", "loadgroup",
-                                "--opt", "parallel", "tests"]
+                                "--opt", "parallel", "-o", "faulthandler_timeout=300", "tests"]
+    assert [call[1]["ATC_TEST_STAGE_NAME"] for call in fake.calls] == ["parallel", "serial", "interactive"]
 
 
 def test_a_stage_that_collects_no_test_passes(tmp_path: Path) -> None:

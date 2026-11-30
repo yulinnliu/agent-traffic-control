@@ -5,7 +5,7 @@ turns it into its own test filter; the Python toolchain passes it to ``pytest -m
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 import itertools
 import os
@@ -16,7 +16,7 @@ import sys
 import time
 import tomllib
 
-from . import children, config as project_config, desktop, elapsed, locations, timing, \
+from . import children, config as project_config, desktop, elapsed, locations, stall, timing, \
     toolchain as toolchains, workers as host_workers
 from .evidence import Stage
 from .toolchain import Toolchain
@@ -36,6 +36,7 @@ COLLECTED = re.compile(r"(\d+)(?:/\d+)? tests? collected")
 NO_TESTS = re.compile(r"no tests (?:collected|ran)")
 COLLECT_TIMEOUT = 300
 TESTS_FAILED = "TESTS_FAILED"
+STALL = stall.TOKEN
 NO_TESTS_COLLECTED = "NO_TESTS_COLLECTED"
 FAILURE_LINE = re.compile(r"^(?:FAILED|ERROR)\b")
 REPORTED_LINES = 20
@@ -464,21 +465,55 @@ def collected_items(command: Sequence[str], cwd: Path | str, env: Mapping[str, s
     return 0 if NO_TESTS.search(text) else None
 
 
+def resolve_stall(environ: Mapping[str, str] | None = None, config: Path | None = None) -> int:
+    """The stall limit of a run: ``ATC_TEST_STALL_SECONDS``, else ``test_stall_seconds`` in the host file unless
+    ``CI`` is set, else ``stall.DEFAULT_SECONDS``. A bad variable raises ``locations.Refusal`` with
+    ``STALL_SECONDS_INVALID``, a bad key with ``ATC_CONFIG_INVALID`` (docs/TESTKIT.md § Running and logging)."""
+    environ = os.environ if environ is None else environ
+    named = environ.get(stall.VARIABLE)
+    if named is not None:
+        text = named.strip()
+        value = int(text) if text.isascii() and text.isdigit() and len(text) <= len(str(stall.MOST_SECONDS)) \
+            else None
+        if not stall.valid(value):
+            raise locations.Refusal(stall.INVALID, f"{stall.VARIABLE}={named!r}: give {stall.rule()} seconds",
+                                    stall.INVALID_EXIT)
+        return value
+    table = host_table(environ, config)
+    if stall.HOST_KEY not in table:
+        return stall.DEFAULT_SECONDS
+    value = table[stall.HOST_KEY]
+    if not stall.valid(value):
+        path = host_config() if config is None else config
+        raise locations.Refusal(CONFIG_INVALID, f"{path}: {stall.HOST_KEY} = {value!r} is not {stall.rule()}",
+                                CONFIG_EXIT)
+    return value
+
+
+def export_stall(environ: MutableMapping[str, str] | None = None, config: Path | None = None) -> int:
+    """Resolve the stall limit once, in the entry point, and write it to ``ATC_TEST_STALL_SECONDS`` of ``environ``
+    (``os.environ``), so every stage and nested run gets the same value."""
+    environ = os.environ if environ is None else environ
+    limit = resolve_stall(environ, config)
+    environ[stall.VARIABLE] = str(limit)
+    return limit
+
+
 def run_logged(command: Sequence[str], *, cwd: Path | str, env: Mapping[str, str], log: Path,
                private: bool = False) -> int:
-    """Run ``command`` with its output shown live and kept in ``log``; return its exit code."""
+    """Run ``command`` with its output shown live and kept in ``log``; return its exit code. ``stall.Stalled`` when
+    it writes nothing for ``ATC_TEST_STALL_SECONDS`` of ``env``. The process stays in this process's group, so a
+    signal to the group reaches it."""
     log.parent.mkdir(parents=True, exist_ok=True)
+    name = env.get(stall.STAGE_NAME) or log.stem
+    env = {key: value for key, value in env.items() if key != stall.STAGE_NAME}
     process, kind = desktop.start(command, cwd=cwd, env=env, private=private)
     job = host_workers.StageJob(process)
     try:
-        with log.open("wb") as sink:
-            sink.write(log_header(command, cwd, kind, env).encode("utf-8"))
-            for chunk in iter(process.stdout.readline, b""):
-                sink.write(chunk)
-                sink.flush()
-                sys.stdout.buffer.write(chunk)
-                sys.stdout.buffer.flush()
-        return process.wait()
+        log.write_bytes(log_header(command, cwd, kind, env).encode("utf-8"))
+        watch = stall.Watch(process, log=log, name=name, limit=stall.seconds(env), echo=True, own_session=False,
+                            job=job)
+        return watch.run()
     finally:
         job.close()
 
@@ -493,7 +528,8 @@ def failure_lines(log: Path) -> list[str]:
 
 
 def stage_result(code: int | None, no_tests_exit: int) -> str:
-    """A stage's result word for its elapsed record: ``PASS``, ``NO_TESTS``, ``TIMEOUT`` or ``FAIL``."""
+    """A stage's result word for its elapsed record: ``PASS``, ``NO_TESTS``, ``TIMEOUT`` or ``FAIL``; a stalled
+    stage's is ``STALL``."""
     if code is None:
         return "TIMEOUT"
     return {0: "PASS", no_tests_exit: "NO_TESTS"}.get(code, "FAIL")
@@ -501,11 +537,20 @@ def stage_result(code: int | None, no_tests_exit: int) -> str:
 
 @dataclass(frozen=True)
 class Outcome:
-    """A refused run: its token, the stage and exit code, and the log; ``token`` is ``None`` for a pass."""
+    """A refused run: its token, the stage and exit code, and the log; ``token`` is ``None`` for a pass.
+    ``stalled`` is the stall of a ``STALL`` outcome."""
     token: str | None = None
     stage: Stage | None = None
     code: int = 0
     log: Path | None = None
+    stalled: stall.Stalled | None = None
+
+
+def stall_options(toolchain: Toolchain, limit: float) -> list[str]:
+    """The toolchain's options that dump a stuck test's stacks before the stall limit; none for a toolchain that
+    has no such option."""
+    options = getattr(toolchain, "stall_options", None)
+    return list(options(limit)) if options is not None else []
 
 
 def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, stage_list: Sequence[Stage],
@@ -548,25 +593,36 @@ def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, 
             command = toolchain.stage_command(runner, stage, None, [*options_for(stage), "--collect-only"], own)
             wanted = workers.capped(count(command, cwd, env_for(stage)))
         grant = budget.acquire(stage.name, wanted.count if parallel else 1, wanted.floor() if parallel else 1)
+        stalled = None
         try:
             env = dict(env_for(stage))
+            env[stall.STAGE_NAME] = stage.name
             if budget.active:
                 env[host_workers.HELD] = budget.held_id()
             granted = wanted.granted(grant)
             budget.annotate(log=str(log))
+            print(f"{stage.name}: log {log}", flush=True)
             if parallel:
+                shared = grant.shared_line(stage.name, wanted.count)
+                if shared:
+                    print(shared, flush=True)
                 env[WORKERS_LINE] = granted.line()
                 budget.annotate(limit=env[WORKERS_LINE])
                 print(granted.line(), slack_line(env), sep="\n", flush=True)
-            command = toolchain.stage_command(runner, stage, stage_workers(stage, granted.count), options_for(stage),
-                                              own)
+            options = [*options_for(stage), *stall_options(toolchain, stall.seconds(env))]
+            command = toolchain.stage_command(runner, stage, stage_workers(stage, granted.count), options, own)
             started = time.monotonic()
-            code = run(command, cwd=cwd, env=env, log=log, private=private_desktop(stage))
+            try:
+                code = run(command, cwd=cwd, env=env, log=log, private=private_desktop(stage))
+            except stall.Stalled as stop:
+                stalled, code = stop, stall.EXIT
             if clock is not None:
                 clock.stage(stage.name, time.monotonic() - started, granted.count if parallel else 1,
-                            stage_result(code, toolchain.no_tests_exit), log=log)
+                            STALL if stalled else stage_result(code, toolchain.no_tests_exit), log=log)
         finally:
             budget.release(grant)
+        if stalled is not None:
+            return Outcome(STALL, stage, stall.EXIT, log, stalled)
         if code not in (0, toolchain.no_tests_exit):
             return Outcome(TESTS_FAILED, stage, code, log)
         collected = collected or code == 0

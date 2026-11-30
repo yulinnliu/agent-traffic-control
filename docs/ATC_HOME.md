@@ -88,6 +88,7 @@ missing file or key means the default.
 | `test_worker_pool` | the tokens of the host worker pool (`TESTKIT.md` § Host worker budget), a TOML integer from 0 to the logical CPU count; three quarters of the logical CPUs rounded up when absent; `0` turns the pool off |
 | `nonpaged_pool_warn_gib` | the kernel nonpaged pool, in GiB, above which `atc doctor` warns of a leaking driver (`TESTKIT.md` § Host worker budget), a TOML integer from 1 to 1024; `max(4, physical memory / 8)` when absent |
 | `test_worker_max_wait` | the seconds a run without a timeout of its own may wait for host workers in total, a TOML integer from 1 to 86400; 1800 when absent |
+| `test_stall_seconds` | the seconds a test stage may write no output before it is ended as `STALL` (`TESTKIT.md` § Running and logging), a TOML integer 0 or from 60 to 86400; `0` turns the watchdog off; 600 when absent; `ATC_TEST_STALL_SECONDS` overrides it |
 
 With `CI` set the file is not read. An entry point reads it in its own
 process, before a run's environment points `HOME` into the run's working

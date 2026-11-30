@@ -121,6 +121,13 @@ order. Each is one pytest invocation over the selected paths.
 
 - Every stage passes its worker option explicitly, so a project's `addopts`
   cannot change it.
+- A Python stage, the CI runner's `slow` invocation and the pytest run of
+  `atc test ID` pass
+  `-o faulthandler_timeout=<S/2>`, `S` being the stall limit (§ Running and
+  logging), 300 seconds by default: a test still running after that dumps
+  every thread's stack into the stage log, from a worker too, before the stall
+  limit ends the stage. `-o` overrides a project's own value. With the
+  watchdog off (`S` = 0) no such option is passed.
 - Under `loadgroup` a test spreads to any worker unless it carries
   `xdist_group`. The plugin marks, at collection, every test that uses a
   fixture of wider scope with a group: its module for a module-scoped
@@ -229,6 +236,12 @@ set) use no pool.
   token meanwhile. It prints
   `WAIT host workers: <stage> needs <floor> (wants <n>), <free> of <size> free; <k> runs active, oldest <label> pid <pid> for <time>`
   when it starts waiting and every 30 seconds after.
+- A run granted fewer than it asked for while other runs hold tokens prints,
+  before its `workers:` line,
+  `SHARED host workers: <stage> got <n> of <asked> (<cut>); held by <label> pid <pid> <k> tokens for <time>[, ...]`,
+  `<cut>` being what memory or the pool cut (the `workers:` line's own
+  wording): the parallel stage, `atc test ID` and the baseline of
+  `atc test ID --mutants`.
 - A run that holds tokens sets `ATC_TEST_WORKERS_HELD` for its stages. A run
   started with it set, a test's gate or verifier for example, takes no token
   and never waits, and its parallel stage takes one worker unless a flag
@@ -258,10 +271,11 @@ set) use no pool.
   the next run that reads it removes it. `atc doctor -v` lists the pool's free
   tokens, the runs holding tokens and the runs waiting (`--json`: the
   `worker_pool` field); it removes nothing.
-- On Windows a stage's process tree is in a kill-on-close Job of the process
-  holding its tokens, so the tree ends with that process, and what is left of
-  it when the stage ends ends with it. Elsewhere a stage's process group
-  outlives a killed holder until it exits.
+- On Windows every stage's process tree, a static check's included, is in a
+  kill-on-close Job of the process that runs it, so the tree ends with that
+  process and its tokens, and what is left of it when the stage ends ends with
+  it. Elsewhere a stage's process group outlives a killed holder until it
+  exits.
 - A pooled stage of 4 workers or more records its memory cost per worker in
   `~/.atc/run/memory/<project>.json`, `<project>` being the `[project]`
   name of the tested tree's `pyproject.toml`, else its directory name: on
@@ -381,6 +395,46 @@ The output rule every `atc` command follows is governance `GIT_WORKFLOW.md`
   the stdout, `--- stderr ---`, the stderr and `exit: <code>` last.
 - A failure names the log and repeats its last twenty `FAILED` or `ERROR`
   lines.
+- The verifier prints `logs: <working directory>` as soon as it creates it,
+  and each stage prints `<stage>: log <path>` before it starts, so both
+  follow `STEP verify ... START` on `atc integrate`'s stderr within seconds.
+- Output is read as it arrives, not by line: progress dots reach the log and
+  the console before their line ends, and a line the runner prints itself
+  starts a line.
+- **Stall.** A stage, a static check or the pytest run of `atc test ID` that
+  writes no byte for the stall limit `S` is stalled. The runner prints
+  `STALL <stage>: no output for <n>s; pids <root> <pid>...; log <path>` and
+  the log's last twenty lines, then ends the whole tree: on Windows through
+  its Job, which also ends what started after the listing; on POSIX every
+  listed process is stopped before any is killed, so a parent cannot start a
+  replacement, and a second listing ends what they left behind. The stages
+  of the verifier, the gate and the CI runner stay in their caller's process
+  group, so a signal to that group still reaches them; `atc test ID` runs in
+  its own session, which the runner ends first. Then:
+  the verifier refuses with `STALL` (§ Integration verifier); the gate and
+  the CI runner's `--stages` exit 124 with `STALL`; `atc test ID` prints the
+  summary `STALL <label>: no output for <n>s; log: <path>` and exits 124;
+  the stage-time record's result is `STALL`.
+- `S` is `ATC_TEST_STALL_SECONDS`, else `test_stall_seconds` in the host
+  file (`ATC_HOME.md` § Host settings, not read with `CI` set), else 600
+  seconds; 0 turns the watchdog and the faulthandler option off. A value is 0
+  or an integer from 60 to 86400. A bad variable stops the entry point with
+  `STALL_SECONDS_INVALID`, a bad key with `ATC_CONFIG_INVALID` (exit 9,
+  before any check). The entry point (the verifier, the gate, the CI runner,
+  `atc test ID`) resolves it once and exports it as `ATC_TEST_STALL_SECONDS`
+  to every process it starts, so a nested run uses the outer value;
+  `atc integrate` passes its own environment to the verifier.
+- A stuck pytest test is ended between `S` and `1.5 S` after it starts: the
+  dump at `S/2` is output. A single test that is silent for more than
+  `1.5 S` while no other worker prints, in the serial stage or as a parallel
+  run's last test, stalls; such a project sets `ATC_TEST_STALL_SECONDS`. A
+  stage that is not pytest gets no dump, so its limit is `S`. The CI
+  runner's repeated dump of threads still alive after pytest (§ CI runner)
+  is output too, so a run hanging there is ended by the CI job's own
+  timeout, its stacks already in the log.
+- `atc test ID --mutants` keeps its own 900-second limit per mutant, where a
+  hang is `INCONCLUSIVE`; its pytest runs carry the faulthandler option,
+  whose dump stays in their captured output.
 
 ## Stage times
 
@@ -397,7 +451,7 @@ place.
   | --- | --- | --- | --- |
   | `atc test ID` | its log label, `related`, `all` or `explicit` | the pytest `-n` it ran, 1 in process | the summary line's first word |
   | `atc test ID --mutants` | `baseline` (none when reused), then `mutant:<label>` per mutant | the `-n` the run ran, 1 in process | `PASS` or `FAIL` for the baseline, the mutant's verdict |
-  | the verifier, through `atc test ID --candidate` and `atc integrate` | `checks` (every static check before the stages, or up to the first that fails), then each stage of § Stages | 1 for `checks`, the granted count for `parallel`, 1 for the others | `PASS`, `FAIL`, `NO_TESTS` or `TIMEOUT`; `REUSED` for a stage whose every file a record covered |
+  | the verifier, through `atc test ID --candidate` and `atc integrate` | `checks` (every static check before the stages, or up to the first that fails), then each stage of § Stages | 1 for `checks`, the granted count for `parallel`, 1 for the others | `PASS`, `FAIL`, `NO_TESTS`, `TIMEOUT` or `STALL`; `REUSED` for a stage whose every file a record covered |
   | the verifier through `atc integrate`, when a candidate record is reused | `reused`, 0 seconds | 0 | `REUSED` |
   | the pre-push gate | `checks` (the static checks together), then each stage it runs, or `reused` when evidence covers the push | as for the verifier | as for the verifier |
 
@@ -688,12 +742,18 @@ this order:
 | `python -m atc_testkit.check --installed` | `TESTKIT_CONTRACT_FAILED` |
 | Repository-wide collection, when the range changes a test, test helper, fixture or `conftest.py` | `COLLECTION_FAILED` |
 | The project's other static checks | the project's tokens |
-| The stages | `TESTS_FAILED`, `NO_TESTS_COLLECTED`, `WORKER_WAIT_TIMEOUT` (§ Host worker budget) |
+| The stages | `TESTS_FAILED`, `NO_TESTS_COLLECTED`, `WORKER_WAIT_TIMEOUT` (§ Host worker budget), `STALL` (§ Running and logging) |
 | `HEAD` is still `ATC_INTEGRATION_SHA` | `CANDIDATE_HEAD_MOVED` |
 | The tree is clean, untracked files included | `CANDIDATE_DIRTY` |
 
 - A project static check keeps its own condition on the changed paths and
   says whether it runs before the shared checks.
+- A stage or a static check that stalls refuses with `STALL`: the second
+  stderr line is `<stage> stage stalled: no output for <n>s; log <path>`, the
+  log's last twenty lines follow, and the last line is
+  `hint: read the end of <log>; a test that hangs is a test failure`.
+  `atc integrate` stops with `VERIFICATION_FAILED` quoting the first two
+  lines, and writes the candidate's FAIL record, as for any failure.
 - The optional inputs `ATC_TASK`, `ATC_PROJECT` and `ATC_VERSION` name the
   tasks, project and atc version the stage-time records carry
   (§ Stage times). The verifier needs only the four other inputs.
@@ -1023,8 +1083,10 @@ scratch entries. In order:
    `INTERRUPTED` or `ERROR exit <code>`, pytest's counts, the failed and
    errored tests by node ID, and the log path. A run that the timeout ends
    prints the log's last fifteen lines and `TIMEOUT` (exit 124); one the
-   caller interrupts prints them and `INTERRUPTED` (exit 130). Neither ever
-   reports a pass. Otherwise the exit code is pytest's.
+   caller interrupts prints them and `INTERRUPTED` (exit 130). A run that
+   stalls prints its `STALL` line with the log's last twenty lines and the
+   summary `STALL` (exit 124, § Running and logging). None ever reports a
+   pass. Otherwise the exit code is pytest's.
 
 Before step 6 the run takes its host worker tokens, and the timeout counts
 from then; a wait past its limit stops it with `WORKER_WAIT_TIMEOUT` (exit

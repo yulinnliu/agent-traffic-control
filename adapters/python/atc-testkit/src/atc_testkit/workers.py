@@ -261,11 +261,6 @@ def _shared(path: Path) -> _Shared:
         return _SHARED[key]
 
 
-def holding() -> bool:
-    """Whether this process holds a token of any pool."""
-    return any(shared.held for shared in _SHARED.values())
-
-
 @dataclass(frozen=True)
 class Row:
     """One process's ledger row as another process reads it."""
@@ -464,6 +459,16 @@ class Grant:
     active: int = 0
     pooled: bool = False
     memory: str = ""
+    holders: tuple[str, ...] = ()
+
+    def shared_line(self, stage: str, wanted: int) -> str:
+        """``SHARED host workers: ...`` when the grant is below ``wanted`` and other runs hold tokens: what cut it
+        and who holds the rest (docs/TESTKIT.md § Host worker budget); empty otherwise."""
+        if not self.pooled or self.count >= wanted or not self.holders:
+            return ""
+        cut = self.note(wanted)
+        return (f"SHARED host workers: {stage} got {self.count} of {wanted}{f' ({cut})' if cut else ''}; "
+                f"held by {', '.join(self.holders)}")
 
     def note(self, wanted: int) -> str:
         """What cut or delayed the grant: ``memory ceiling: ...`` when memory held fewer than ``wanted``, and
@@ -560,11 +565,12 @@ class Budget:
                         if reported is not None:
                             waited = time.monotonic() - started
                             self._record_wait(waited)
-                        active = len(pool.status(row.path).runs)
-                        row.update(tokens=taken, granted_at=time.time(), waiting_since=None,
+                        runs, now = pool.status(row.path).runs, time.time()
+                        row.update(tokens=taken, granted_at=now, waiting_since=None,
                                    reserved=len(taken) * self.per_worker)
                         granted, taken = tuple(taken), []
-                        return Grant(len(granted), granted, waited, free, pool.size, active, True, memory)
+                        return Grant(len(granted), granted, waited, free, pool.size, len(runs), True, memory,
+                                     tuple(run.describe(now) for run in runs))
                     pool.give(taken)
                     taken = []
                 waited = time.monotonic() - started
@@ -636,17 +642,24 @@ def wait_total(path: Path) -> float:
 
 
 class StageJob:
-    """On Windows, a kill-on-close Job holding a stage's process tree, so the tree ends with the process holding
-    its tokens; ``close`` ends what is left of it. Elsewhere, and when the Job cannot be made, it does nothing."""
+    """On Windows, a kill-on-close Job holding a stage's process tree, so the tree ends with the process that runs
+    the stage, and its tokens; ``terminate`` ends the tree now, ``close`` ends what is left of it. Elsewhere, and
+    when the Job cannot be made, it does nothing."""
 
     def __init__(self, process) -> None:
         self.handle = None
-        if os.name != "nt" or not holding():
+        if os.name != "nt":
             return
         try:
             self.handle = _kill_on_close_job(_process_handle(process))
         except OSError:
             self.handle = None
+
+    def terminate(self) -> None:
+        """End every process the Job holds, those started after any listing of the tree included."""
+        if self.handle is not None:
+            import ctypes
+            ctypes.windll.kernel32.TerminateJobObject(ctypes.c_void_p(self.handle), 1)
 
     def close(self) -> None:
         """End what is left of the tree, keeping the Job's committed memory peak for ``take_peak``."""

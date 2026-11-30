@@ -739,6 +739,14 @@ def reuse_check(t: "Target", verdict: str, expected_main: str) -> tuple[dict | N
     return {**record, "path": str(path), "candidate_tree": tree}, REUSED, path
 
 
+def failure_reason(stdout: str, stderr: str) -> str:
+    """What a failed verification's detail quotes: a ``STALL`` refusal's first two stderr lines, which name the
+    stage and its log (docs/TESTKIT.md § Integration verifier); otherwise the last line of stderr, else stdout."""
+    lines = (stderr.strip() or stdout.strip()).splitlines()
+    if stderr.strip() and lines[0].strip() == stages.STALL:
+        return " ".join(line.strip() for line in lines[:2])
+    return lines[-1] if lines else "no output"
+
 
 def _verify_candidate(
     argv: list[str], candidate_dir: Path, candidate_sha: str, expected_main: str, reviewed: str,
@@ -790,10 +798,9 @@ def _verify_candidate(
             after_candidate=True, extra=_failure_extra(log, stdout, stderr),
         )
     if returncode:
-        last = (stderr.strip() or stdout.strip()).splitlines()
         raise stop(
             "VERIFICATION_FAILED",
-            f"candidate verification failed for {candidate_sha} (exit {returncode}): {last[-1] if last else 'no output'}",
+            f"candidate verification failed for {candidate_sha} (exit {returncode}): {failure_reason(stdout, stderr)}",
             after_candidate=True, extra=_failure_extra(log, stdout, stderr),
         )
     if rev(candidate_dir, "HEAD") != candidate_sha:

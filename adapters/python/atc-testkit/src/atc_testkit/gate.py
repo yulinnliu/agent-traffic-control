@@ -162,6 +162,7 @@ def main(project: Project, argv: Sequence[str] | None = None, stdin: Iterable[st
         try:
             workers = stages.resolve_workers(args.workers, root=project.root)
             timing.resolve()
+            stages.export_stall()
             budget = stages.open_budget(f"pre-push gate {project.root.name}", root=project.root)
         except locations.Refusal as refusal:
             print(f"{refusal.token} {refusal.detail}", file=sys.stderr)

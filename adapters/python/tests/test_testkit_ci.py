@@ -216,7 +216,9 @@ def test_the_slow_invocation_runs_slow_tests_and_passes_when_it_collects_none(pr
 
 def test_the_slow_invocation_starts_no_private_desktop(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(project)
-    monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: (args, 0)[1] if args == ["-q", "-m", "slow", "-n", "0"] else 9)
+    monkeypatch.setenv("ATC_TEST_STALL_SECONDS", "600")
+    expected = ["-q", "-m", "slow", "-n", "0", "-o", "faulthandler_timeout=300"]
+    monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: (args, 0)[1] if args == expected else 9)
     assert ci.main(["--slow"]) == 0
 
 

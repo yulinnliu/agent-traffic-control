@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from . import elapsed, evidence, inputs, isolation, lint, locations, managed, scratch, stages, timing, \
+from . import elapsed, evidence, inputs, isolation, lint, locations, managed, scratch, stages, stall, timing, \
     workers as workers_module
 from .git import SelectionError, baseline_deltas, changed_paths, git_env
 from .project import Project, StaticCheck
@@ -303,6 +303,12 @@ class _Reuse:
             print(f"input evidence: not written ({type(error).__name__}: {error})", flush=True)
 
 
+def _stall_refusal(stalled: stall.Stalled) -> VerifyError:
+    """``STALL``: the stage, its silence and log, the log's last lines and a hint naming the log."""
+    return VerifyError(stall.TOKEN, stalled.detail(), *stall.tail(stalled.log, REPORTED_LINES),
+                       f"hint: read the end of {stalled.log}; a test that hangs is a test failure")
+
+
 @dataclass(frozen=True)
 class _Row:
     token: str
@@ -323,8 +329,14 @@ class _Checks:
     def row(self, row: _Row | StaticCheck, name: str | None = None) -> None:
         log = self.work / f"{(name or row.token).lower()}.log"
         started = time.monotonic()
-        code = self.run_logged(list(row.argv), cwd=self.project.root / row.cwd,
-                               env=self.isolated.environment("static"), log=log)
+        env = {**self.isolated.environment("static"), stall.STAGE_NAME: (name or row.token).lower()}
+        try:
+            code = self.run_logged(list(row.argv), cwd=self.project.root / row.cwd, env=env, log=log)
+        except stall.Stalled as stalled:
+            self.check_seconds += time.monotonic() - started
+            self.checks_run += 1
+            self.report_checks(stall.TOKEN)
+            raise _stall_refusal(stalled) from None
         self.check_seconds += time.monotonic() - started
         self.checks_run += 1
         if code:
@@ -390,6 +402,8 @@ class _Checks:
                 paths_for=paths_for)
         except workers_module.WaitTimeout as refusal:
             raise VerifyError(refusal.token, *refusal.detail.splitlines()) from refusal
+        if outcome.stalled is not None:
+            raise _stall_refusal(outcome.stalled)
         if outcome.token == stages.NO_TESTS_COLLECTED:
             raise VerifyError(outcome.token, f"selected {' '.join(pytest_paths) or 'the default suite'}; "
                                              f"logs in {self.work}")
@@ -501,6 +515,7 @@ def main(project: Project, environ: Mapping[str, str] | None = None, run: stages
         locations.enter()
         workers = stages.resolve_workers(environ=environ, root=project.root / project.tests_dir)
         timing.resolve(environ)
+        os.environ[stall.VARIABLE] = str(stages.resolve_stall(environ))
         budget = stages.open_budget(f"verifier {project.root.name}", environ, root=project.root / project.tests_dir)
         toolchain = project.tests_toolchain()
         values = require_env(environ)
@@ -516,6 +531,7 @@ def main(project: Project, environ: Mapping[str, str] | None = None, run: stages
             except Exception as error:  # noqa: BLE001 - a selection failure refuses the candidate
                 raise VerifyError("SELECTION_FAILED", f"{type(error).__name__}: {error}") from error
         work = isolation.create_working_directory()
+        print(f"logs: {work}", flush=True)
         locations.enter(work)
         isolated = isolation.IsolatedRun(work, credentials=project.credential_variables,
                                          data_roots=project.data_root_variables, toolchain=toolchain)

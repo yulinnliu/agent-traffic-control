@@ -20,7 +20,7 @@ import threading
 
 import pytest
 
-from . import config, desktop_guard, locations, python_toolchain, stages, timing
+from . import config, desktop_guard, locations, python_toolchain, stages, stall, timing
 from .evidence import Stage
 
 REPORT_LIMIT = 4000  # characters of a failing report kept, counted from its end where the exception line sits
@@ -136,6 +136,7 @@ def run_all_stages(paths: Sequence[str], workers: int | None, run: stages.Run = 
         return refused
     try:
         workers = stages.resolve_workers(workers, root=Path.cwd())
+        stages.export_stall()
         budget = stages.open_budget(f"ci --stages {Path.cwd().name}", root=Path.cwd())
         outcome = stages.run_stages(_self_command(), paths, cwd=Path.cwd(),
                                     stage_list=stages.stages(config.ignored_paths(Path.cwd())),
@@ -173,7 +174,8 @@ def main(args: Sequence[str] | None = None, *, context: Context | None = None, h
         saved = os.environ.get(desktop_guard.GUARD_VARIABLE)
         os.environ.setdefault(desktop_guard.GUARD_VARIABLE, "0")
         try:
-            options = python_toolchain.pytest_arguments(select=slow.marker, ignore=slow.ignore)
+            options = [*python_toolchain.pytest_arguments(select=slow.marker, ignore=slow.ignore),
+                       *python_toolchain.stall_options(stall.seconds(os.environ))]
             code = run_pytest([*options, *arguments[1:]], context=context, hints=hints, init=init)
         finally:
             if saved is None:

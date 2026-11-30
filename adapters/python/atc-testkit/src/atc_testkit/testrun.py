@@ -20,7 +20,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 
 from . import checkout, config, dependents, desktop, elapsed, evidence, import_edge, inputs, isolation, lines, lint, \
-    locations, python_toolchain, scratch, stages
+    locations, python_toolchain, scratch, stages, stall
 from . import timing
 from . import toolchain as toolchains
 from . import workers as host_workers
@@ -99,9 +99,10 @@ GUARD_NEXT = ("hint: run with the copy's own environment, built by `atc test ID 
 
 @dataclass(frozen=True)
 class Result:
-    """A pytest run: its exit code, ``None`` after a timeout, and its output lines."""
+    """A pytest run: its exit code, ``None`` after a timeout or a stall, its output lines, and its stall."""
     code: int | None
     lines: list[str]
+    stalled: stall.Stalled | None = None
 
 
 def resolve_python(argument: str, cwd: str | None = None) -> str:
@@ -243,6 +244,7 @@ def _pytest_command(python: str, tree: Path, place: Path, environ: Mapping[str, 
         expression = python_toolchain.combine(expression, INTERACTIVE_EXCLUSION)
     options = python_toolchain.pytest_arguments(select=expression, xdist=has_xdist, no_cache=True,
                                                 basetemp=place / "bt", junit=junit)
+    options += python_toolchain.stall_options(stall.seconds(environ))
     return [python, "-m", "pytest", *options, *rest]
 
 
@@ -750,6 +752,9 @@ def _mutants(argv: Sequence[str], environ: MutableMapping[str, str] | None,
         clock.stage(stage, ran["seconds"], _run_workers([*options, *tests]), word, summary=verdict[1])
         return verdict
 
+    shared = grant.shared_line("mutants", want)
+    if shared:
+        print(shared, flush=True)
     arguments, workers_line = _granted_arguments(arguments, grant, want, workers)
     if workers_line:
         print(workers_line, flush=True)
@@ -904,40 +909,19 @@ def changed_paths(tree: Path, base: str, row: scratch.Row | None) -> list[str]:
 
 
 def _logged(command: Sequence[str], cwd: Path, env: Mapping[str, str], private: bool, timeout: float | None,
-            log: Path, progress: bool) -> Result:
-    """Run ``command`` with every line written to ``log`` as it arrives; code ``None`` after a timeout."""
+            log: Path, progress: bool, name: str = "tests") -> Result:
+    """Run ``command`` with its output written to ``log`` as it arrives; code ``None`` after a timeout.
+    ``stall.Stalled`` when it writes nothing for ``ATC_TEST_STALL_SECONDS`` of ``env``."""
     process, kind = desktop.start(command, cwd=cwd, env=env, private=private, new_session=True)
     job = host_workers.StageJob(process)
-    lines: list[str] = []
-
-    def pump() -> None:
-        with log.open("ab") as sink:
-            for chunk in iter(process.stdout.readline, b""):
-                sink.write(chunk)
-                sink.flush()
-                lines.append(chunk.decode("utf-8", errors="replace").rstrip("\r\n"))
-                if progress:
-                    sys.stdout.buffer.write(chunk)
-                    sys.stdout.buffer.flush()
-
-    with log.open("wb") as sink:
-        sink.write(stages.log_header(command, cwd, kind, env).encode("utf-8"))
-    reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
     try:
-        reader.join(timeout)
-    except KeyboardInterrupt:
-        desktop.kill_tree(process.pid)
-        reader.join(10.0)
-        process.wait()
-        raise
-    timed_out = reader.is_alive()
-    if timed_out:
-        desktop.kill_tree(process.pid)
-        reader.join(10.0)
-    code = process.wait()
-    job.close()
-    return Result(None if timed_out else code, lines)
+        log.write_bytes(stages.log_header(command, cwd, kind, env).encode("utf-8"))
+        watch = stall.Watch(process, log=log, name=name, limit=stall.seconds(env), echo=progress, own_session=True,
+                            job=job, keep_lines=True)
+        code = watch.run(timeout)
+    finally:
+        job.close()
+    return Result(code, watch.lines)
 
 
 WORKER_OPTION = re.compile(r"^(?:-n|--numprocesses)(?:=?(.+))?$")
@@ -1061,6 +1045,9 @@ def summary(result: Result | None, log: Path) -> tuple[str, int]:
     """The one console line after a run and the command's exit code; ``None`` is an interrupted wait."""
     if result is None:
         return f"INTERRUPTED log: {log}", INTERRUPTED_EXIT
+    if result.stalled is not None:
+        return (f"{stall.TOKEN} {result.stalled.name}: no output for {int(result.stalled.silent)}s; log: {log}",
+                stall.EXIT)
     if result.code is None:
         return f"TIMEOUT log: {log}", TIMEOUT_EXIT
     status = {0: "PASS", 1: "FAIL", PYTEST_INTERRUPTED: "INTERRUPTED", PYTEST_NO_TESTS: "NO_TESTS"}.get(
@@ -1112,6 +1099,7 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
         parser.error("--lint-only takes --lint and no tests")
     check_task(args.task)
     environ = os.environ if environ is None else environ
+    stages.export_stall(environ)
     root, place = locate_scratch(args.scratch, environ)
     row = _registered_row(root, place)
     if args.tree is not None:
@@ -1176,6 +1164,9 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
     try:
         if budget.active:
             environ[host_workers.HELD] = budget.held_id()
+        shared = grant.shared_line("tests", want)
+        if shared:
+            print(shared, flush=True)
         pytest_arguments, workers_line = _granted_arguments(pytest_arguments, grant, want, workers)
         if workers_line:
             print(workers_line, flush=True)
@@ -1188,13 +1179,16 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
         command = _pytest_command(python, tree, place, child, private, pytest_arguments, xdist=xdist)
         started = time.monotonic()
         try:
-            result: Result | None = _logged(command, tree, child, private, args.timeout, log, args.progress)
+            result: Result | None = _logged(command, tree, child, private, args.timeout, log, args.progress, label)
         except KeyboardInterrupt:
             result = None
+        except stall.Stalled as stalled:
+            result = Result(None, stall.tail(log), stalled)
         seconds = time.monotonic() - started
     finally:
         budget.release(grant)
-    if result is None or result.code is None or result.code == PYTEST_INTERRUPTED:
+    stalled_run = result is not None and result.stalled is not None  # its STALL line printed the log's end
+    if not stalled_run and (result is None or result.code is None or result.code == PYTEST_INTERRUPTED):
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         for line in lines[-TAIL_LINES:]:
             print(line, flush=True)

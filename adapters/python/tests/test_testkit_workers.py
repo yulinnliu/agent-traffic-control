@@ -582,8 +582,7 @@ def test_a_processs_own_row_stays_alive_when_its_lock_does_not_conflict_with_its
 
 @pytest.mark.integration
 @pytest.mark.skipif(os.name != "nt", reason="the stage Job is Windows only")
-def test_a_stage_job_keeps_the_trees_committed_peak(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(workers, "holding", lambda: True)
+def test_a_stage_job_keeps_the_trees_committed_peak() -> None:
     process = subprocess.Popen([sys.executable, "-c", "b = bytearray(200 * 2 ** 20)"])
     job = workers.StageJob(process)
     process.wait()

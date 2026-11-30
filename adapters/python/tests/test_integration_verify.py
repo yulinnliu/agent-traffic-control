@@ -132,7 +132,8 @@ def test_full_range_runs_the_roots_checks_in_order(candidate: Candidate, atc_tmp
     assert iv.main(candidate.env(), candidate.root, candidate.run) == 0
     captured = capsys.readouterr()
     assert captured.err == ""
-    assert captured.out.splitlines()[0] == "classification: full"
+    assert captured.out.splitlines()[0].startswith("logs: ")
+    assert captured.out.splitlines()[1] == "classification: full"
     assert captured.out.splitlines()[-1] == f"integration verification: PASS {sha}"
     adapter = candidate.root / iv.ADAPTER_DIR
     assert candidate.calls[0][:2] == (lint.tree_argv(sys.executable), candidate.root)
@@ -171,7 +172,7 @@ def test_the_checks_run_in_the_isolated_environment(candidate: Candidate, atc_tm
 def test_documentation_only_range_skips_the_tests_only(candidate: Candidate, capsys: pytest.CaptureFixture[str]) -> None:
     candidate.advance("docs/NOTE.md", "# note\n")
     assert iv.main(candidate.env(), candidate.root, candidate.run) == 0
-    assert capsys.readouterr().out.splitlines()[0] == "classification: documentation-only"
+    assert capsys.readouterr().out.splitlines()[1] == "classification: documentation-only"
     assert candidate.started() == ["lint"]
 
 
@@ -216,7 +217,7 @@ def test_file_moved_into_docs_is_not_documentation_only(candidate: Candidate, ca
     run_git(candidate.root, "mv", "shared/skills/x.md", "docs/x.md")
     run_git(candidate.root, "commit", "-q", "-m", "move")
     assert iv.main(candidate.env(), candidate.root, candidate.run) == 0
-    assert capsys.readouterr().out.splitlines()[0] == "classification: full"
+    assert capsys.readouterr().out.splitlines()[1] == "classification: full"
     assert "parallel" in candidate.started()
 
 
