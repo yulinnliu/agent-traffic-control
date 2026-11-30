@@ -1,0 +1,18 @@
+task_id: ATC-0095
+title: Drift check, design-review lenses and committed design docs in atc-review
+repository: yulinnliu/agent-traffic-control
+base_sha: f713aeab0ca169b9966f06368629b4c4cd681adf
+scope: '1. A drift check modelled on google/elephant-goldfish-model `skills/egm-drift-report/SKILL.md`: each spec or README against the current code, reporting only divergences (a feature or field the spec names that the code lacks, a hardcoded value where the spec specifies logic, a different architecture), enforcing governance''s "a spec describes present state". The design decides which documents it covers, when it runs and who triggers it (reviewer step, separate skill or periodic task), and its home (shared skill, governance pointer). 2. Two reviewer lenses from EGM''s `agents/` (`zoom_out`, `implementation_readiness`) as extra checks in the design review only; code reviews unchanged. 3. Every task with a design step commits its design as `docs/design/<task ID>.md` (today `atc-review`''s Claude overlay requires it only of report deliverables). Each addition is the smallest text that states the rule in its one home; then `atc-maintain sync --root` and `validate`. No release.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: f713aeab0ca169b9966f06368629b4c4cd681adf
+branch: claude+ATC-0095
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01: 「照建議做」: items 1-3 in one task changing `atc-review`; lenses at design review only; `CORE.md` trim waits for the next `CORE.md` edit; `HAMI_WORKSPACE` removal handed to Hami-Coordinator.'
