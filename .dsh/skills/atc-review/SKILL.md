@@ -63,9 +63,11 @@ A task that needs a design first starts with it: the writer's first step
 produces the design, and the implementation follows as later steps of the
 same task and record.
 
-- The design document and the release notes are committed to the repository,
-  at the place the project's `AGENTS.md` or docs layout gives; a report alone
-  does not hold them, since close-out deletes `~/.atc/reports`.
+- The design is committed as `docs/design/<task ID>.md` (in a project
+  without task records, at the place its `AGENTS.md` or docs layout
+  gives), and the release notes at the place the project's `AGENTS.md` or
+  docs layout gives; a report alone holds neither, since close-out deletes
+  `~/.atc/reports`.
 - The Owner's decisions on the design go into the task record's `decisions`.
 - The design step adds no status and no role: the same writer and reviewer
   carry it, with the step report and the review below.
@@ -153,6 +155,24 @@ than its level allows is a FAIL finding (governance `VERIFICATION.md`
 - behaviour: every step; step 3 when the change lies on a path to an
   external effect, step 6 when it reads or writes host state.
 
+The review of a design step ("Writer: the design step") also reads the
+design through two lenses, each finding cited by the design's section and
+its `file:line`; a report deliverable committed at the same path is not a
+design and gets neither. An implementation-readiness gap is a FAIL
+finding; a zoom-out finding is one when the part duplicates an existing
+mechanism or serves no need of the task, and optional otherwise:
+
+- **zoom out**: the design solves the root problem with the least new
+  mechanism. A finding is a part built for a need the task does not have,
+  a part an existing tool, helper or rule already covers (searched as
+  step 5), or internal detail that no site's final text, signature or
+  schema depends on (helper names, intermediate steps, pseudocode).
+- **implementation readiness**: a writer implements every change from the
+  design alone: each site the change touches, its exact final text,
+  signature or schema, and the test that shows it, with no design choice
+  left to the implementer. Detail at that level is what this lens asks
+  for and never a zoom-out finding.
+
 Read the diff at the reviewed SHA (`git diff <base>..<tip>`), and a whole
 file only for what the diff cannot settle. Send test and mutant output to a
 file in the scratch directory and read its summary lines; run all mutants in
@@ -224,6 +244,29 @@ from reading is sent as a FAIL with no test or mutant run after it.
    the repo for the same mechanism already solved elsewhere (a sibling script,
    an existing helper, a recent entry under `.agents/handoffs`), and treat a
    second mechanism for one problem as a finding.
+   Then check **drift**: a spec describes the code as it is. A spec is a
+   README, `AGENTS.md`, a skill the repository owns, a doc of current
+   behaviour, and any document the project's `AGENTS.md` names as a spec
+   wherever it lives; task designs, plans, release notes, handoffs and
+   history are records, and conformance fixtures
+   (`shared/conformance/**/input/**`) are test input; neither is checked.
+   A managed copy (a file under `.atc/governance/`, or a skill directory
+   that `git grep -l -E "^managed-by: agent-traffic-control" -- "*SKILL.md"`
+   lists) is checked at its canonical source where this repository holds
+   it. Search the Markdown files for the repo-relative path of each file
+   the diff changes, each name it renames or removes, and the narrowest
+   user-facing name (command, option, field, refusal token, config key)
+   whose behaviour, default or value it changes, spelled as specs write it
+   (`` `tests` ``, `keep:`); a name it adds is not searched. List the files
+   first (`git grep -l -F`), drop records, fixtures and managed copies from
+   the list by path, then run `git grep -n -F` on the remaining files.
+   Read the section of each hit whose line states what the diff changes,
+   and each spec section the diff changes, at the reviewed SHA against the
+   code it names. A divergence there about what the diff
+   changes is a FAIL finding at the section's `file:line`: a name the
+   section gives that the code lacks or spells otherwise, a fixed value
+   where it states a rule, or a mechanism other than the one it describes.
+   Report divergences only. Done when every such section is read.
 6. **Check real state read-only.** Host evidence (scheduled tasks, stores,
    logs) is read without writing; credentials are never read.
 7. **Review inline.** Delegate to a subagent only for a search the diff does

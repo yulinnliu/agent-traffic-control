@@ -189,22 +189,8 @@ A later authoritative instruction may narrow scope or authority without
 rewriting historical evidence; changes that alter the delivered revision
 produce a new target SHA and invalidate evidence that no longer applies.
 
-`execution_context` records the facts that materially affect execution. It is
-descriptive, not a closed universal schema. Relevant dimensions include:
-
-```text
-git_topology
-source_materialization
-governance_resolver
-available_capabilities
-verification_capabilities
-host_affinity
-```
-
-Examples of values include `independent`, `shared_common_dir`, or
-`not_materialized` Git topology; `materialized_checkout`,
-`repository_api_only`, or `change_set` source materialization; and
-workspace vs. exact-revision policy resolution.
+`execution_context` records the facts that materially affect execution, such
+as `git_topology`. It is descriptive, not a closed universal schema.
 
 `git_topology = not_materialized` is valid when the executor can operate
 through a repository API or change-set transport without possessing local Git
