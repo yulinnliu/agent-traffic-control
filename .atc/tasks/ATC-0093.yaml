@@ -1,0 +1,18 @@
+task_id: ATC-0093
+title: Template repository copy races git auto-maintenance
+repository: yulinnliu/agent-traffic-control
+base_sha: dceb8067646463e59f328ecd755a7a656d9b75e5
+scope: 'The v0.13.0 tag''s `validate contracts` run (46451934700, ubuntu-latest) failed one test in setup: `tests/git_history.py` `copied` runs `shutil.copytree` on a session''s built template repository while a detached git auto-maintenance started by the build''s `git commit` holds and then removes `.git/objects/maintenance.lock` (`[Errno 2] No such file or directory: .../git-template18/built/.git/objects/maintenance.lock`, `test_testkit_gate.py::test_paths_prints_the_selection_and_runs_nothing`). Make the template builds and their copies deterministic so no background git process writes into a built template (for example, building with auto maintenance and auto gc off), across every builder that `copied` serves, and guard it with a test. Find any other fixture in the suite that copies or reads a repository git may still be maintaining and cover it the same way.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: dceb8067646463e59f328ecd755a7a656d9b75e5
+branch: claude+ATC-0093
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-11-30: 「重跑並開單」, after the v0.13.0 tag CI failed on this race.'
