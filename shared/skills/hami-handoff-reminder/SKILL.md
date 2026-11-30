@@ -44,9 +44,10 @@ session — don't nag every turn.
      runs.
    - Write a structured handoff document rather than listing bullets in chat.
    - Point at durable state that already covers part of this instead of
-     restating it — an existing plan file, TODO/task list, or a memory entry
-     worth writing now if the active tool has one and something learned this
-     session would otherwise be lost.
+     restating it — an existing plan file or TODO/task list. Project state
+     learned this session goes into the repository; a memory entry, if the
+     active tool has one, holds only what holds across projects (governance
+     `CORE.md` § Where project state lives).
    - Mention the active tool's own session-compaction feature as the lighter
      option when the task isn't finished and a full new session would lose
      useful working context. If a compaction-preservation hook is already

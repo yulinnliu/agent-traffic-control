@@ -277,8 +277,12 @@ Flaky or timing-sensitive tests:
 Each task record carries `tests: none | standard | strict`, set by
 `atc task create` or `atc task update --tests`, or by `## Tests` in `--file`:
 
-- `none`: a text-only change. The reviewer reads the diff; no test runs. The
-  record carries an Owner decision line for it.
+- `none`: a text-only change. The reviewer reads the diff and runs no
+  test, except `atc test <task> --candidate` where the project has
+  `atc-testkit` and `atc integrate <task> --sha <sha> --check --json`
+  reports a `verification_reuse` other than `REUSED` or `RECORDS_ONLY`, so
+  the integration reuses that run. The record carries an Owner decision line
+  for it.
 - `standard`, the default: the writer runs the related tests
   (`atc test <task>`); the reviewer runs `atc test <task> --lint --sha <sha>`
   and `atc test <task> --candidate`.

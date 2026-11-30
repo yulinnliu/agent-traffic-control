@@ -31,10 +31,12 @@ Owner's place. The Owner runs each command against an exact SHA (governance
 The coordinator runs the standard procedure of this skill on its own and asks
 the Owner only for a clearance.
 
-- **Clearances, the Owner's:** the integration of each `main` SHA; every
+- **Clearances, the Owner's:** opening a task, on the Owner's word for that
+  work, which the record's `decisions` quote; the integration of each `main` SHA; every
   push, tag and publication; a ruling on scope or design; a governance
   change; a deletion outside the standard close-out.
-- **Standard procedure, no question:** the worktree and the task record; the
+- **Standard procedure, no question:** the worktree and the task record once
+  the Owner has said to open it; the
   writer and reviewer sessions; relaying reports and verdicts; the fix
   re-review; `atc integrate <task> --check`; `atc push --check`;
   `atc task close` and archive (step 6). Each is reported once done.
@@ -244,6 +246,8 @@ For a status question, read `atc task list --all`.
 - Model by role (§ Sessions and decisions): Opus for the strongest tier,
   Sonnet for the middle, Haiku for the lightest; the effort setting follows
   the same tier. Fable only after the Owner agreed for that session.
+- Reviewers are subagents (Agent tool, model by role); a fix-only re-review
+  continues that subagent with SendMessage. Writers are sessions.
 - Decision prompts (§ Sessions and decisions): one decision goes in a
   wrap_up box, two to four in AskUserQuestion, the recommended option first.
 - On Windows every command that spawns tests (`atc test`,

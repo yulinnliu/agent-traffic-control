@@ -275,6 +275,14 @@ When sources disagree about the state of work: runtime evidence, then Git and
 files, then frozen design or governance records, then handoff notes, then a
 tool's private memory. A later source never overrides an earlier one.
 
+### Where project state lives
+
+A project's state lives in its repository, such as `docs/STATUS.md`, plans
+and runbooks, and its project-only rules in its `AGENTS.md` or docs. A
+handoff, such as `.agents/handoffs/CURRENT.md`, holds only what the next
+holder needs to resume. A tool's private memory holds no project state, only
+what holds across projects.
+
 ## What "actually done" requires
 
 Before reporting a task complete:

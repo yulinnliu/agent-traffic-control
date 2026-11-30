@@ -141,8 +141,8 @@ A tree that runs source child processes needs a `.venv`:
 Classify the diff first; the class decides the steps, and each step ends on
 its stated criterion:
 
-- documentation only: steps 1 and 5, read on the diff. No scratch copy, no
-  tests.
+- documentation only: steps 1 and 5, read on the diff, and step 4's
+  candidate run where step 4 calls for it. No scratch copy, no other tests.
 
 The task record's `tests` level bounds the class: a diff that needs more
 than its level allows is a FAIL finding (governance `VERIFICATION.md`
@@ -196,7 +196,10 @@ from reading is sent as a FAIL with no test or mutant run after it.
    drops the script's directory from the import path. Under `strict` run the
    mutants (below) first; a surviving mutant not argued equivalent is a FAIL
    finding, which saves the candidate run. Before a PASS on a
-   `standard` or `strict` task, run `atc test <task> --candidate --sha <sha>`.
+   `standard` or `strict` task, and on a `none` task of a project with
+   `atc-testkit` whose `atc integrate <task> --sha <sha> --check --json`
+   reports a `verification_reuse` other than `REUSED` or `RECORDS_ONLY`, run
+   `atc test <task> --candidate --sha <sha>`.
    Its stages skip each test file a clean run on the same inputs passed, the
    writer's included, and print `REUSED <n> files, RUN <m> files`. Run it while no integration runs. Quote its last line
    in the verified line; a refusal is a blocker finding, except

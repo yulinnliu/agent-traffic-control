@@ -29,10 +29,12 @@ Owner's place. The Owner runs each command against an exact SHA (governance
 The coordinator runs the standard procedure of this skill on its own and asks
 the Owner only for a clearance.
 
-- **Clearances, the Owner's:** the integration of each `main` SHA; every
+- **Clearances, the Owner's:** opening a task, on the Owner's word for that
+  work, which the record's `decisions` quote; the integration of each `main` SHA; every
   push, tag and publication; a ruling on scope or design; a governance
   change; a deletion outside the standard close-out.
-- **Standard procedure, no question:** the worktree and the task record; the
+- **Standard procedure, no question:** the worktree and the task record once
+  the Owner has said to open it; the
   writer and reviewer sessions; relaying reports and verdicts; the fix
   re-review; `atc integrate <task> --check`; `atc push --check`;
   `atc task close` and archive (step 6). Each is reported once done.

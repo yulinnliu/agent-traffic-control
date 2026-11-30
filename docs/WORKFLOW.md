@@ -25,7 +25,8 @@ prints one verdict line on success; a refusal prints `STOP <TOKEN>: ...` or
 | 7. Push | the Owner | `atc push <project>` after the coordinator's `atc push <project> --check` |
 
 The record's test level decides steps 2 and 4 (`VERIFICATION.md` § Testing,
-Test levels): `none` runs no test and the reviewer reads the diff,
+Test levels): `none` has the reviewer read the diff and run the candidate
+only where that level calls for it,
 `standard` runs the commands above, `strict` adds the mutants, which the
 reviewer writes and runs from the guards the writer's step report lists.
 

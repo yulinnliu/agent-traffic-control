@@ -5,6 +5,8 @@
 - Model by role (§ Sessions and decisions): Opus for the strongest tier,
   Sonnet for the middle, Haiku for the lightest; the effort setting follows
   the same tier. Fable only after the Owner agreed for that session.
+- Reviewers are subagents (Agent tool, model by role); a fix-only re-review
+  continues that subagent with SendMessage. Writers are sessions.
 - Decision prompts (§ Sessions and decisions): one decision goes in a
   wrap_up box, two to four in AskUserQuestion, the recommended option first.
 - On Windows every command that spawns tests (`atc test`,
