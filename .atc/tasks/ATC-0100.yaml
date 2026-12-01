@@ -1,0 +1,19 @@
+task_id: ATC-0100
+title: 'atc task close: a held worktree in --check, a leftovers line; push read by --check'
+repository: yulinnliu/agent-traffic-control
+base_sha: 26f15fcfe6c1172849abba6f14f45f748847727e
+scope: 'From the ATC-0098 and ATC-0099 close-outs (2026-12-01), two mechanical gaps in the coordinator''s close-out and push steps: 1. `atc task close <ID> --check` reports `CHECK <ID>: N to delete` while the task''s worktree is still a running session''s working directory; the real `close` then stops with `REFUSED worktrees/root/<branch> (PERMISSION_DENIED: remove failed)` and the coordinator archives the writer and closes again. This happened on every task. Make `--check` detect a worktree it cannot remove (a busy directory, probed without changing anything the Owner keeps) and report that item as `REFUSED` with a hint that names the cause (a session or process whose working directory is inside it: end or archive it first), so the first `close` succeeds after the archive. Keep the existing `PERMISSION_DENIED` code and its exit codes; confirm in `close_out.py` and `managed_worktree.py` where the probe belongs and that it holds on Windows and POSIX. 2. After a real `close`, print one closing
+  line naming what of the task remains (`atc test --list <ID>` scratches, dependent runs, its worktree, `~/.atc/reports/<ID>-*.md`), `none` when nothing does, so the coordinator skill''s leftover check (`shared/skills/atc-coordinator/SKILL.md` step 6) reads that line instead of running `atc test --list` and `atc task list -v` by hand. Update step 6''s text to read it. 3. Coordinator skill step 7: the push is done when `atc push <name> --check` reports `CURRENT` (it fetches first); `git ls-remote origin refs/heads/main` stays as the cross-check. A first `ls-remote` right after the Owner''s reply read the old SHA in ATC-0099''s push. Any output change follows `shared/conformance/CLI.md` (spec first, then the tool, then the conformance tests). After touching the skill, `sync --root` then `validate`. No governance change. No release. A design step comes first, committed as `docs/design/<ID>.md`: the probe, the new output lines (text and `--json`), the skill text before/after.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 26f15fcfe6c1172849abba6f14f45f748847727e
+branch: claude+ATC-0100
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01: 「開單，1 和 4 一起」: the held-worktree check with the leftovers line, and the push read by `atc push --check`, in one task.'
