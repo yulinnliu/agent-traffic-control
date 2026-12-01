@@ -20,6 +20,74 @@ command before it runs, only you run `atc integrate` and `atc push`, and
 `atc push` publishes only what an integration or `atc sync` recorded. It
 does not launch or route agents.
 
+## Who it is for
+
+ATC is for you if you run several agent sessions at once on one or more
+repositories and review their work before it lands. The problems it answers:
+
+**Several agents on one repository:**
+
+- **They share one checkout.** Switching branches carries one agent's
+  uncommitted changes onto another's branch, or the agents wait in turn.
+  `atc task create` gives each task its record, branch and worktree in one
+  command.
+- **Worktrees pile up.** Nobody knows whose each one is or which can go, and
+  a cleanup deletes unfinished work or a worktree in use. Each is named
+  `<tool>+<ID>` and locked with the reason `<tool>:<ID>`; `atc task list -v`
+  shows which are removable, merged and clean; `atc task close` refuses a
+  worktree with uncommitted changes, and one with commits not merged into
+  `main` unless `--abandon` keeps its tip as the tag `archive/<ID>`.
+- **Two agents change the same files and find out at merge.** `atc task list`
+  prints an `OVERLAP` line for each pair of open tasks whose branches change
+  the same file. When `main` has moved, `atc integrate` asks for a rebase
+  of the unpublished branch, and a clean rebase keeps the review: same
+  commits, same patches, no conflict.
+- **An agent says it tested, but did not, or tested another version.** The
+  reviewer runs the project's check on the exact commit
+  (`atc test <ID> --candidate --sha <sha>`), and commits added after that one
+  stop the integration.
+- **An agent integrates or pushes to `main` on its own.** The hook refuses it
+  before it runs ([See it refuse](#see-it-refuse)).
+- **A session ends or another takes over, and nobody knows how far it got
+  or what was decided.**
+  The task record is in git, with its scope, your decisions and its test
+  level, and `atc task resume <ID>` prints the worktree and how far its
+  branch is behind `main`.
+
+**Several repositories:**
+
+- **Each repository's governance and skills drift apart.** `atc sync`
+  renders them from one release and commits them into every registered
+  project; `atc sync --check` reports drift.
+- **Nobody knows which tasks are open or what is unpushed.**
+  `atc task list --all` lists the tasks of every project, and
+  `atc push --check` lists what each repository would push.
+
+Know before you use it:
+
+- **With one agent at a time there is less to gain.** Records, review and the
+  integration check still apply, but no other session can collide with it,
+  and git and your own review cover most of the rest.
+- **The last step pushes `main` directly.** You integrate on a local `main`
+  and `atc push` pushes it to the remote's `main`; it opens no pull request.
+  A host that accepts changes to `main` only through pull-request merges
+  refuses that push. ATC governs the quality of the agents' work, not your
+  team's process, and host rules that still let you push stay in place
+  beside it.
+- **The hook guards against an agent's mistakes, not against a malicious
+  program.** It reads the text of each tool call, not what a program does
+  once it runs: a mistaken command becomes a refusal, but a program written
+  to get around it is not stopped. To limit what code can do, run the agents
+  in a container or a virtual machine.
+- **In other agent tools, your own commands still stop unreviewed work;
+  the hook does not run.** The hook installs for Claude Code and Codex. In
+  another tool, task records, review, the stop on commits added after the
+  reviewed one and the integration check in `atc integrate`, and
+  `atc push`'s stop on unrecorded commits still hold, because you run those
+  commands; what is missing is the refusal before a call runs, so an agent
+  there can run `atc integrate` or `git push` itself. The skills that carry
+  the protocol reach a tool only through `.claude/`, `.agents/` or `.dsh/`.
+
 ## What it guarantees
 
 - **Agents cannot integrate or publish their own work.** With ATC's hook
@@ -92,40 +160,6 @@ atc-testkit runs pytest only. A project in another language keeps its own
 integration check for `atc integrate`, and its tasks take only the level
 `none`. [`docs/TESTKIT.md`](docs/TESTKIT.md) is the reference.
 
-## Who it is for
-
-ATC is for you if you run several agent sessions at once on the same
-repositories, review their work before it lands, and have seen one of these:
-
-- Two sessions write the same branch, each right about its own diff.
-- One tool's cleanup removes a worktree another tool was using.
-- An agent pushes because it holds the credential.
-
-Know before you use it:
-
-- **With one agent at a time there is less to gain.** Records, review and the
-  integration check still apply, but no other session can collide with it,
-  and git and your own review cover most of the rest.
-- **The last step pushes `main` directly.** You integrate on a local `main`
-  and `atc push` pushes it to the remote's `main`; it opens no pull request.
-  A host that accepts changes to `main` only through pull-request merges
-  refuses that push. ATC governs the quality of the agents' work, not your
-  team's process, and host rules that still let you push stay in place
-  beside it.
-- **The hook guards against an agent's mistakes, not against a malicious
-  program.** It reads the text of each tool call, not what a program does
-  once it runs: a mistaken command becomes a refusal, but a program written
-  to get around it is not stopped. To limit what code can do, run the agents
-  in a container or a virtual machine.
-- **In other agent tools, your own commands still stop unreviewed work;
-  the hook does not run.** The hook installs for Claude Code and Codex. In
-  another tool, task records, review, the stop on commits added after the
-  reviewed one and the integration check in `atc integrate`, and
-  `atc push`'s stop on unrecorded commits still hold, because you run those
-  commands; what is missing is the refusal before a call runs, so an agent
-  there can run `atc integrate` or `git push` itself. The skills that carry
-  the protocol reach a tool only through `.claude/`, `.agents/` or `.dsh/`.
-
 ## Installation
 
 You need git and [uv](https://docs.astral.sh/uv/). Run these from your own
@@ -164,7 +198,7 @@ flowchart LR
     W["Writer<br/>commits the change"] --> R{"Reviewer<br/>verdict on one commit"}
     R -- FAIL --> W
     R -- PASS --> O["Owner<br/>gives clearance"]
-    O --> C["Automatic check<br/>what lands is what was reviewed,<br/>and the result passes"]
+    O --> C["Automatic check<br/>only what was reviewed,<br/>only if it passes"]
     C --> M[("main")]
     A["An agent that integrates<br/>or pushes on its own"] -- "refused before it runs" --x M
 ```

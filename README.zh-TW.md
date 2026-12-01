@@ -18,6 +18,61 @@ commit 下 verdict，再由專案的檢查驗過 `main` 將會得到的結果。
 agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行，而
 `atc push` 只發布整合或 `atc sync` 記錄過的內容。它不負責啟動或分派 agent。
 
+## 適合誰
+
+如果你同時讓好幾個 agent session 在一個或多個 repository 上工作，成果整合前
+會先審，ATC 就是為你做的。它解決的問題：
+
+**多個 agent 在同一個 repository：**
+
+- **大家共用一個 checkout。** 切換 branch 會把一個 agent 還沒提交的變更帶到
+  另一個 agent 的 branch 上，不然就只能輪流等。`atc task create` 一個指令
+  就給每個任務一份紀錄、一條 branch 和一個 worktree。
+- **worktree 越堆越多。** 沒人知道哪個是誰的、哪個能刪，清理時刪掉還沒做完
+  或正在用的 worktree。每個 worktree 都命名為 `<tool>+<ID>`，並以
+  `<tool>:<ID>` 為理由鎖住；`atc task list -v` 列出哪些已合併又乾淨、可以
+  移除；`atc task close` 會拒絕有未提交變更的 worktree；有未合併進 `main`
+  的 commit 時也會拒絕，除非加 `--abandon`，把 tip 留成 tag `archive/<ID>`。
+- **兩個 agent 改了同樣的檔案，到合併時才發現。** `atc task list` 會為每一對
+  branch 改到同一個檔案的進行中任務印一行 `OVERLAP`。`main` 已經往前時，
+  `atc integrate` 會要求把還沒發布的 branch rebase，乾淨的 rebase 會保留
+  審查結果：commit 相同、patch 相同、沒有衝突。
+- **agent 說測過了，其實沒測，或測的是另一個版本。** reviewer 在確切的那個
+  commit 上跑專案的檢查（`atc test <ID> --candidate --sha <sha>`），審過的
+  commit 之後再加的 commit 會讓整合停下。
+- **agent 自己整合或 push 到 `main`。** hook 在執行前就拒絕
+  （[實際被拒絕的樣子](#實際被拒絕的樣子)）。
+- **session 結束或換人接手，沒人知道做到哪、決定了什麼。** 任務紀錄在 git
+  裡，寫著範圍、你的決定和測試等級；`atc task resume <ID>` 會印出 worktree
+  和它的 branch 落後 `main` 多少。
+
+**多個 repository：**
+
+- **各 repository 的 governance 和 skill 各自走樣。** `atc sync` 從同一個
+  release 產生它們，commit 進每個登記的專案；`atc sync --check` 會回報走樣。
+- **沒人知道哪些任務還開著、哪些還沒 push。** `atc task list --all` 列出
+  每個專案的任務，`atc push --check` 列出每個 repository 會 push 什麼。
+
+使用前要知道：
+
+- **一次只跑一個 agent，能得到的比較少。** 任務紀錄、審查和整合檢查照樣
+  適用，只是沒有別的 session 會和它衝突，其餘大多由 git 加上你自己的 review
+  就能涵蓋。
+- **最後一步是直接 push `main`。** 你在本機 `main` 上整合，`atc push` 再把它
+  push 到 remote 的 `main`，不會開 pull request。只接受 pull request 合併的
+  `main` 會拒絕這次 push。ATC 管的是 agent 成果的品質，不是團隊的流程；
+  仍然允許你 push 的 host 規則可以和它並存。
+- **hook 防的是 agent 犯錯，不是惡意程式。** 它讀的是每個工具呼叫的文字，
+  看不到程式執行後做了什麼：出錯的指令會變成一次拒絕，但刻意繞過它的程式
+  擋不住。要限制程式能做什麼，請把 agent 放在 container 或虛擬機裡跑。
+- **用其他 agent 工具時，你執行的指令照樣會擋下沒審過的內容，只是沒有
+  hook。** hook 只裝給 Claude Code 和 Codex。用其他工具時，任務紀錄、審查、
+  `atc integrate` 對審過的 commit 之後才加的 commit 的拒絕和它的整合檢查，
+  以及 `atc push` 對沒記錄的 commit 的拒絕，都照樣成立，因為這些指令由你
+  執行；少的是在呼叫執行前擋下的那一層，所以那裡的 agent 自己就能執行
+  `atc integrate` 或 `git push`。承載流程的 skill 只會放進 `.claude/`、
+  `.agents/` 或 `.dsh/`，工具要讀這些目錄才拿得到。
+
 ## 它保證什麼
 
 - **agent 無法自己整合或發布成果。** 裝好 ATC 的 hook（Claude Code 和 Codex
@@ -79,35 +134,6 @@ atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
 `atc integrate` 跑，任務只能用 `none` 等級。完整說明見
 [`docs/TESTKIT.md`](docs/TESTKIT.md)（英文）。
 
-## 適合誰
-
-如果你同時讓好幾個 agent session 在同一批 repository 上工作、成果整合前會先
-審，而且遇過下面任一種情況，ATC 就是為你做的：
-
-- 兩個 session 寫同一條 branch，各自看自己的 diff 都沒錯。
-- A 工具清理時，刪掉了 B 工具正在用的 worktree。
-- agent 因為手上有憑證就 push 了。
-
-使用前要知道：
-
-- **一次只跑一個 agent，能得到的比較少。** 任務紀錄、審查和整合檢查照樣
-  適用，只是沒有別的 session 會和它衝突，其餘大多由 git 加上你自己的 review
-  就能涵蓋。
-- **最後一步是直接 push `main`。** 你在本機 `main` 上整合，`atc push` 再把它
-  push 到 remote 的 `main`，不會開 pull request。只接受 pull request 合併的
-  `main` 會拒絕這次 push。ATC 管的是 agent 成果的品質，不是團隊的流程；
-  仍然允許你 push 的 host 規則可以和它並存。
-- **hook 防的是 agent 犯錯，不是惡意程式。** 它讀的是每個工具呼叫的文字，
-  看不到程式執行後做了什麼：出錯的指令會變成一次拒絕，但刻意繞過它的程式
-  擋不住。要限制程式能做什麼，請把 agent 放在 container 或虛擬機裡跑。
-- **用其他 agent 工具時，你執行的指令照樣會擋下沒審過的內容，只是沒有
-  hook。** hook 只裝給 Claude Code 和 Codex。用其他工具時，任務紀錄、審查、
-  `atc integrate` 對審過的 commit 之後才加的 commit 的拒絕和它的整合檢查，
-  以及 `atc push` 對沒記錄的 commit 的拒絕，都照樣成立，因為這些指令由你
-  執行；少的是在呼叫執行前擋下的那一層，所以那裡的 agent 自己就能執行
-  `atc integrate` 或 `git push`。承載流程的 skill 只會放進 `.claude/`、
-  `.agents/` 或 `.dsh/`，工具要讀這些目錄才拿得到。
-
 ## 安裝
 
 需要 git 和 [uv](https://docs.astral.sh/uv/)。下面的指令請在你自己的終端機
@@ -143,7 +169,7 @@ flowchart LR
     W["writer<br/>提交變更"] --> R{"reviewer<br/>對一個 commit 下 verdict"}
     R -- FAIL --> W
     R -- PASS --> O["Owner<br/>放行"]
-    O --> C["自動檢查<br/>進去的就是審過的，<br/>而且結果通過"]
+    O --> C["自動檢查<br/>只收審過的，<br/>而且要通過"]
     C --> M[("main")]
     A["自己整合或 push 的 agent"] -- "執行前就拒絕" --x M
 ```
