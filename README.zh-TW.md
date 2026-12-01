@@ -9,12 +9,14 @@
 
 [English](README.md)
 
-多個 coding agent，一個發布出去的 `main`，沒有你放行，什麼都進不去。
-Agent Traffic Control（`atc`）給一個人用：你（Owner）同時讓好幾個
-Claude Code 或 Codex session 在同一批 repository 上工作。規則能成立，是因為
-工具在執行，不是因為 agent 讀了規則：被禁止的指令在執行前就被 agent 自己的
-工具擋下，`atc integrate` 和 `atc push` 只有你能執行，而 `atc push` 只發布
-整合或 `atc sync` 記錄過的內容。它不負責啟動或分派 agent。
+Agent Traffic Control（`atc`）是 human-in-the-loop 的 multi-agent coding
+工作流程：多個 agent，一個發布出去的 `main`，沒有你放行，什麼都進不去。
+你（Owner）同時讓好幾個 Claude Code 或 Codex session 在同一批 repository
+上工作，每個變更一路上都要過 quality gate：reviewer session 對一個確切的
+commit 下 verdict，再由專案的檢查驗過 `main` 將會得到的結果。這些 guardrail
+能成立，是因為工具在執行，不是因為 agent 讀了規則：被禁止的指令在執行前就被
+agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行，而
+`atc push` 只發布整合或 `atc sync` 記錄過的內容。它不負責啟動或分派 agent。
 
 ## 它保證什麼
 
@@ -51,6 +53,32 @@ hook:  Refused: `git push origin HEAD:main` matches hard-deny rule `git-push-mai
 branch 能不能整合。每條規則都是 `policies/hard-deny.yaml` 裡的一個條目；你在
 `main` 上 commit 進去的規則，機器上每個 session 下一次呼叫時就會套用。
 
+## 變更怎麼測試
+
+每份任務紀錄都帶一個測試等級：只改文字用 `none`，由 atc-testkit 跑測試的
+專案預設是 `standard`，改到拒絕、刪除、權限這類 guard 的用 `strict`
+（[`docs/TASKS.md`](docs/TASKS.md#test-levels)，英文）。專案帶有
+atc-testkit（`atc test` 背後的測試工具組）時，流程是機械式的：
+
+- **writer 跑相關的測試。** `atc test <ID>` 跑這次變更動到的測試檔、直接
+  import 被改模組的測試檔，以及專案宣告為相依的測試。每次執行都是隔離的：
+  拿掉主機的 workspace 設定，把資料目錄和暫存目錄指到一個 scratch 目錄，
+  受測的程式碼如果不是來自受測的那份 tree 就停下。它不是 sandbox：測試仍然
+  有你帳號的檔案和網路存取權。
+- **reviewer 測確切的那個 commit。**
+  `atc test <ID> --candidate --sha <sha>` 在那個 commit 會讓 `main` 得到的
+  結果上跑專案的整合檢查，`atc integrate` 也只在通過時才移動 `main`。
+  `strict` 等級下，reviewer 還會一次改掉一個 guard（`--mutants`），執行結果
+  會列出測試沒抓到的每一個改動。
+- **跑得快，又不拖垮機器。** 可平行的測試先分給多個 worker 跑，必須依序的
+  隨後再跑。worker 數會壓到可用記憶體撐得住的量，主機上每次執行都從同一個
+  共用的 worker 池取用，預設是邏輯 CPU 數的四分之三，同時跑的測試會排隊，
+  不會疊在一起。同樣輸入下已經通過的測試檔直接沿用，不再重跑。
+
+atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
+`atc integrate` 跑，任務只能用 `none` 等級。完整說明見
+[`docs/TESTKIT.md`](docs/TESTKIT.md)（英文）。
+
 ## 適合誰
 
 如果你同時讓好幾個 agent session 在同一批 repository 上工作、成果整合前會先
@@ -60,14 +88,25 @@ branch 能不能整合。每條規則都是 `policies/hard-deny.yaml` 裡的一�
 - A 工具清理時，刪掉了 B 工具正在用的 worktree。
 - agent 因為手上有憑證就 push 了。
 
-下面這些情況就不適合：
+使用前要知道：
 
-- 你一次只跑一個 agent：git 加上你自己的 review 就夠了。
-- 團隊的 `main` 已經在伺服器端由 pull request review 和 branch protection
-  把關：ATC 的做法是由一位 Owner 在本機 `main` 上整合再 push。
-- 你需要的是 sandbox：hook 讀的是工具呼叫的文字，看不到程式執行後做了什麼；
-  它把出錯的指令變成一次拒絕，不是安全邊界。
-- 你的 agent 不是跑在 Claude Code 或 Codex：hook 只涵蓋這兩個。
+- **一次只跑一個 agent，能得到的比較少。** 任務紀錄、審查和整合檢查照樣
+  適用，只是沒有別的 session 會和它衝突，其餘大多由 git 加上你自己的 review
+  就能涵蓋。
+- **最後一步是直接 push `main`。** 你在本機 `main` 上整合，`atc push` 再把它
+  push 到 remote 的 `main`，不會開 pull request。只接受 pull request 合併的
+  `main` 會拒絕這次 push。ATC 管的是 agent 成果的品質，不是團隊的流程；
+  仍然允許你 push 的 host 規則可以和它並存。
+- **hook 防的是 agent 犯錯，不是惡意程式。** 它讀的是每個工具呼叫的文字，
+  看不到程式執行後做了什麼：出錯的指令會變成一次拒絕，但刻意繞過它的程式
+  擋不住。要限制程式能做什麼，請把 agent 放在 container 或虛擬機裡跑。
+- **用其他 agent 工具時，你執行的指令照樣會擋下沒審過的內容，只是沒有
+  hook。** hook 只裝給 Claude Code 和 Codex。用其他工具時，任務紀錄、審查、
+  `atc integrate` 對審過的 commit 之後才加的 commit 的拒絕和它的整合檢查，
+  以及 `atc push` 對沒記錄的 commit 的拒絕，都照樣成立，因為這些指令由你
+  執行；少的是在呼叫執行前擋下的那一層，所以那裡的 agent 自己就能執行
+  `atc integrate` 或 `git push`。承載流程的 skill 只會放進 `.claude/`、
+  `.agents/` 或 `.dsh/`，工具要讀這些目錄才拿得到。
 
 ## 安裝
 
@@ -100,19 +139,13 @@ atc doctor                                  # 主機與 workspace 檢查
 `main` 都留在原處：
 
 ```mermaid
-flowchart TD
-    A["coordinator：atc task create"] --> B["writer：commit 並跑 atc test"]
-    B --> C{"reviewer：對確切的 SHA 下 verdict"}
-    C -- FAIL --> B
-    C -- PASS --> D["Owner：atc integrate ID --sha SHA"]
-    D --> E{"branch 在那個 SHA 之後還有 commit？"}
-    E -- "有：STOP UNREVIEWED_COMMITS，main 不動" --> C
-    E -- 沒有 --> F{"整合檢查在 main 將得到的結果上通過？"}
-    F -- "沒通過：STOP VERIFICATION_FAILED，main 不動" --> B
-    F -- 通過 --> G["main fast-forward"]
-    G --> H["coordinator：atc task close"]
-    H --> I["Owner：atc push"]
-    X["agent：atc integrate、atc push 或往 main 的 git push"] -- "hook：執行前就拒絕" --> Y["main 不動"]
+flowchart LR
+    W["writer<br/>提交變更"] --> R{"reviewer<br/>對一個 commit 下 verdict"}
+    R -- FAIL --> W
+    R -- PASS --> O["Owner<br/>放行"]
+    O --> C["自動檢查<br/>進去的就是審過的，<br/>而且結果通過"]
+    C --> M[("main")]
+    A["自己整合或 push 的 agent"] -- "執行前就拒絕" --x M
 ```
 
 `<ID>` 是任務 ID，`<sha>` 是審過的 commit，指令如下：

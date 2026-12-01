@@ -4,7 +4,7 @@
 [project]
 site_name = "Agent Traffic Control"
 site_url = "https://yulinnliu.github.io/agent-traffic-control/"
-site_description = "Governance for running several coding agents (Claude Code, Codex) on the same repositories."
+site_description = "A human-in-the-loop workflow for multi-agent coding with Claude Code and Codex: guardrails before each command, a quality gate before main."
 repo_url = "https://github.com/yulinnliu/agent-traffic-control"
 repo_name = "yulinnliu/agent-traffic-control"
 edit_uri = ""
@@ -28,8 +28,8 @@ toggle = { icon = "lucide/moon", name = "Switch to light mode" }
 # Each home page's <title> by language: README.md under the theme's language, README.<lang>.md under <lang>;
 # docs_site.py writes it into that page's front matter.
 [project.extra.home_title]
-en = "Agent Traffic Control: governance for Claude Code and Codex coding agents"
-"zh-TW" = "Agent Traffic Control：Claude Code 與 Codex coding agent 的治理層"
+en = "Agent Traffic Control: human-in-the-loop multi-agent coding for Claude Code and Codex"
+"zh-TW" = "Agent Traffic Control：Claude Code 與 Codex 的 human-in-the-loop multi-agent coding"
 
 # GitHub's heading anchors, so a link written for GitHub keeps its target on the site (design § 2.4).
 [project.markdown_extensions.toc]

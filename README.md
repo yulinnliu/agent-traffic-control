@@ -9,13 +9,16 @@
 
 [繁體中文](README.zh-TW.md)
 
-Many coding agents, one published `main`, and nothing reaches it without your
-clearance. Agent Traffic Control (`atc`) is for one person, the Owner, who
-runs several Claude Code or Codex sessions on the same repositories. Its
-rules hold because tools enforce them, not because an agent read them: the
-agent's own tool refuses a forbidden command before it runs, only you run
-`atc integrate` and `atc push`, and `atc push` publishes only what an
-integration or `atc sync` recorded. It does not launch or route agents.
+Agent Traffic Control (`atc`) is a human-in-the-loop workflow for multi-agent
+coding: many agents, one published `main`, and nothing reaches it without
+your clearance. You, the Owner, run several Claude Code or Codex sessions on
+the same repositories, and each change passes a quality gate on its way: a
+reviewer session's verdict on one exact commit, then your project's check on
+the result `main` would get. The guardrails hold because tools enforce them,
+not because an agent read them: the agent's own tool refuses a forbidden
+command before it runs, only you run `atc integrate` and `atc push`, and
+`atc push` publishes only what an integration or `atc sync` recorded. It
+does not launch or route agents.
 
 ## What it guarantees
 
@@ -57,6 +60,38 @@ ask whether its branch would integrate. Each rule is an entry in
 `policies/hard-deny.yaml`; a rule you commit there on `main` reaches every
 session on the machine at its next call.
 
+## How changes are tested
+
+Each task record carries a test level: `none` for text-only changes,
+`standard` by default where atc-testkit runs the tests, `strict` for changes
+to guards such as refusals, deletions and authority
+([`docs/TASKS.md`](docs/TASKS.md#test-levels)). In a project that carries
+atc-testkit, the test kit behind `atc test`, the steps are mechanical:
+
+- **The writer runs the related tests.** `atc test <ID>` runs the test files
+  the change touches, the ones that import a changed module directly, and the
+  ones the project declares as dependents. Each run is isolated: it drops the
+  host's workspace settings, points the data and temporary directories into
+  a scratch directory, and stops if the code under test comes from anywhere
+  but the tree being tested. It is not a sandbox: the tests keep your
+  account's file and network access.
+- **The reviewer tests the exact commit.**
+  `atc test <ID> --candidate --sha <sha>` runs the project's integration
+  check on the result `main` would get from that commit, and `atc integrate`
+  moves `main` only when it passes. Under `strict` the reviewer also changes
+  one guard at a time (`--mutants`), and the run reports each change the
+  tests miss.
+- **Fast without overloading the machine.** Parallel tests run first across
+  workers, serial ones after. The worker count is cut to what free memory
+  holds, and every run on the host draws from one shared worker pool, three
+  quarters of the logical CPUs by default, so concurrent runs wait instead
+  of piling up. A test file that already passed on the same inputs is reused
+  instead of run again.
+
+atc-testkit runs pytest only. A project in another language keeps its own
+integration check for `atc integrate`, and its tasks take only the level
+`none`. [`docs/TESTKIT.md`](docs/TESTKIT.md) is the reference.
+
 ## Who it is for
 
 ATC is for you if you run several agent sessions at once on the same
@@ -66,16 +101,30 @@ repositories, review their work before it lands, and have seen one of these:
 - One tool's cleanup removes a worktree another tool was using.
 - An agent pushes because it holds the credential.
 
-It does not fit when:
+Know before you use it:
 
-- You run one agent at a time: git and your own review already cover it.
-- Your team's `main` is gated on the server by pull-request review and branch
-  protection: ATC has one Owner integrate on a local `main` and push it.
-- You need a sandbox: the hook reads the text of a tool call, not what a
-  program does once it runs, so it turns a mistaken command into a refusal
-  and is not a security boundary.
-- Your agents run in a tool other than Claude Code or Codex: the hook covers
-  those two.
+- **With one agent at a time there is less to gain.** Records, review and the
+  integration check still apply, but no other session can collide with it,
+  and git and your own review cover most of the rest.
+- **The last step pushes `main` directly.** You integrate on a local `main`
+  and `atc push` pushes it to the remote's `main`; it opens no pull request.
+  A host that accepts changes to `main` only through pull-request merges
+  refuses that push. ATC governs the quality of the agents' work, not your
+  team's process, and host rules that still let you push stay in place
+  beside it.
+- **The hook guards against an agent's mistakes, not against a malicious
+  program.** It reads the text of each tool call, not what a program does
+  once it runs: a mistaken command becomes a refusal, but a program written
+  to get around it is not stopped. To limit what code can do, run the agents
+  in a container or a virtual machine.
+- **In other agent tools, your own commands still stop unreviewed work;
+  the hook does not run.** The hook installs for Claude Code and Codex. In
+  another tool, task records, review, the stop on commits added after the
+  reviewed one and the integration check in `atc integrate`, and
+  `atc push`'s stop on unrecorded commits still hold, because you run those
+  commands; what is missing is the refusal before a call runs, so an agent
+  there can run `atc integrate` or `git push` itself. The skills that carry
+  the protocol reach a tool only through `.claude/`, `.agents/` or `.dsh/`.
 
 ## Installation
 
@@ -111,19 +160,13 @@ you, the Owner, integrate and push. Where a step stops, `main` stays where it
 was:
 
 ```mermaid
-flowchart TD
-    A["Coordinator: atc task create"] --> B["Writer: commit and atc test"]
-    B --> C{"Reviewer: verdict on the exact SHA"}
-    C -- FAIL --> B
-    C -- PASS --> D["Owner: atc integrate ID --sha SHA"]
-    D --> E{"Commits on the branch after that SHA?"}
-    E -- "yes: STOP UNREVIEWED_COMMITS, main unchanged" --> C
-    E -- no --> F{"Integration check passes on the result main would get?"}
-    F -- "no: STOP VERIFICATION_FAILED, main unchanged" --> B
-    F -- yes --> G["main fast-forwards"]
-    G --> H["Coordinator: atc task close"]
-    H --> I["Owner: atc push"]
-    X["Agent: atc integrate, atc push or git push to main"] -- "hook: refused before it runs" --> Y["main unchanged"]
+flowchart LR
+    W["Writer<br/>commits the change"] --> R{"Reviewer<br/>verdict on one commit"}
+    R -- FAIL --> W
+    R -- PASS --> O["Owner<br/>gives clearance"]
+    O --> C["Automatic check<br/>what lands is what was reviewed,<br/>and the result passes"]
+    C --> M[("main")]
+    A["An agent that integrates<br/>or pushes on its own"] -- "refused before it runs" --x M
 ```
 
 With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands are:
