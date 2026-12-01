@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-01: 「開單處理那兩個選擇項」, the two optional findings of ATC-0096''s code review.'
+- 'Owner 2026-12-01: 「同意實作」, the design at 508f00d30b618e206d5b8d597d61c68c3c7ad61f after its PASS; the review''s two optional findings not taken (UNSUPPORTED_ENVIRONMENT stays out of the resume row, the reparse wording stays).'
