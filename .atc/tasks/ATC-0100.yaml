@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-01: 「開單，1 和 4 一起」: the held-worktree check with the leftovers line, and the push read by `atc push --check`, in one task.'
+- 'Owner 2026-12-01: 「同意實作」: design aac24a09cd7a46ee0d7830cbcabcf8a76f958f26 approved for implementation'
