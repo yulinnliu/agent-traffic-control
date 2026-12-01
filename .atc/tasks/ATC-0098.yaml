@@ -1,0 +1,20 @@
+task_id: ATC-0098
+title: Rewrite the README front page for a stranger deciding whether to try ATC
+repository: yulinnliu/agent-traffic-control
+base_sha: ad6f6a8679c89cad63b5a3eab9928ab2aebe16cc
+scope: 'Rewrite the front of `README.md` and `README.zh-TW.md` (kept in the same structure) so a stranger who runs several coding agents on one repository sees what ATC is for, sees it work and decides to try it. Found by ATC-Owner on 2026-12-01 after ATC-0096: 1. The main selling point is buried: the rules are enforced by tooling (the harness refuses, `atc integrate` refuses), not by prose an agent may ignore. It is one clause at line 18. 2. The three guarantees are written as mechanisms (`atc integrate` fast-forwards a candidate...). Each should state the outcome for the reader in one line, with the mechanism behind a link. 3. Nothing shows ATC working. Add a short demonstration of a real refusal (for example `atc integrate` refusing an unreviewed SHA, or a hard-deny refusal), captured from a real run of the installed `atc`, never invented output. 4. Positioning is diluted: the full `hami-*` skill list, the atc-testkit section and the "What is here" table compete with the core message.
+  The front page keeps what the multi-agent governance story needs; the rest moves to `docs/` (an existing page or a new one) and is reached by one link. 5. Jargon is used before it is explained (Owner, harness, candidate, verifier, record check). 6. Who it is for and who it is not for is not said. Add both, honestly (for example a single agent, or a team already gated by GitHub branch protection and PRs). Suggested outline, for the design to confirm or improve: one sentence on who it is for and what it solves, echoing the banner "Many agents. One runway. Clearance before landing."; three outcome-first guarantees; the refusal demonstration; who it is for; installation and a first task; links to the rest. The audience is strangers trying it, not existing users. A design step comes first: the new outline and the before/after text of each section, both languages, committed as `docs/design/<ID>.md`, plus where each removed section moves. No competitor comparison, no named tool as a contrast,
+  no overclaim: every statement stays true of the current code. Keep the Status version sentence that `release_check.py` pins. No change to governance, skills or code; other docs change only to receive moved README content. Run the repository''s Vale and markdownlint configuration (`shared/lint/`) on every changed file. No release.'
+tests: none
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: ad6f6a8679c89cad63b5a3eab9928ab2aebe16cc
+branch: claude+ATC-0098
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01: 「吸引陌生人試用，開單」, the README''s audience is strangers deciding whether to try ATC.'
