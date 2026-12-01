@@ -1,0 +1,20 @@
+task_id: ATC-0099
+title: 'README: reposition, rewrite the fit section, simpler task diagram'
+repository: yulinnliu/agent-traffic-control
+base_sha: dab75b995f9c0c856df7273bae39d82245e995c5
+scope: 'A second pass on the README front page (`README.md` and `README.zh-TW.md`, same structure) after ATC-0098, from the Owner''s review on 2026-12-01: 1. Positioning: say plainly that ATC is a workflow for multi-agent coding with the Owner in the loop, using the terms strangers search for where they are true of the code: multi-agent, human-in-the-loop, guardrails, agentic coding workflow, quality gate. Not "orchestration": `atc` does not launch or route agents (README opening). Concentrate the terms in the opening sentence (and the docs site description if it has one); no buzzword stuffing. 2. The section "It does not fit when" / 「下面這些情況就不適合」 overstates three of its four points. Turn it into a short "good fit" line plus "know before you use it" limits, each true of the current code: - One agent at a time: less to gain, not "does not fit". - Team PR review and branch protection: ATC governs the quality of the agents'' work, not the team''s process; `docs/TASKS.md` already has a shared
+  repository add host-side protection beside it. The real limit: the last step is the Owner integrating a local `main` and pushing it directly, so a `main` that accepts only pull-request merges refuses that push. Confirm in the code whether `atc push` has any pull-request mode before stating it. - "Sandbox" is jargon: say the hook guards against an agent''s mistakes, not a malicious program; it reads the command text, not what a program does once it runs; use a container or VM for that. A limit, not a non-fit. - Tools other than Claude Code or Codex: the hook covers those two (`docs/ENFORCEMENT.md` table), but records, review, `atc integrate`''s refusal of an unreviewed SHA and `atc push`''s refusal of unrecorded commits are Owner-side commands and hold whatever tool the agents run in; only the before-it-runs layer is missing. Check what the dsh harness gets. 3. The Mermaid flowchart in "A task from start to finish" is too dense for a stranger (error tokens, every command, a detached agent/hook
+  branch). Replace it with a left-to-right diagram of the roles and the gates only: writer, reviewer verdict on one commit (FAIL back to writer), the Owner''s clearance, the automatic check (what lands is what was reviewed; the result passes), `main`; and an agent that tries to integrate or push on its own refused before it runs, connected to `main`. Error tokens and commands stay in the command block below and `docs/WORKFLOW.md`. Keep it rendering on the docs site. A design step comes first: before/after text of each changed section, both languages, and the new diagram source, committed as `docs/design/<ID>.md`. No competitor comparison, no named tool as a contrast, no overclaim. Keep the Status version sentence that `release_check.py` pins. No change to governance, skills or code. Run the repository''s Vale and markdownlint configuration on every changed file. No release.'
+tests: none
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: dab75b995f9c0c856df7273bae39d82245e995c5
+branch: claude+ATC-0099
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01: 「開單，兩個一起處理，readme 再改一版，這次要先讓我看過才能整合」: both the fit section and the diagram in one task; the Owner sees the rendered README (both languages, diagram drawn) before the integration command is given.'
