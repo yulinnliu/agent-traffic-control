@@ -63,6 +63,8 @@ def test_an_integrated_task_loses_its_worktree_scratches_and_reports(done, atc_t
     assert found[str(topic)][0] == "DELETED" and not topic.exists()
     assert found[str(atc_tmp / "mine")][0] == "DELETED" and (atc_tmp / "theirs").is_dir()
     assert sorted(path.name for path in reports.iterdir()) == ["DEMO-0002-def.md"]
+    assert payload["left"] == {"worktree": None, "branch": None, "scratches": [], "runs": [], "reports": [],
+                               "unregistered": []}
 
 
 def test_check_lists_what_the_run_would_do_and_deletes_nothing(done, atc_tmp: Path,
@@ -73,7 +75,7 @@ def test_check_lists_what_the_run_would_do_and_deletes_nothing(done, atc_tmp: Pa
     before = ledger.read_bytes()
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     assert code == 0, (payload, err)
-    assert (payload["verdict"], payload["check"]) == ("CHECK", True)
+    assert (payload["verdict"], payload["check"], payload["left"]) == ("CHECK", True, None)
     found = outcomes(payload)
     assert found[str(topic)][0] == "DELETE"
     assert found[str(atc_tmp / "mine")][0] == "DELETE"
@@ -105,6 +107,36 @@ def test_check_exits_1_when_an_item_would_be_refused(done, capsys: pytest.Captur
     assert payload["counts"]["refused"] == 1 and topic.is_dir()
 
 
+HELD = "PERMISSION_DENIED: held open: .; a session or process has its working directory or an open file there"
+
+
+def test_check_refuses_a_worktree_held_open_and_names_it_in_the_hint(done, monkeypatch: pytest.MonkeyPatch,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    ws, topic, environ = done
+    monkeypatch.setattr(hw, "first_held_in_tree", lambda top: top)
+    code, payload, err = close(ws, environ, capsys, ws.root, "--check")
+    assert code == 1 and outcomes(payload)[str(topic)] == ("REFUSED", HELD), (payload, err)
+    assert payload["hint"] == (f"end or archive the session or process that holds the worktree open, then run "
+                               f"atc task close {TASK} --check again")
+    assert payload["left"] is None and topic.is_dir()
+
+
+def test_a_run_on_a_held_worktree_leaves_it_and_says_so(done, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    ws, topic, environ = done
+    monkeypatch.setattr(hw, "first_held_in_tree", lambda top: top)
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 3 and payload["verdict"] == "REFUSED", (payload, err)
+    found = outcomes(payload)
+    assert found[str(topic)] == ("REFUSED", HELD)
+    assert sorted(path for path, (outcome, _) in found.items() if outcome == "DELETED") == sorted(
+        str(path) for path in (atc_tmp / "mine", Path(environ["HOME"]) / ".atc" / "reports" / f"{TASK}-abc.md",
+                               Path(environ["HOME"]) / ".atc" / "reports" / f"{TASK}-abc-review.md"))
+    assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+widget", "scratches": [],
+                               "runs": [], "reports": [], "unregistered": []}
+    assert topic.is_dir()
+
+
 def test_the_working_directorys_worktree_is_refused(done, capsys: pytest.CaptureFixture[str]) -> None:
     ws, topic, environ = done
     code, payload, err = close(ws, environ, capsys, topic)
@@ -129,6 +161,12 @@ def test_keep_exceptions_in_the_record_are_kept(ws: Workspace, atc_tmp: Path, tm
     assert outcomes(payload) == {str(topic): ("KEPT", "record keep"),
                                  str(reports / f"{TASK}-x.md"): ("KEPT", "record keep")}
     assert topic.is_dir() and (reports / f"{TASK}-x.md").is_file()
+    assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+kept", "scratches": [],
+                               "runs": [], "reports": [str(reports / f"{TASK}-x.md")], "unregistered": []}
+    assert task_records.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
+    relative = topic.relative_to(ws.root).as_posix()
+    assert capsys.readouterr().out.splitlines() == [
+        f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch worktree-claude+kept, reports 1"]
 
 
 def test_a_task_main_does_not_hold_is_refused_before_anything(ws: Workspace, atc_tmp: Path,
@@ -554,7 +592,7 @@ def test_kept_reports_write_no_ledger_line(ws: Workspace, atc_tmp: Path, tmp_pat
 def test_close_prints_one_verdict_line(done, capsys: pytest.CaptureFixture[str]) -> None:
     ws, _topic, environ = done
     assert task_records.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
-    assert capsys.readouterr().out.splitlines() == [f"CLOSED {TASK}: 4 deleted"]
+    assert capsys.readouterr().out.splitlines() == [f"CLOSED {TASK}: 4 deleted; left: none"]
 
 
 def test_each_deleted_report_but_a_writer_report_leaves_a_summary_line(

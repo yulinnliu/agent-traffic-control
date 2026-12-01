@@ -10,6 +10,7 @@ found and removed the same way.
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import os
 import re
@@ -226,6 +227,53 @@ def first_reparse_in_tree(top: str) -> str | None:
                 if getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT or stat.S_ISLNK(st.st_mode):
                     return entry.path
                 if stat.S_ISDIR(st.st_mode):
+                    pending.append(entry.path)
+    return None
+
+
+ERROR_SHARING_VIOLATION = 32
+DELETE_ACCESS = 0x00010000
+SHARE_ALL = 0x7  # FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+OPEN_EXISTING = 3
+OPEN_FLAGS = 0x02000000 | 0x00200000  # FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+
+if os.name == "nt":
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+    _kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                      wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    INVALID_HANDLE = wintypes.HANDLE(-1).value
+
+
+def _held(path: str) -> bool:
+    """Whether another process holds ``path`` open without delete sharing: a ``DELETE`` open with every share mode
+    fails with a sharing violation exactly then. The handle is closed at once; nothing changes. Windows only."""
+    handle = _kernel32.CreateFileW("\\\\?\\" + os.path.abspath(path), DELETE_ACCESS, SHARE_ALL, None,
+                                   OPEN_EXISTING, OPEN_FLAGS, None)
+    if handle == INVALID_HANDLE:
+        return ctypes.get_last_error() == ERROR_SHARING_VIOLATION
+    _kernel32.CloseHandle(handle)
+    return False
+
+
+def first_held_in_tree(top: str) -> str | None:
+    """The first entry of ``top``, itself included, that another process holds open (a working directory, an open
+    file); Windows only, since elsewhere such a handle never stops a removal. Reparse points are not entered."""
+    if os.name != "nt":
+        return None
+    if _held(top):
+        return top
+    pending = [top]
+    while pending:
+        with os.scandir(pending.pop()) as it:
+            for entry in it:
+                if _held(entry.path):
+                    return entry.path
+                if entry.is_dir(follow_symlinks=False):
                     pending.append(entry.path)
     return None
 
@@ -544,6 +592,11 @@ def assess(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
     reparse = first_reparse_in_tree(target)
     if reparse is not None:
         return Result("PATH_UNSAFE", target, "reparse", {"reparse_point": reparse}), target, entry
+    held = first_held_in_tree(target)
+    if held is not None:
+        inside = os.path.relpath(held, target).replace(os.sep, "/")
+        return Result("PERMISSION_DENIED", target, f"held open: {inside}; a session or process has its working "
+                      "directory or an open file there", {"held": held}), target, entry
     return None, target, entry
 
 

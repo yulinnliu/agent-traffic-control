@@ -199,43 +199,48 @@ the map from task ID to session and nothing a record, Git or
    a precondition.
    - Confirm `main` at the integrated SHA and the task record at its
      post-integration state.
-   - From outside the task's worktree run `atc task close <task> --check`,
-     then `atc task close <task>`. In a repository without
-     managed worktrees remove the topic branch with
-     `git -C <main checkout> branch -d <topic branch>`; `-d` deletes only a
-     branch `main` already contains.
    - Stop each reviewer subagent of the task that the background list still
      shows as running or waiting; one that has finished needs nothing. Until
      its last re-review it stays alive for fix re-reviews.
-   - Archive the task's sessions, then run `atc task close <task>` again
-     for what a session's working directory held. A refused archive is read through the session's state:
-     a running session's writer ends its work; a pinned or idle one goes to
-     the Owner.
+   - Archive the task's sessions. A refused archive is read through the
+     session's state: a running session's writer ends its work; a pinned or
+     idle one goes to the Owner.
+   - From outside the task's worktree run `atc task close <task> --check`.
+     A worktree it refuses as `held open` is still some session's or
+     process's working directory: end or archive it and check again. Then
+     run `atc task close <task>`. In a repository without managed worktrees
+     remove the topic branch with
+     `git -C <main checkout> branch -d <topic branch>`; `-d` deletes only a
+     branch `main` already contains.
    - Leave the items the task record's `keep` lists.
-   - Check with `atc test --list <task>` and `atc task list <task> -v` that
-     no scratch, dependent run or worktree of the task is left, and that
-     `~/.atc/reports/<task>-*.md` is gone. Remove a leftover the task owns:
-     its report files and the scratches registered to it. An unregistered
-     scratch, a kept worktree or anything else is the Owner's question.
+   - Read the close's verdict line after `left:`: `none`, or each part of
+     the task that remains. Remove a leftover the task owns: its report
+     files and the scratches registered to it, then close again. A
+     worktree, a branch, an unregistered directory not kept by `keep` or
+     anything else is the Owner's question.
    - Report the result to the Owner. Ask the Owner only about the
      exceptions: those `DELIVERY.md` § Close-out sends there (`REFUSED` and
      `ANOMALY` lines, items outside the task, a pinned or idle session's
      refused archive) and the leftovers the item above puts to the Owner.
 
-   Done when each item is removed, kept by the record's `keep` or put to
-   the Owner as an exception.
+   Done when the last close reads `left: none`, or each part it names is
+   kept by the record's `keep` or put to the Owner as an exception.
 7. **Hand the Owner the push** (`DELIVERY.md` § 10). For whatever is
    integrated and unpushed, run `atc push <name> --check`, give the Owner
    the commits it lists and the push command of `GIT_WORKFLOW.md`
    § Owner-run commands; a refusal (an unrecorded commit, `main` behind or
-   diverged) goes to the Owner instead. The push is done when
-   `git ls-remote origin refs/heads/main` names that SHA or a descendant.
+   diverged) goes to the Owner instead. After the Owner's reply, read the
+   push with `atc push <name> --check`, which fetches first: it is done
+   when that reports `CURRENT`, or its listing no longer contains that SHA
+   (a later integration is waiting), and
+   `git ls-remote origin refs/heads/main` naming that SHA or a descendant
+   is the cross-check.
    Then write the coordinator hand-over the project's handoff rules call for
    (`hami-handoff-reminder` `references/handoff-document.md` § The handoff
    document): one file, final state, what waits on the Owner.
 
-   Done when the push is read from `git ls-remote` or waits on the Owner,
-   and the hand-over is written.
+   Done when the push is read from `atc push <name> --check` and confirmed
+   by `git ls-remote`, or waits on the Owner, and the hand-over is written.
 
 For a status question, read `atc task list --all`.
 

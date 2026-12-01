@@ -317,10 +317,37 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
                 lines.append(f"DELETED {report}")
             except (OSError, UnicodeError) as error:
                 lines.append(f"REFUSED {report} ({error})")
-    return report_close(task, lines, check, verbose, as_json, root)
+    left = None if check else left_of(ctx, repo, branch, task, tmp, locations.atc_home(environ), worktree)
+    return report_close(task, lines, check, verbose, as_json, root, left)
 
 
-def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_json: bool, root: Path) -> int:
+def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Path, home: Path,
+            worktree: Path | None) -> dict:
+    """What of the task remains after the run: the worktree (registered, or the directory at its managed path),
+    the branch, its registered scratches with their dependent runs, its report files and the unregistered
+    directories named for it."""
+    found = hw.find(ctx, branch) if branch else None
+    managed = os.path.join(ctx.project.worktrees, branch.removeprefix("worktree-")) if branch else None
+    path = found["worktree"] if found else (managed if managed and os.path.lexists(managed) else None)
+    scratches = task_scratches(tmp, task, worktree)
+    return {"worktree": path,
+            "branch": branch if branch and _rev(repo, f"refs/heads/{branch}") else None,
+            "scratches": scratches,
+            "runs": sorted({run for item in scratches for run in scratch.dependent_runs(tmp, item)
+                            if not any(locations.same_path(run, other) for other in scratches)}),
+            "reports": [str(report) for report in sorted((home / REPORTS).glob(f"{task}-*.md"))],
+            "unregistered": [str(child) for child in unregistered_scratches(tmp, task, scratches)]}
+
+
+def left_text(left: dict, root: Path) -> str:
+    parts = ([f"worktree {cli_conventions.relative(left['worktree'], root)}"] if left["worktree"] else []) + \
+            ([f"branch {left['branch']}"] if left["branch"] else []) + \
+            [f"{key} {len(left[key])}" for key in ("scratches", "runs", "reports", "unregistered") if left[key]]
+    return "left: " + (", ".join(parts) or "none")
+
+
+def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_json: bool, root: Path,
+                 left: dict | None = None) -> int:
     counts = {word: sum(line.startswith(f"{word} ") for line in lines)
               for word in ("DELETED", "DELETE", "KEPT", "REFUSED", CONSENT)}
     deleted = counts["DELETE" if check else "DELETED"]
@@ -337,17 +364,23 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
         target, _, why = rest.partition(" (")
         items.append({"outcome": outcome, "path": target, "why": why[:-1] if why.endswith(")") else why or None})
     verdict = "REFUSED" if refused else ("CHECK" if check else "CLOSED")
-    hint = (f"each REFUSED item names why; fix it and run atc task close {task}{' --check' if check else ''} again"
-            if refused else None)
+    held = any(line.startswith("REFUSED ") and "PERMISSION_DENIED: held open: " in line for line in lines)
+    again = f"run atc task close {task}{' --check' if check else ''} again"
+    others = ", and fix each other REFUSED item" if held and refused > 1 else ""
+    hint = (None if not refused else
+            f"end or archive the session or process that holds the worktree open{others}, then {again}" if held
+            else f"each REFUSED item names why; fix it and {again}")
     if as_json:
         print(json.dumps({"verdict": verdict, "hint": hint, "task": task, "check": check, "items": items,
-                          "counts": {k.lower(): v for k, v in counts.items()}}, indent=2))
+                          "counts": {k.lower(): v for k, v in counts.items()}, "left": left}, indent=2))
         return code
     shown = [line for line in lines if verbose or line.startswith(("REFUSED ", f"{CONSENT} "))]
     word = "to delete" if check else "deleted"
     summary = f"{verdict} {task}: {deleted} {word}"
     if counts[CONSENT]:
         summary += f", {counts[CONSENT]} need the Owner's consent"
+    if left is not None:
+        summary += "; " + left_text(left, root)
     if refused:
         print(f"STOP ITEM_REFUSED: {refused} refused, {deleted} {word}", file=sys.stderr)
         print(f"hint: {hint}", file=sys.stderr)

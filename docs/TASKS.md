@@ -175,9 +175,14 @@ working directory's.
    tree that of `reviewed`, the branch still at `reviewed`), the branch counts
    as merged and its tip is kept as the tag `archive/<ID>`; any other squashed
    branch is refused `UNMERGED`; an empty directory left at that branch's managed path after Git
-   unregistered the worktree goes too. A worktree that holds the working
-   directory ends `SKIPPED (working directory)`, for the coordinator to
-   remove.
+   unregistered the worktree goes too. A worktree that holds the command's
+   own working directory ends `REFUSED` (`the working directory is inside
+   it; run it from elsewhere`). On Windows a worktree with an entry another
+   process holds open, as a session's working directory or a file it has
+   open, ends `REFUSED` (`PERMISSION_DENIED: held open: <path inside it>;
+   ...`) before anything is changed, and `hint` says to end or archive that
+   session or process first; elsewhere such a handle does not stop the
+   removal.
 3. The scratches whose registry line names the task, or whose `tree` lies
    inside the task's worktree (paths compared as real paths without case),
    with their dependent runs (`ATC_HOME.md` § Deleting), are deleted as
@@ -209,27 +214,41 @@ working directory's.
    integrations take only lines with a `candidate_sha`, so these lines change
    no status.
 
-An item the record's `keep` names (`worktree`, `scratches` or `reports`) ends
-`SKIPPED (keep)` on every run; `keep` is permanent. Every item ends on one
-line, `DELETED`, `SKIPPED` or `REFUSED` with the reason, and the verdict line
-`CLOSED|CHECK|REFUSED ID: N deleted ...` counts them; the exit code is 0 when
-none is `REFUSED`, 3 when one is `REFUSED` and another `DELETED`, else 1. A
-refusal also prints `STOP ITEM_REFUSED: <count> refused, <count> deleted; ...`
-on stderr, then `hint:`. `-v` lists every item and `--json` prints the items
-and counts.
+An item the record's `keep` names (`worktree`, `scratches` or `reports`)
+ends `KEPT <path> (record keep)` on every run; `keep` is permanent. Every
+item ends on one line with its reason: `DELETED`, `KEPT`, `REFUSED`,
+`CONSENT`, or `SKIPPED` for a scratch already gone, and a scratch's
+`ANOMALY` and `LEFT` link lines (`ATC_HOME.md` § Deleting). The verdict
+line `CLOSED|REFUSED ID: <n> deleted[, <n> need the Owner's consent]`
+counts them and ends with `; left: none`, or `; left: ` and each part of
+the task that remains after the run, in this order and only when present:
+`worktree <path>`, `branch <name>`, `scratches <n>`, `runs <n>` (dependent
+runs of those scratches), `reports <n>`, `unregistered <n>` (the `CONSENT`
+directories); kept items count. The exit code is 0 when none is
+`REFUSED`, 3 when one is `REFUSED` and another `DELETED`, else 1. A
+refusal also prints `STOP ITEM_REFUSED: <n> refused, <n> deleted` on
+stderr, then `hint:`. `-v` lists every item, and without it only the
+`REFUSED` and `CONSENT` lines follow the verdict line. `--json` prints
+`verdict`, `hint`, `task`, `check`, the `items` (`outcome`, `path`, `why`),
+the `counts` and `left` (`worktree` and `branch` a path or name or `null`,
+`scratches`, `runs`, `reports` and `unregistered` lists of paths).
 
 `--check` rehearses the run: it deletes nothing, writes no ledger line,
 unregisters no scratch and takes no lock. Every item ends on the line the
-run would give it, `DELETED`, `SKIPPED` or `REFUSED`, each with its reason: a
-worktree's comes from the read-only audit of `atc task list -v` (`removable`,
-or what keeps it), a scratch's names it a registered scratch or a dependent
-run, or is the `REFUSED` with its `ANOMALY` links that step 4 of
-`ATC_HOME.md` § Deleting would give it, and a report's previews its ledger line's `role` and `verdict`. The last
-line counts them and says nothing was deleted. The exit code is 0 when no
-item would be `REFUSED`, else 1 with
-`STOP ITEM_REFUSED: <count> would be refused; ...` on stderr; `--json` gives
-`verdict` `READY` or `REFUSED` and `check: true`. A step the check cannot see,
-such as a file locked at deletion time, still ends `REFUSED` on the run.
+run would give it, with `DELETE` for what the run would delete, and
+`KEPT`, `REFUSED`, `CONSENT` or `SKIPPED` as on the run, each with its
+reason: a worktree's comes from the checks the run makes before it changes
+anything (`removable`, or what keeps it, a held-open entry included), a
+scratch's names it a registered scratch or a dependent run, or is the
+`REFUSED` with its `ANOMALY` links that step 4 of `ATC_HOME.md`
+§ Deleting would give it, and a report's previews its ledger line's
+`role` and `verdict`. The verdict line `CHECK|REFUSED ID: <n> to
+delete[, <n> need the Owner's consent]` counts them and has no `left:`
+part. The exit code is 0 when no item would be `REFUSED`, else 1 with
+`STOP ITEM_REFUSED: <n> refused, <n> to delete` on stderr; `--json` gives
+`verdict` `CHECK` or `REFUSED`, `check: true` and `left: null`. A step the
+check cannot see, such as a file locked at deletion time, still ends
+`REFUSED` on the run.
 
 `atc-maintain validate` runs the record check on this repository and
 `atc sync --check` on every registered project. A check reports: a file that

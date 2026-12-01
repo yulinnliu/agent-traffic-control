@@ -440,6 +440,54 @@ def test_destination_without_subdirectory_rights_is_permission_denied(ws: Worksp
     assert hw.key(probed[0]) == hw.key(str(ws.root))
 
 
+# removal: an entry another process holds open (docs/TASKS.md § Close-out, item 2)
+
+HELD = "a session or process has its working directory or an open file there"
+
+
+def sleeper(cwd: Path) -> subprocess.Popen:
+    """A child process whose working directory is ``cwd``, alive until the test kills it."""
+    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=cwd)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a held entry")
+def test_a_worktree_a_process_works_in_is_held_open(ws: Workspace) -> None:
+    path = merged_task(ws)
+    (path / "sub").mkdir()
+    child = sleeper(path / "sub")
+    try:
+        result, _, _ = hw.assess(ws.ctx(), f"claude+{TASK}", task_id=TASK)
+        assert (result.code, result.detail) == ("PERMISSION_DENIED", f"held open: sub; {HELD}")
+        removed = hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK)
+        assert removed.detail == f"held open: sub; {HELD}" and ws.locked(path) == LOCK and path.is_dir()
+    finally:
+        child.kill()
+        child.wait()
+    assert hw.assess(ws.ctx(), f"claude+{TASK}", task_id=TASK)[0] is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a held entry")
+def test_a_file_held_open_is_found(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    held = tmp_path / "a" / "f.txt"
+    held.write_text("x", encoding="utf-8")
+    with held.open(encoding="utf-8"):
+        assert hw.first_held_in_tree(str(tmp_path)) == str(held)
+    assert hw.first_held_in_tree(str(tmp_path)) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows refuses to delete a held entry")
+def test_nothing_is_held_off_windows(ws: Workspace) -> None:
+    path = merged_task(ws)
+    child = sleeper(path)
+    try:
+        assert hw.first_held_in_tree(str(path)) is None
+        assert hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK).code == "OK"
+    finally:
+        child.kill()
+        child.wait()
+
+
 # removal: restoration of the lock and the refusal kinds
 
 def test_failed_removal_restores_the_lock(ws: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
