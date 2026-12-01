@@ -24,7 +24,8 @@ Three guarantees are held by tooling, not by an agent reading the rules:
   [`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)).
 - **Every worktree says whose it is.** `atc task create` locks each worktree
   with its harness and task ID, and `atc task close` refuses one with
-  uncommitted changes or commits not merged into `main`
+  uncommitted changes, or with commits not merged into `main` unless
+  `--abandon` keeps the branch tip as the tag `archive/<ID>`
   ([`docs/TASKS.md`](docs/TASKS.md)).
 - **Hard denies are harness configuration, not prose.** One
   `hard-deny.yaml` becomes Claude Code's `permissions.deny`, a Codex rules

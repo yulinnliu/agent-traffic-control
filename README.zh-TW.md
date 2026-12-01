@@ -24,7 +24,8 @@ orchestrator。
   [`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)）。
 - **每個 worktree 都寫明是誰的。** `atc task create` 用 harness 和 task ID
   鎖住每個 worktree；有未提交變更、或有還沒合進 `main` 的 commit 的
-  worktree，`atc task close` 會拒絕（[`docs/TASKS.md`](docs/TASKS.md)）。
+  worktree，`atc task close` 會拒絕；後者可以加 `--abandon` 結案，branch 的
+  tip 會留成 tag `archive/<ID>`（[`docs/TASKS.md`](docs/TASKS.md)）。
 - **hard deny 是 harness 的設定，不是文字。** 同一份 `hard-deny.yaml` 會變成
   Claude Code 的 `permissions.deny`、Codex 的 rules 區塊、git pre-commit hook，
   以及 Owner 在每台機器裝一次的 PreToolUse hook，被禁止的動作由 harness 直接
