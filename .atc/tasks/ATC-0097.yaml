@@ -1,0 +1,19 @@
+task_id: ATC-0097
+title: Name the close override and the resume path stop in the README and TASKS.md
+repository: yulinnliu/agent-traffic-control
+base_sha: cbad57814f25a1c6a93c2eb2fdc1269e0a8caf7d
+scope: 'Two optional findings from ATC-0096''s code review (verdict `ATC-0096-cbad578...-review.md`), each a wording addition that stays true of the current code: 1. `README.md` and `README.zh-TW.md` guarantee 2 say `atc task close` refuses a worktree with commits not merged into `main`; it does not say that `atc task close --abandon` closes such a worktree (`managed_worktree.py` around :44 and :534-537). Add the override in both languages, keeping guarantee 2 one sentence if it fits, without overclaiming. 2. The `atc task resume` row of `docs/TASKS.md` § Commands leaves out the `PATH_UNSAFE` stop for a worktree outside the worktrees root or replaced by a reparse point (`managed_worktree.py` around :452-454). Add it. A design step comes first: the before/after text of each changed line, both README languages, committed as `docs/design/<ID>.md`. No other change to governance, skills, code or docs. Run the repository''s Vale and markdownlint configuration (`shared/lint/`) on every changed
+  file. No release.'
+tests: none
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: cbad57814f25a1c6a93c2eb2fdc1269e0a8caf7d
+branch: claude+ATC-0097
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-01: 「開單處理那兩個選擇項」, the two optional findings of ATC-0096''s code review.'
