@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-05: 「開單，兩項一起」: the registered task scratch without atc-testkit, and start_session''s model by role, in one task.'
+- 'Owner 2026-12-05: 「同意實作」: the design at a138edc (atc checkout --no-git --task, the atc-review and adapter text), with the review''s four notes folded into the implementation.'
