@@ -1,0 +1,19 @@
+task_id: ATC-0101
+title: A task scratch without atc-testkit; start_session passes the model by role
+repository: yulinnliu/agent-traffic-control
+base_sha: 902086464a375dad741c4f2cea712c36b8da9ea1
+scope: 'From RIA-0157''s close-out (2026-12-05, relayed from ria-project''s retro), two gaps: 1. A project without atc-testkit has no way to register a reviewer''s scratch to its task. The reviewer builds one by hand (`git archive` plus the project''s install, e.g. `npm ci`) under `~/.atc/tmp/<ID>-...`; `atc task close` then lists it as `CONSENT` (named for the task, not registered) and the Owner deletes it by hand, on every task of such a project. Give `atc` a way to make a scratch copy of a task''s tree (its branch tip, or a named commit on it) that is registered to the task in the scratch registry, so `atc test --list <ID>` shows it and `atc task close` removes it, with no atc-testkit in the project. Decide in the design whether this extends `atc checkout --no-git` (today: a commit on `main`, registered but bound to no task; `build_checkout.py`) or is a new form, and how its output reads (text and `--json`). Then make `atc-review` (§ the writer''s and reviewer''s scratch text around "Every
+  run registers its scratch to the task") name that form for a project without atc-testkit, so a reviewer there writes its output inside a registered scratch. 2. The Claude adapter of `atc-coordinator` (`shared/skills/atc-coordinator/adapters/claude.md`) names the model per role but not where it goes: `start_session` takes it as `model`, and a call that omits it runs the app''s configured subagent model (RIA-0157''s writer started on Haiku). Say that each `start_session` passes `model` by role. Any output change follows `shared/conformance/CLI.md` (spec first, then the tool, then the conformance tests). After touching a skill or overlay, `sync --root` then `validate`. No governance change. No release. A design step comes first, committed as `docs/design/<ID>.md`: the command form, its registry line and how close-out takes it, the output lines (text and `--json`), the skill text before/after.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 902086464a375dad741c4f2cea712c36b8da9ea1
+branch: claude+ATC-0101
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-05: 「開單，兩項一起」: the registered task scratch without atc-testkit, and start_session''s model by role, in one task.'
