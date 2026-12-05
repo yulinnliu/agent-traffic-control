@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -61,8 +60,11 @@ def built_project(built: Path) -> tuple[str, str]:
 
 
 @pytest.fixture()
-def ws(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Ws:
-    """A workspace with project demo: two commits on main and one on a side branch."""
+def ws(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
+       atc_tmp: Path) -> Ws:
+    """A workspace with project demo: two commits on main and one on a side branch. Its ``<tmp>`` is the test's own,
+    so a scratch it names is no other test's, also where the session's ``<tmp>`` is the platform's, shared by all
+    workers."""
     monkeypatch.delenv("ATC_ROOT", raising=False)
     root = tmp_path / "workspace"
     on_main, off_main = git_history.copied(tmp_path_factory, "build-checkout-project", root, built_project)
@@ -128,17 +130,13 @@ TASK = "DEMO-0001"
 
 
 @pytest.fixture()
-def tip(ws: Ws) -> Iterator[str]:
-    """The tip of branch `side` after a commit of the record of DEMO-0001, which binds `side`; the task's scratches
-    are removed afterwards, since the ATC home's tmp outlives the test."""
+def tip(ws: Ws) -> str:
+    """The tip of branch `side` after a commit of the record of DEMO-0001, which binds `side`."""
     git(ws.project, "switch", "-q", "side")
     (ws.project / ".atc" / "tasks").mkdir(parents=True)
     found = commit(ws.project, f".atc/tasks/{TASK}.yaml", f"task_id: {TASK}\ntitle: demo\nbranch: side\n")
     git(ws.project, "switch", "-q", "main")
-    yield found
-    left = [str(path) for path in ws.tmp().glob(f"{TASK}-*")]
-    if left:
-        scratch.clean(left, say=lambda _line: None)
+    return found
 
 
 def task_row(ws: Ws, place: Path) -> scratch.Row | None:
