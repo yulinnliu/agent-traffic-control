@@ -206,7 +206,7 @@ workspace 只裝 skill、安裝 workspace 的更多細節，以及讓已安裝�
 
 ## 狀態
 
-目前版本是 0.13.0，也就是 Python adapter 的版號。
+目前版本是 0.14.0，也就是 Python adapter 的版號。
 governance、policy、schema、skill、conformance fixture 和 Python 參考實作都
 已經到位。release 怎麼驗證和發布，寫在 `docs/development/RELEASING.md`。
 

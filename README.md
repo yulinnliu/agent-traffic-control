@@ -236,7 +236,7 @@ terms the rules use, and [`SCOPE.md`](SCOPE.md) says what belongs here.
 
 ## Status
 
-Version 0.13.0, the version the Python adapter carries. Governance, policies,
+Version 0.14.0, the version the Python adapter carries. Governance, policies,
 schemas, skills, conformance fixtures and the Python reference implementation
 are in place. `docs/development/RELEASING.md` says how a release is validated
 and published.
