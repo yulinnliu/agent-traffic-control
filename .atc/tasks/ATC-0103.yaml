@@ -1,0 +1,19 @@
+task_id: ATC-0103
+title: Fix the two atc checkout --task tests that fail on the Windows CI runner
+repository: yulinnliu/agent-traffic-control
+base_sha: c3bc0733a600cceb7eba0efc4ad138cb1c3383c7
+scope: 'The v0.14.0 tag''s `validate.yml` run (GitHub Actions run 47476046380, 2026-12-05) failed in `python-adapter (windows-latest)` only: 2 failed, 3463 passed, both ATC-0101 tests in `adapters/python/tests/test_build_checkout.py`: - `test_a_task_export_is_registered_to_the_task_and_removed` (`:163`): the second `--no-git --task` call prints `CURRENT`, then `--remove` prints `ABSENT ... C:\Users\runneradmin\AppData\Local\Temp\DEMO-0001-<sha7>`. - `test_a_current_task_export_registers_its_missing_line` (`:175`): after `scratch.unregister`, the second call prints `CHECKOUT`, not `CURRENT`. In both, the exported tree is gone between calls on the runner; Ubuntu and this host''s Windows runs pass. Find the cause (read `gh run view 47476046380 --log-failed`; the runner''s tmp is `%TEMP%`), decide whether it is a defect of `atc checkout --no-git --task` (`build_checkout.py`, the scratch registry in `atc_testkit.scratch`) or of the tests, and fix that, so the Windows runner passes. If it is a
+  defect of the tool, the fix covers its real use (a reviewer''s scratch on a Windows host). The topic branch is not pushed, so CI cannot confirm the fix before integration: the step report names the cause with the evidence that shows it, and a test reproduces the condition on this host where it can; the Owner''s dispatch of `validate.yml` on `main` after integration is the final check. No release in this task; the Owner decides on 0.14.1 separately. The `v0.14.0` tag stays as it is.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: c3bc0733a600cceb7eba0efc4ad138cb1c3383c7
+branch: claude+ATC-0103
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-05: 「先只開修正單」: a fix task for the two Windows CI failures; no release in it.'
