@@ -115,7 +115,10 @@ reports the new tip.
 Where the project runs its tests through `atc-testkit`, run the task's
 related tests against the worktree with `atc test <task>`; `atc test -h`
 gives the other forms. Elsewhere the targeted test commands are the ones the
-project's `AGENTS.md` names. Every run registers its scratch to the task
+project's `AGENTS.md` names, and a scratch copy of a commit is
+`atc checkout <project> <sha> --no-git --task <task>`: the export
+`<tmp>/<task>-<sha7>/tree`, where the project's install runs. Every run and
+every such export registers its scratch to the task
 (`atc test --list <task>` lists them), so `atc task close` removes it; a
 directory under `<tmp>` named for the task but not registered to it is
 listed for the Owner's consent and never deleted. A reviewer, a subagent
@@ -197,13 +200,17 @@ from reading is sent as a FAIL with no test or mutant run after it.
    continue; do not stop to ask the holder to verify a premise you can check
    yourself. Done when the branch tip equals that SHA.
 2. **Build a scratch copy and lint it** with
-   `atc test <task> --lint --sha <sha>`; strip ambient credentials from the
-   shell that runs it. `LINT_FAILED` is a FAIL with nothing read or run after it. Tests and
+   `atc test <task> --lint --sha <sha>`, or in a project without
+   `atc-testkit` with `atc checkout <project> <sha> --no-git --task <task>`
+   and the install and lint the project's `AGENTS.md` names; strip ambient
+   credentials from the shell that runs it. `LINT_FAILED` or a failed lint is
+   a FAIL with nothing read or run after it. Tests and
    mutants never run in a live worktree. Prepare and delete a `.venv` in the
    copy as "Writer: the step report" says. An exported tree can differ only
    in line endings, so compare files with carriage returns ignored. Done when
    an import-location guard proves the copy, not an installed checkout, is
-   what runs.
+   what runs; without `atc-testkit`, when every command ran with the
+   export's `tree` as its working directory.
 3. **Walk the real path.** Trace from the user-facing entry to the external
    effect (the order request, the published event, the written record) and
    list every gate and required input on the way. Done when each one is shown

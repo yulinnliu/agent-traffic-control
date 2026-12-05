@@ -250,7 +250,12 @@ For a status question, read `atc task list --all`.
   conversation, with its working directory at the task's place (step 3).
 - Model by role (§ Sessions and decisions): Opus for the strongest tier,
   Sonnet for the middle, Haiku for the lightest; the effort setting follows
-  the same tier. Fable only after the Owner agreed for that session.
+  the same tier. Fable only after the Owner agreed for that session. Every
+  `start_session` passes the role's full model ID as `model` and its effort
+  as `effort`; every Agent call passes the role's alias (`opus`, `sonnet`,
+  `haiku`) as `model`. A `start_session` without `model` runs this
+  session's model or the Owner's cheaper subagent model, and one without
+  `effort` this session's effort.
 - Reviewers are subagents (Agent tool, model by role); a fix-only re-review
   continues that subagent with SendMessage. Writers are sessions.
 - Decision prompts (§ Sessions and decisions): one decision goes in a

@@ -230,6 +230,7 @@ PUSHED hami-quant 1a2b3c4 (3 commits)
 ```text
 atc checkout <project> <sha>
 atc checkout <project> <sha> --remove
+atc checkout <project> <sha> --no-git --task <ID>
 ```
 
 A build runs from a clean tree of a project at an exact commit on its
@@ -241,6 +242,16 @@ Both are registered scratches, so `atc test --list` shows them; a commit not
 in the history of `main` stops with `NOT_ON_MAIN`, and a path that holds
 something else with `PATH_OCCUPIED`. `--remove` removes the tree and its
 registry line.
+
+`--task ID` with `--no-git` makes a review's scratch copy in a project
+without `atc-testkit`: the scratch `<ID>-<sha7>`, registered to the task, of
+a commit in the history of the task's branch or of `main` (else
+`NOT_ON_TASK`), its `tree` the export. `atc test --list ID` shows it, and
+`atc test ID --clean` and `atc task close ID` remove it; `--json` names the
+task under `task`. `--task` without `--no-git` is a usage error. The scratch
+has the name `atc test ID --sha SHA` gives the same commit, which reuses its
+`tree` and builds no environment there: in a project with `atc-testkit` that
+run stops with `VENV_MISSING` until `atc test ID --clean` removes it.
 
 ## Installing a release
 

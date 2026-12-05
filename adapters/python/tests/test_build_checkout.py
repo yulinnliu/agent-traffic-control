@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 import atc_cli
 import build_checkout
+import close_out
 import git_history
 import pretooluse_hook
 from atc_testkit import locations, scratch
@@ -120,6 +122,112 @@ def test_a_commit_off_main_and_an_occupied_path_stop(ws: Ws, capsys: pytest.Capt
     assert capsys.readouterr().err.startswith("STOP PATH_OCCUPIED")
     assert ws.run("demo", ws.on_main, "--remove") == 1
     assert (occupied / "keep.txt").is_file()
+
+
+TASK = "DEMO-0001"
+
+
+@pytest.fixture()
+def tip(ws: Ws) -> Iterator[str]:
+    """The tip of branch `side` after a commit of the record of DEMO-0001, which binds `side`; the task's scratches
+    are removed afterwards, since the ATC home's tmp outlives the test."""
+    git(ws.project, "switch", "-q", "side")
+    (ws.project / ".atc" / "tasks").mkdir(parents=True)
+    found = commit(ws.project, f".atc/tasks/{TASK}.yaml", f"task_id: {TASK}\ntitle: demo\nbranch: side\n")
+    git(ws.project, "switch", "-q", "main")
+    yield found
+    left = [str(path) for path in ws.tmp().glob(f"{TASK}-*")]
+    if left:
+        scratch.clean(left, say=lambda _line: None)
+
+
+def task_row(ws: Ws, place: Path) -> scratch.Row | None:
+    return next((row for row in scratch.registered(ws.tmp()) if locations.same_path(row.scratch, place)), None)
+
+
+def test_a_task_export_is_registered_to_the_task_and_removed(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 0
+    verdict, commit_out, tree = capsys.readouterr().out.strip().split(maxsplit=2)
+    place = Path(tree).parent
+    assert (verdict, commit_out, Path(tree).name, place.name) == ("CHECKOUT", tip, "tree", f"{TASK}-{tip[:7]}")
+    assert (Path(tree) / "b.txt").read_text(encoding="utf-8") == "side\n"
+    assert not (Path(tree) / ".git").exists()
+    row = task_row(ws, place)
+    assert row is not None and (row.task, row.commit, row.project) == (TASK, tip, "demo")
+    assert close_out.task_scratches(ws.tmp(), TASK, None) == [row.scratch]
+
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 0
+    assert capsys.readouterr().out.startswith("CURRENT ")
+    assert ws.run("demo", tip, "--no-git", "--task", TASK, "--remove") == 0
+    assert capsys.readouterr().out.startswith("REMOVED ")
+    assert not place.exists() and task_row(ws, place) is None
+    assert ws.run("demo", tip, "--no-git", "--task", TASK, "--remove") == 0
+    assert capsys.readouterr().out.startswith("ABSENT ")
+
+
+def test_a_current_task_export_registers_its_missing_line(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 0
+    place = Path(capsys.readouterr().out.strip().split(maxsplit=2)[2]).parent
+    scratch.unregister(ws.tmp(), str(place))
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 0
+    assert capsys.readouterr().out.startswith("CURRENT ")
+    row = task_row(ws, place)
+    assert row is not None and row.task == TASK
+
+
+def test_a_task_export_in_a_scratch_of_another_task_is_refused(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    place = ws.tmp() / f"{TASK}-{tip[:7]}"
+    (place / "tree").mkdir(parents=True)
+    scratch.register(ws.tmp(), place, place / "tree", task="DEMO-0009")
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 2
+    assert capsys.readouterr().err.startswith("ERROR SCRATCH_TASK_MISMATCH")
+    row = task_row(ws, place)
+    assert row is not None and row.task == "DEMO-0009"
+
+
+def test_a_task_export_takes_a_commit_on_main(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.run("demo", ws.on_main, "--no-git", "--task", TASK) == 0
+    verdict, _, tree = capsys.readouterr().out.strip().split(maxsplit=2)
+    row = task_row(ws, Path(tree).parent)
+    assert verdict == "CHECKOUT" and row is not None and row.task == TASK
+
+
+def test_a_task_export_refuses_a_commit_off_the_task(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    git(ws.project, "switch", "-q", "-c", "other")
+    other = commit(ws.project, "c.txt", "other\n")
+    git(ws.project, "switch", "-q", "main")
+    assert ws.run("demo", other, "--no-git", "--task", TASK) == 1
+    assert capsys.readouterr().err.startswith("STOP NOT_ON_TASK")
+    assert not (ws.tmp() / f"{TASK}-{other[:7]}").exists()
+
+
+def test_a_task_export_refuses_an_unknown_or_malformed_task(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.run("demo", ws.on_main, "--no-git", "--task", "DEMO-0002") == 2
+    assert capsys.readouterr().err.startswith("ERROR UNKNOWN_TASK")
+    assert ws.run("demo", ws.on_main, "--no-git", "--task", "demo-1") == 2
+    assert capsys.readouterr().err.startswith("ERROR TASK_INVALID")
+
+
+def test_task_requires_no_git(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        ws.run("demo", ws.on_main, "--task", TASK)
+    assert stopped.value.code == 2
+    assert "--task requires --no-git" in capsys.readouterr().err
+
+
+def test_the_json_names_the_task(
+        ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.run("demo", tip, "--no-git", "--task", TASK, "--json") == 0
+    assert json.loads(capsys.readouterr().out)["task"] == TASK
+    assert ws.run("demo", ws.on_main, "--no-git", "--json") == 0
+    assert json.loads(capsys.readouterr().out)["task"] is None
+    assert ws.run("demo", ws.on_main, "--no-git", "--remove") == 0
 
 
 def test_an_unknown_project_stops(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:

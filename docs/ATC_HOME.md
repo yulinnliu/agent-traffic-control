@@ -186,9 +186,10 @@ so `atc test ID --clean` and `atc task close` remove it.
 - `scratch`, `tree`: absolute native paths. `created_utc`: `YYYY-MM-DDTHH:MM:SSZ`.
 - `task`: the task the scratch belongs to, which `atc task close` reads
   (`TASKS.md` § Close-out). `atc test ID` writes its `ID`, as do its
-  `--sha` and `--mutants` forms.
-- `source`, `commit`: the source worktree and the full commit of a scratch
-  `atc test ID --sha SHA` made; empty for other scratches.
+  `--sha` and `--mutants` forms and `atc checkout NAME SHA --no-git --task ID`.
+- `source`, `commit`: the source repository or worktree and the full commit
+  of a scratch `atc test ID --sha SHA` or `atc checkout` made; empty for
+  other scratches.
   A line of the four-column format reads with the three empty, and a change
   to the file keeps it as it is.
 - `atc test ID` and `atc test ID --mutants FILE` add the line at the start of a run
