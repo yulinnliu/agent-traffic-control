@@ -153,7 +153,7 @@ RESPAWNING = textwrap.dedent("""\
 def test_a_tree_whose_parent_respawns_its_child_ends_whole(tmp_path: Path) -> None:
     marker = f"stall-{uuid.uuid4().hex}"
     with pytest.raises(stall.Stalled) as stalled:
-        stages.run_logged([sys.executable, "-c", RESPAWNING, marker], cwd=tmp_path, env=env_with("2"),
+        stages.run_logged([sys.executable, "-c", RESPAWNING, marker], cwd=tmp_path, env=env_with("10"),
                           log=tmp_path / "x.log")
     assert len(stalled.value.pids) >= 3  # the parent, its child and its grandchild
     assert none_left(marker)

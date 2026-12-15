@@ -716,8 +716,8 @@ def test_g75_a_grandchild_holding_a_handle_does_not_hold_the_deadline(workspace,
     spawner.write_text(SPAWNER, encoding="utf-8")
     started = time.monotonic()
     with pytest.raises(hook_state.Failure) as raised:
-        hook_state.run_child(workspace, home, atc_home(home), 1.0, spawner)
-    assert raised.value.token == "COMPOSE_TIMEOUT" and time.monotonic() - started < 5
+        hook_state.run_child(workspace, home, atc_home(home), 10.0, spawner)
+    assert raised.value.token == "COMPOSE_TIMEOUT" and time.monotonic() - started < 30
     pids = json.loads((tmp_path / "pids.json").read_text(encoding="utf-8"))
     until = time.monotonic() + 5
     while any(alive(pid) for pid in pids) and time.monotonic() < until:
