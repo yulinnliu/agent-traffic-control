@@ -1,0 +1,19 @@
+task_id: ATC-0106
+title: Release atc 0.15.0 and atc-testkit 0.21.0
+repository: yulinnliu/agent-traffic-control
+base_sha: 41d86dd3f8581bf83150a63d92eea5011d197c0b
+scope: 'Release `atc` 0.15.0 and `atc-testkit` 0.21.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.15.0 --testkit 0.21.0` (with `--min-atc` only if the tasks since v0.14.0 require it), the release notes `docs/releases/v0.15.0.md` for ATC-0103 to ATC-0105 and this task, and `release check`. The Owner tags, installs and re-syncs after integration.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 41d86dd3f8581bf83150a63d92eea5011d197c0b
+branch: claude+ATC-0106
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-15: 「ATC-0105 完成後一起發版」.'
+- 'Owner 2026-12-15: 「用這組版號」, versions atc 0.15.0 / atc-testkit 0.21.0 (minor: new output and checks).'
