@@ -216,8 +216,8 @@ the map from task ID to session and nothing a record, Git or
    - Read the close's verdict line after `left:`: `none`, or each part of
      the task that remains. Remove a leftover the task owns: its report
      files and the scratches registered to it, then close again. A
-     worktree, a branch, an unregistered directory not kept by `keep` or
-     anything else is the Owner's question.
+     worktree, a branch, an unregistered file or directory not kept by `keep`
+     or anything else is the Owner's question.
    - Report the result to the Owner. Ask the Owner only about the
      exceptions: those `DELIVERY.md` § Close-out sends there (`REFUSED` and
      `ANOMALY` lines, items outside the task, a pinned or idle session's

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ import pytest
 
 import doctor
 import git_history
+import leftovers
 import sync_project
 import validate_workspace as validator
 
@@ -1019,8 +1021,43 @@ def test_doctor_reports_managed_worktree_readiness(tmp_path: Path, tmp_path_fact
     assert {c.name: c for c in doctor.diagnose(root, environ)}["atc-worktree"].status == "ERROR"
 
 
+def found_leftovers(**lists: list) -> dict[str, list]:
+    return {"home": [], "tmp": [], "scratches": [], "worktrees": [], "errors": [], **lists}
+
+
+@pytest.mark.unit
+def test_leftovers_are_one_warning_per_list_with_three_names() -> None:
+    assert doctor.leftover_checks(found_leftovers()) == [doctor.Check("leftovers", "READY", "none")]
+    home = [{"path": os.path.join("h", name), "why": "outside the layout"} for name in "abcd"]
+    stray = [{"path": os.path.join("w", "squash116"), "why": "a worktree of demo outside the managed places"}]
+    checks = doctor.leftover_checks(found_leftovers(home=home, worktrees=stray, errors=["tmp: denied"]))
+    assert [(check.name, check.status) for check in checks] == [
+        ("leftovers in ~/.atc", "WARN"), ("leftover worktrees", "WARN"), ("leftovers", "WARN")]
+    assert checks[0].detail.startswith("4 outside the layout (a, b, c, ...); the Owner decides")
+    assert checks[1].detail.startswith(f"1 outside the managed places ({os.path.join('w', 'squash116')}); the Owner removes")
+    assert checks[2].detail == "not read: tmp: denied"
+
+
+@pytest.mark.integration
+def test_doctor_reports_leftovers_and_they_leave_its_exit_code_alone(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    root, _project = make_workspace(tmp_path, tmp_path_factory)
+    found = found_leftovers(tmp=[{"path": os.path.join("t", "0cb"), "why": "not registered, older than seven days"}])
+    monkeypatch.setattr(leftovers, "collect", lambda _root, _environ: found)
+    line = {check.name: check for check in doctor.diagnose(root, {})}["leftovers in <tmp>"]
+    assert line.status == "WARN" and "(0cb)" in line.detail
+    monkeypatch.setattr(doctor, "diagnose", lambda _root: doctor.leftover_checks(found))
+    assert doctor.main(["--json"], root) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["verdict"] == "READY" and payload["leftovers"] == found
+
+
 def run_doctor(scripts: Path, workspace_root: Path, *args: str) -> subprocess.CompletedProcess:
-    environ = {**os.environ, "PYTHONPATH": str(scripts), "PYTHONIOENCODING": "utf-8"}
+    home = workspace_root / "home"  # the child inventories a home of its own, not the host's
+    home.mkdir(exist_ok=True)
+    environ = {**os.environ, "PYTHONPATH": str(scripts), "PYTHONIOENCODING": "utf-8", "HOME": str(home),
+               "USERPROFILE": str(home)}
     return subprocess.run(
         [sys.executable, str(scripts / "doctor.py"), *args],
         cwd=scripts.parent,

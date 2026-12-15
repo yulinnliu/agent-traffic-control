@@ -13,6 +13,7 @@ import pytest
 
 import atc_cli
 import git_history
+import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 from atc_cli import maintain
 from atc_testkit import check, gate
 

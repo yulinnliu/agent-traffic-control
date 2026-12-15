@@ -119,7 +119,7 @@ project's `AGENTS.md` names, and a scratch copy of a commit is
 `<tmp>/<task>-<sha7>/tree`, where the project's install runs. Every run and
 every such export registers its scratch to the task
 (`atc test --list <task>` lists them), so `atc task close` removes it; a
-directory under `<tmp>` named for the task but not registered to it is
+file or directory under `<tmp>` named for the task but not registered to it is
 listed for the Owner's consent and never deleted. A reviewer, a subagent
 included, writes its own output files (captured output, notes, logs) only
 inside a scratch registered to the task, never directly under `<tmp>`,

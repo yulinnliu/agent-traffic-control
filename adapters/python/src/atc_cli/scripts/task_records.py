@@ -734,8 +734,9 @@ def build_parser() -> argparse.ArgumentParser:
                                   **cli_conventions.form(
                                       "Close an integrated task: remove its worktree and branch, scratches and "
                                       "report files.",
-                                      "Directories named for the task but not registered to it are listed for the "
-                                      "Owner's consent and never deleted. --abandon closes a task that was not "
+                                      "Files and directories named for the task but not registered to it, and its "
+                                      "reports other than ID-*.md, are listed for the Owner's consent and never "
+                                      "deleted. --abandon closes a task that was not "
                                       "integrated, keeping its tip under the local tag archive/<ID>.",
                                       exit="0 every item deleted (under --check: would be); 1 STOP, or an item "
                                            "refused with nothing deleted; 3 PARTIAL; 2 ERROR",

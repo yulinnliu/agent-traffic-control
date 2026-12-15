@@ -448,7 +448,7 @@ def test_list_prints_one_line_per_scratch_and_deletes_nothing(atc_tmp: Path, tmp
         "present  tree  3d  ATC-0008",
         "absent  tree  3d  missing",
         f"outside  {tmp_path / 'elsewhere'}  3d",
-        "1 missing; atc test ID --clean drops their rows",
+        "1 missing; atc test ID --clean drops their rows, and any atc test once they are seven days old",
     ]
     assert present.is_dir()
 
@@ -599,6 +599,71 @@ def test_prune_reports_old_registered_scratches_and_deletes_none(atc_tmp: Path) 
     assert old.is_dir() and new.is_dir()
 
 
+@pytest.mark.integration
+def test_prune_drops_an_old_line_whose_directory_is_gone_and_keeps_a_young_one(atc_tmp: Path) -> None:
+    for name, days in (("old", 8), ("young", 6)):
+        scratch.register(atc_tmp, atc_tmp / name, atc_tmp / name / "tree", NOW - timedelta(days=days))
+    assert prune() == (0, [f"DROPPED {atc_tmp / 'old'} (registry line; its directory is gone)"])
+    assert registered_names(atc_tmp) == ["young"]
+
+
+@pytest.mark.integration
+def test_prune_goes_on_after_a_registry_it_cannot_write(atc_tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def held(_root, _directory):
+        raise PermissionError("held")
+    scratch.register(atc_tmp, atc_tmp / "gone", atc_tmp / "gone/tree", NOW - timedelta(days=8))
+    scratch.register(atc_tmp, scratch_dir(atc_tmp, "kept"), atc_tmp / "kept/tree", NOW - timedelta(days=8))
+    monkeypatch.setattr(scratch, "_unregister", held)
+    code, lines = prune()
+    assert code == 1 and lines[0] == f"REFUSED {atc_tmp / 'gone'} (registry line: held)"
+    assert len(lines) == 2 and lines[1].startswith(f"OLD {atc_tmp / 'kept'} ")
+
+
+def marked_root(atc_tmp: Path, name: str, created: str | None = "0", command: str = owner.TEST_ROOT) -> Path:
+    """A directory with an owner marker of this process's PID; any ``created`` but the real one names a gone owner."""
+    root = write(atc_tmp / name / "kept/file.txt").parents[1]
+    owner.write_marker(root, command, atc_tmp, None)
+    data = json.loads(owner.marker(root).read_text(encoding="utf-8"))
+    owner.marker(root).write_text(json.dumps({**data, "created": created}), encoding="utf-8")
+    return root
+
+
+@pytest.mark.integration
+def test_prune_takes_a_test_root_whose_owner_is_gone_and_no_other_entry(atc_tmp: Path) -> None:
+    gone = marked_root(atc_tmp, "gone")
+    link_directory(gone / "inner", gone / "kept")
+    kept = [marked_root(atc_tmp, "live", owner.created(os.getpid())), marked_root(atc_tmp, "other", command="verify"),
+            write(atc_tmp / "unmarked/file.txt").parent]
+    assert prune() == (0, [f"DELETED {gone}"])
+    assert not gone.exists() and not owner.marker(gone).exists()
+    assert all(root.is_dir() for root in kept) and all(owner.marker(root).is_file() for root in kept[:2])
+
+
+@pytest.mark.integration
+def test_prune_drops_the_marker_of_a_test_root_already_gone(atc_tmp: Path) -> None:
+    gone = marked_root(atc_tmp, "gone")
+    shutil.rmtree(gone)
+    assert prune() == (0, []) and not owner.marker(gone).exists()
+
+
+@pytest.mark.integration
+def test_prune_refuses_a_test_root_with_a_link_out_of_it(tmp_path: Path, atc_tmp: Path) -> None:
+    root, outer = marked_root(atc_tmp, "gone"), target(tmp_path, "outside")
+    link_directory(root / "out", outer)
+    code, lines = prune()
+    assert code == 1 and lines == [f"ANOMALY {root / 'out'}", f"REFUSED {root} (1 unexpected links)"]
+    assert (outer / "keep.txt").is_file() and (root / "kept/file.txt").is_file() and owner.marker(root).is_file()
+
+
+@pytest.mark.integration
+def test_prune_leaves_a_file_beside_a_test_root_marker(atc_tmp: Path) -> None:
+    root = marked_root(atc_tmp, "gone")
+    shutil.rmtree(root)
+    write(root)
+    assert prune() == (1, [f"REFUSED {root} (not a directory)"])
+    assert root.is_file() and owner.marker(root).is_file()
+
+
 def git(cwd: Path, *args: str) -> str:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd, env=env,
@@ -680,7 +745,7 @@ def test_a_linked_parent_leaves_the_other_parent_and_the_report_to_run(tmp_path:
                                                                        parent_appears_after_locate) -> None:
     link_directory(atc_tmp / "candidates", target(tmp_path, "victim"))
     taken = age(write(atc_tmp / "systmp/old.txt"), 8)
-    scratch.register(atc_tmp, atc_tmp / "s", atc_tmp / "s/tree", NOW - timedelta(days=8))
+    scratch.register(atc_tmp, scratch_dir(atc_tmp, "s"), atc_tmp / "s/tree", NOW - timedelta(days=8))
     code, lines = prune()
     assert code == 1 and lines[0] == f"DELETED {taken}" and lines[1].startswith("REFUSED ") and lines[2].startswith("OLD ")
 
@@ -833,7 +898,7 @@ def test_list_names_leftover_candidates_and_the_missing_scratches_to_clean(repos
         scratch.register(atc_tmp, atc_tmp / name, atc_tmp / name / "tree")
     lines: list[str] = []
     scratch.list_scratches(say=lines.append)
-    assert lines[2] == "2 missing; atc test ID --clean drops their rows"
+    assert lines[2] == "2 missing; atc test ID --clean drops their rows, and any atc test once they are seven days old"
     assert lines[3].split("  ")[0::2] == [f"candidates/{gone.name}", "leftover", str(repository)]
     assert lines[3].split("  ")[3] == f"verify ATC-0001, pid {os.getpid()}"
     assert lines[4:] == ["1 leftover candidates; the next atc test prunes them"]

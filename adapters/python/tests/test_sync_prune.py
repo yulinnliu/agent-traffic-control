@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import sync_project
 import validate_workspace as validator
 from test_tooling import commit_workspace, make_workspace, managed_adapter, run_git, user_home, write  # noqa: F401  (user_home: autouse)

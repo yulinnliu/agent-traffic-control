@@ -537,7 +537,8 @@ def list_scratches(*, say: Callable[[str], None] = print, environ=None, as_json:
         say("  ".join(fields))
     missing = [os.path.basename(row.scratch) for row, size in zip(rows, sizes) if size is None]
     if missing:
-        say(f"{len(missing)} missing; atc test ID --clean drops their rows")
+        say(f"{len(missing)} missing; atc test ID --clean drops their rows, and any atc test once they are seven "
+            "days old")
     leftovers = leftover_candidates(root / CANDIDATES, now)
     for path, data in leftovers:
         repo = data.get("repo") if data else _owning_repository(str(path))
@@ -710,9 +711,40 @@ def _prune_leftover_candidates(parent: Path, say: Callable[[str], None], now: da
     return code
 
 
+def _prune_test_roots(root: Path, say: Callable[[str], None]) -> int:
+    """The directories ATC's test suite left directly under ``<tmp>``: each whose marker says ``owner.TEST_ROOT`` and
+    whose owner is gone, then its marker."""
+    code = 0
+    try:
+        markers = sorted(entry.path for entry in os.scandir(root) if entry.name.endswith(owner.MARKER_SUFFIX))
+    except OSError as error:
+        say(f"REFUSED {root} (error: {error})")
+        return 1
+    for path in markers:
+        directory = path[:-len(owner.MARKER_SUFFIX)]
+        data = owner.read_marker(Path(directory))
+        if data is None or data.get("command") != owner.TEST_ROOT or owner.alive(data["pid"], data.get("created")):
+            continue
+        try:
+            if os.path.lexists(_extended(directory)):
+                status = os.lstat(_extended(directory))
+                if not stat.S_ISDIR(status.st_mode):
+                    say(f"REFUSED {directory} (not a directory)")
+                    code = 1
+                    continue
+                if _prune_entry(directory, status, say, lambda link: _within(link, directory)):
+                    code = 1
+                    continue
+            os.unlink(path)
+        except OSError as error:
+            say(f"REFUSED {directory} (error: {error})")
+            code = 1
+    return code
+
+
 def prune(*, say: Callable[[str], None] = print, environ=None, now: datetime | None = None) -> int:
-    """The prune every ``atc test`` run starts with: entries of ``systmp`` and ``candidates`` older than seven days, and candidates whose owner
-    is gone; 1 on any refusal."""
+    """The prune every ``atc test`` run starts with: entries of ``systmp`` and ``candidates`` older than seven days, candidates and test
+    roots whose owner is gone, and old registry lines whose directory is gone; 1 on any refusal."""
     places = locations.locate(environ)
     now = now or datetime.now(UTC)
     code = 0
@@ -753,11 +785,20 @@ def prune(*, say: Callable[[str], None] = print, environ=None, now: datetime | N
             except Exception as error:  # noqa: BLE001 - an error while handling an entry is its refusal
                 say(f"REFUSED {entry.path} (error: {error})")
                 code = 1
+    code = max(code, _prune_test_roots(places.tmp, say))
     for row in registered(places.tmp):
         try:
             created = datetime.strptime(row.created_utc, TIME_FORMAT).replace(tzinfo=UTC)
         except ValueError:
             continue
         if created < now - PRUNE_AGE:
-            say(f"OLD {row.scratch} ({row.project}, created {row.created_utc})")
+            if not os.path.lexists(_extended(row.scratch)):
+                try:
+                    _unregister(places.tmp, row.scratch)
+                    say(f"DROPPED {row.scratch} (registry line; its directory is gone)")
+                except OSError as error:
+                    say(f"REFUSED {row.scratch} (registry line: {error})")
+                    code = 1
+            else:
+                say(f"OLD {row.scratch} ({row.project}, created {row.created_utc})")
     return code

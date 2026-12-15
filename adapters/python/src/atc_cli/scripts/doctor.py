@@ -206,6 +206,36 @@ def memory_checks(environ: dict[str, str], found: dict | None = None) -> list[Ch
     return [Check("memory", "WARN", warning) for warning in found["warnings"]]
 
 
+OWNER_DECIDES = "the Owner decides (docs/ATC_HOME.md § Leftovers)"
+LEFTOVER_LINES = {
+    "home": ("leftovers in ~/.atc", "outside the layout", OWNER_DECIDES),
+    "tmp": ("leftovers in <tmp>", "not registered and older than seven days", OWNER_DECIDES),
+    "scratches": ("scratches without a task", "older than seven days", OWNER_DECIDES),
+    "worktrees": ("leftover worktrees", "outside the managed places",
+                  "the Owner removes each with git -C <repository> worktree remove <path>"),
+}
+
+
+def leftover_lists(root: Path, environ: dict[str, str]) -> dict[str, list]:
+    if managed_worktree is None:
+        return {"home": [], "tmp": [], "scratches": [], "worktrees": [], "errors": ["atc-worktree is not loaded"]}
+    import leftovers
+    return leftovers.collect(root, environ)
+
+
+def leftover_checks(found: dict[str, list]) -> list[Check]:
+    """One WARN line per list that is not empty and per list that could not be read, else one READY line."""
+    checks = []
+    for key, (name, what, then) in LEFTOVER_LINES.items():
+        paths = [entry["path"] for entry in found[key]]
+        shown = [path if key == "worktrees" else os.path.basename(path) for path in paths[:3]]
+        if paths:
+            checks.append(Check(name, "WARN", f"{len(paths)} {what} ({', '.join(shown)}"
+                                              f"{', ...' if len(paths) > 3 else ''}); {then}"))
+    checks += [Check("leftovers", "WARN", f"not read: {error}") for error in found["errors"]]
+    return checks or [Check("leftovers", "READY", "none")]
+
+
 def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     """The PreToolUse hook: its entries, its baseline, whether its table composes, what the baseline keeps, a
     legacy table (docs/ENFORCEMENT.md § PreToolUse hook). Composes in memory; writes nothing."""
@@ -427,6 +457,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
 
     if workspace_file.is_file() and not validator.FAILURES:
         checks += hook_checks(workspace_file)
+    checks += leftover_checks(leftover_lists(root, environ))
     return apply_skew(checks, *skew_check(root, record))
 
 
@@ -456,7 +487,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
                                       **({"follows": "installed atc"} if c.status == "NOTE" else {})}
                                      for c in checks],
                           "worker_pool": worker_pool(dict(os.environ)),
-                          "memory": memory(dict(os.environ))}, indent=2))
+                          "memory": memory(dict(os.environ)),
+                          "leftovers": leftover_lists(root, dict(os.environ))}, indent=2))
         return code
     warnings = sum(check.status == "WARN" for check in checks)
     print(f"{'NOT_READY' if errors or notes else 'READY'} doctor: {errors} error(s), {warnings} warning(s), "

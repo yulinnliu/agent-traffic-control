@@ -1,9 +1,10 @@
 # ATC home
 
 The per-user directory where ATC's shared tools keep what they generate on a
-machine. Everything in it is either disposable or regenerable: deleting the
-whole directory loses nothing that a tool cannot recreate; the installed
-`atc` lives in uv's tool environment, outside it. Persistent state lives elsewhere
+machine. Everything in it but `config.toml`,
+`notes/` and the reports of open tasks (§ Layout) is either disposable or
+regenerable: deleting the rest loses nothing that a tool cannot recreate; the
+installed `atc` lives in uv's tool environment, outside it. Persistent state lives elsewhere
 (§ Outside the ATC home).
 
 ## Location
@@ -61,6 +62,8 @@ whole directory loses nothing that a tool cannot recreate; the installed
     workers/                    one row per process using the pool, locked for its life
     memory/                     per-project worker memory of recent runs, `<project>.json`
     timings.jsonl               one record per timed stage (`TESTKIT.md` § Stage times)
+  reports/                      step reports and verdicts of open tasks; `atc task close` deletes a task's (`TASKS.md` § Close-out)
+  notes/                        documents written by hand that belong to no task's close; no ATC command reads or deletes them
   enforcement/                  the PreToolUse hook's state (`ENFORCEMENT.md` § PreToolUse hook); agents cannot write it
     baseline-<m>.json           the effective table of one map; not regenerable: without it every call is denied
                                 until the Owner runs atc guard --reset
@@ -199,6 +202,8 @@ so `atc test ID --clean` and `atc task close` remove it.
   scratch changes task.
 - Every change to the file is made under `<tmp>/scratch-dirs.lock` and
   replaces the file in one step.
+- The prune drops a line more than seven days old whose directory is gone
+  (§ Deleting).
 - `atc test --list` prints one line per scratch and deletes nothing: its name,
   its tree relative to the scratch (the full path when the tree lies outside
   it), its age, `missing` when the directory is gone, and its task when the
@@ -310,11 +315,38 @@ expected, except a working directory of the verifier or of the gate.
   longer runs is deleted after the repository it names forgets the
   candidate. A report file, and a tree Git no longer knows, are handled as
   any other entry.
+- Directly under `<tmp>` it removes a directory ATC's own test suite made
+  and a killed session left: one beside an owner marker
+  `<name>.owner.json` (§ Candidates) whose `command` is `test root` and
+  whose owner no longer runs, at any age, then the marker. A link whose
+  target lies inside the directory is expected. No other entry there is
+  deleted.
 
 A refused entry makes the exit code 1 and prints
 `STOP PRUNE_REFUSED: <count> refused; ...` on stderr.
 
-It reports registered scratches older than seven days and deletes none.
+It reports registered scratches older than seven days and deletes none; a
+line that old whose directory is gone is dropped (`DROPPED`).
+
+## Leftovers
+
+`atc doctor` names, as `WARN` lines that leave its exit code alone, what
+nothing accounts for; it deletes nothing, and the Owner decides entry by
+entry. `--json` lists every entry under `leftovers` with its `path` and
+`why`, and under `errors` a list that could not be read.
+
+- `home`: an entry of `~/.atc` that § Layout does not name and that does not
+  hold `<tmp>`.
+- `tmp`: an entry directly under `<tmp>`, last modified more than seven days
+  ago, that is no registered scratch, no part of § Layout, no owner marker
+  and no directory whose marked owner runs.
+- `scratches`: a registry line more than seven days old that names neither a
+  task nor a source, its directory present.
+- `worktrees`: a linked worktree of the root's repository or of a registered
+  project that lies outside the project's worktrees root, `<tmp>/candidates`,
+  a registered scratch's tree and the worktree roots other tools manage.
+
+With `CI` set it names nothing.
 
 ## Integration and the pre-push gate
 

@@ -10,6 +10,7 @@ import pytest
 from atc_testkit import stages, status, workers
 
 import doctor
+import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 
 GIB = workers.GIB
 

@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from atc_testkit import locations, stages, workers
+from atc_testkit import locations, owner, stages, workers
 
 pytest_plugins = ("atc_testkit.plugin",)
 
@@ -77,6 +77,15 @@ def _guard_checks_no_live_checkout(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(cli, "GUARDED_CHECKOUT", SCRIPTS)
 
 
+@pytest.fixture(autouse=True)
+def _no_host_leftovers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`atc doctor` run by a test inventories nothing of the host; `test_leftovers.py` binds ``collect`` when it loads."""
+    found = sys.modules.get("leftovers")
+    if found is not None:
+        monkeypatch.setattr(found, "collect", lambda root, environ, now=None: {
+            "home": [], "tmp": [], "scratches": [], "worktrees": [], "errors": []})
+
+
 def _writable_retry(function, target, _error) -> None:
     os.chmod(target, stat.S_IWRITE)
     function(target)
@@ -93,6 +102,20 @@ def restored_process():
     tempfile.tempdir = temporary
 
 
+def _mark(root: Path) -> None:
+    """A root directly under the host's ``<tmp>`` names this process as its owner, so the prune takes it once a
+    killed session left it."""
+    if root.parent == HOST_TMP:
+        owner.write_marker(root, owner.TEST_ROOT, ADAPTER.parents[1], None)
+
+
+def _drop(root: Path) -> None:
+    """Remove ``root`` and the marker ``_mark`` gave it, without ``Path.unlink``, which a test may have replaced."""
+    shutil.rmtree(root, onexc=_writable_retry)
+    if root.parent == HOST_TMP:
+        os.unlink(owner.marker(root))
+
+
 def _new_root(reserve: int) -> Path:
     """A new directory inside the caller's root that leaves ``reserve`` characters within the bound; a skip when none fits."""
     caller = Path(os.path.realpath(os.environ.get("ATC_TMP") or Path.home() / ".atc" / "tmp"))
@@ -106,6 +129,7 @@ def _new_root(reserve: int) -> Path:
             root.mkdir()
         except FileExistsError:
             continue
+        _mark(root)
         return root
 
 
@@ -126,6 +150,7 @@ def _session_tmp():
             continue
         break
     root = Path(os.path.realpath(root))
+    _mark(root)
     before = os.environ.get("ATC_TMP")
     os.environ["ATC_TMP"] = str(root)
     yield root
@@ -133,7 +158,7 @@ def _session_tmp():
         os.environ.pop("ATC_TMP", None)
     else:
         os.environ["ATC_TMP"] = before
-    shutil.rmtree(root, onexc=_writable_retry)
+    _drop(root)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -156,7 +181,7 @@ def atc_tmp(restored_process, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("ATC_TMP", str(root))
     monkeypatch.delenv("CI", raising=False)
     yield root
-    shutil.rmtree(root, onexc=_writable_retry)
+    _drop(root)
 
 
 @pytest.fixture()
@@ -164,4 +189,4 @@ def fake_home():
     """A home directory whose default ``<tmp>``, ``.atc/tmp``, stays within the bound; a test requests it before ``atc_tmp``."""
     home = Path(os.path.realpath(_new_root(len(os.path.join(".atc", "tmp")) + 1)))
     yield home
-    shutil.rmtree(home, onexc=_writable_retry)
+    _drop(home)

@@ -15,6 +15,7 @@ import sys
 MARKER_SUFFIX = ".owner.json"
 UNMARKED_AGE = timedelta(hours=1)
 DENIED = "denied"
+TEST_ROOT = "test root"  # the ``command`` of a directory ATC's own test suite makes directly under ``<tmp>``
 _STILL_ACTIVE = 259
 _ACCESS_DENIED = 5
 _QUERY_LIMITED = 0x1000

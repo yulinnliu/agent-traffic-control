@@ -188,7 +188,7 @@ working directory's.
    with their dependent runs (`ATC_HOME.md` § Deleting), are deleted as
    `atc test ID --clean` deletes them. Every command that creates a scratch
    writes the task into the scratch's line (`ATC_HOME.md` § Scratch
-   registry). A directory under `<tmp>` whose name starts with the task ID,
+   registry). A file or directory under `<tmp>` whose name starts with the task ID,
    both compared without case and with `-` and `_` skipped, where the
    name's own character right after that match is the end of the name or
    not a digit (`hqt0062-probe`, `HQT_0062`, `HQT-0062-1bfe51e` for
@@ -213,6 +213,10 @@ working directory's.
    written ends the file `REFUSED` with the error and keeps it. Readers of
    integrations take only lines with a `candidate_sha`, so these lines change
    no status.
+   Any other entry of `~/.atc/reports` named for the task as item 3 says,
+   such as `<ID>-real-run.json`, prints `CONSENT <path> (...)` like an
+   unregistered directory, or `KEPT` when the record's `keep` names
+   `reports`.
 
 An item the record's `keep` names (`worktree`, `scratches` or `reports`)
 ends `KEPT <path> (record keep)` on every run; `keep` is permanent. Every
@@ -223,8 +227,9 @@ line `CLOSED|REFUSED ID: <n> deleted[, <n> need the Owner's consent]`
 counts them and ends with `; left: none`, or `; left: ` and each part of
 the task that remains after the run, in this order and only when present:
 `worktree <path>`, `branch <name>`, `scratches <n>`, `runs <n>` (dependent
-runs of those scratches), `reports <n>`, `unregistered <n>` (the `CONSENT`
-directories); kept items count. The exit code is 0 when none is
+runs of those scratches), `reports <n>`, `unregistered <n>` (the files
+and directories named for the task that the close does not delete); kept
+items count. The exit code is 0 when none is
 `REFUSED`, 3 when one is `REFUSED` and another `DELETED`, else 1. A
 refusal also prints `STOP ITEM_REFUSED: <n> refused, <n> deleted` on
 stderr, then `hint:`. `-v` lists every item, and without it only the

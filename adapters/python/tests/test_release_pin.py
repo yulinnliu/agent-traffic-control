@@ -13,6 +13,7 @@ import pytest
 import atc_cli
 import doctor
 import git_history
+import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import release_pin
 
 pytestmark = pytest.mark.integration

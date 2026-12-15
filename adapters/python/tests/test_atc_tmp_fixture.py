@@ -7,7 +7,7 @@ import secrets
 import shutil
 
 import pytest
-from atc_testkit import locations
+from atc_testkit import locations, owner
 
 pytestmark = pytest.mark.integration
 
@@ -78,6 +78,27 @@ def test_a_test_runs_in_the_session_s_tmp_and_atc_tmp_gives_a_usable_root_inside
     root = request.getfixturevalue("atc_tmp")
     assert root.parent == session and locations.locate(os.environ).tmp == root
     assert locations.long_name(locations.tmp_root({"ATC_TMP": str(root / "new")})) == str(root / "new")
+
+
+def test_the_session_s_root_names_its_process_and_a_root_inside_it_has_no_marker(request) -> None:
+    import conftest
+    session = request.getfixturevalue("_session_tmp")
+    if session is None:
+        pytest.skip(f"{conftest.HOST_TMP} leaves no room for a session root")
+    marked = owner.read_marker(session)
+    assert marked is not None and marked["pid"] == os.getpid() and marked["command"] == owner.TEST_ROOT
+    assert not owner.marker(request.getfixturevalue("atc_tmp")).exists()
+
+
+def test_drop_removes_a_root_with_its_marker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import conftest
+    monkeypatch.setattr(conftest, "HOST_TMP", tmp_path)
+    root = tmp_path / "root"
+    (root / "inner").mkdir(parents=True)
+    conftest._mark(root)
+    assert owner.marker(root).is_file()
+    conftest._drop(root)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.fixture(scope="module")

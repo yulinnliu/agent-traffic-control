@@ -95,15 +95,20 @@ def task_scratches(tmp: Path, task: str, worktree: Path | None) -> list[str]:
             if row.task == task or (inside is not None and row.tree.strip() and _real(row.tree).is_relative_to(inside))]
 
 
-def unregistered_scratches(tmp: Path, task: str, taken: list[str]) -> list[Path]:
-    """The directories under ``tmp`` named for ``task`` (``_named_for``) that are not among ``taken``."""
+def unregistered_entries(tmp: Path, task: str, taken: list[str]) -> list[Path]:
+    """The entries under ``tmp``, files included, named for ``task`` (``_named_for``) that are not among ``taken``."""
     try:
         children = sorted(tmp.iterdir())
     except OSError:
         return []
     return [child for child in children
-            if child.is_dir() and _named_for(child.name, task)
-            and not any(locations.same_path(child, path) for path in taken)]
+            if _named_for(child.name, task) and not any(locations.same_path(child, path) for path in taken)]
+
+
+def other_reports(reports: Path, task: str) -> list[Path]:
+    """The entries of ``~/.atc/reports`` named for ``task`` that the close does not delete: all but `<ID>-*.md`."""
+    deleted = set(reports.glob(f"{task}-*.md"))
+    return [entry for entry in unregistered_entries(reports, task, []) if entry not in deleted]
 
 
 def _named_for(name: str, task: str) -> bool:
@@ -301,11 +306,15 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
         said: list[str] = []
         scratch.clean(scratches, say=said.append, environ=environ, with_runs=True, check=check)
         lines += [line.replace("DELETED ", "DELETE ", 1) if check else line for line in said]
-    named = [line.split(" ", 2)[1] for line in lines if " " in line]
+    named = [_parts(line)[1] for line in lines]
     lines += [f"{CONSENT} {directory} (named for the task, not registered to it; deleted only on the Owner's word)"
-              for directory in unregistered_scratches(tmp, task, scratches)
+              for directory in unregistered_entries(tmp, task, scratches)
               if not any(locations.same_path(directory, path) for path in named)]
-    for report in sorted((locations.atc_home(environ) / REPORTS).glob(f"{task}-*.md")):
+    reports = locations.atc_home(environ) / REPORTS
+    lines += [f"KEPT {entry} (record keep)" if "reports" in keep else
+              f"{CONSENT} {entry} (a report the close does not delete; deleted only on the Owner's word)"
+              for entry in other_reports(reports, task)]
+    for report in sorted(reports.glob(f"{task}-*.md")):
         if "reports" in keep:
             lines.append(f"KEPT {report} (record keep)")
         elif check:
@@ -324,8 +333,8 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
 def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Path, home: Path,
             worktree: Path | None) -> dict:
     """What of the task remains after the run: the worktree (registered, or the directory at its managed path),
-    the branch, its registered scratches with their dependent runs, its report files and the unregistered
-    directories named for it."""
+    the branch, its registered scratches with their dependent runs, its report files, and the unregistered
+    entries and other reports named for it."""
     found = hw.find(ctx, branch) if branch else None
     managed = os.path.join(ctx.project.worktrees, branch.removeprefix("worktree-")) if branch else None
     path = found["worktree"] if found else (managed if managed and os.path.lexists(managed) else None)
@@ -336,7 +345,8 @@ def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Pat
             "runs": sorted({run for item in scratches for run in scratch.dependent_runs(tmp, item)
                             if not any(locations.same_path(run, other) for other in scratches)}),
             "reports": [str(report) for report in sorted((home / REPORTS).glob(f"{task}-*.md"))],
-            "unregistered": [str(child) for child in unregistered_scratches(tmp, task, scratches)]}
+            "unregistered": [str(entry) for entry in (*unregistered_entries(tmp, task, scratches),
+                                                      *other_reports(home / REPORTS, task))]}
 
 
 def left_text(left: dict, root: Path) -> str:
@@ -360,8 +370,7 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
         code = cli_conventions.PARTIAL
     items = []
     for line in lines:
-        outcome, _, rest = line.partition(" ")
-        target, _, why = rest.partition(" (")
+        outcome, target, why = _parts(line)
         items.append({"outcome": outcome, "path": target, "why": why[:-1] if why.endswith(")") else why or None})
     verdict = "REFUSED" if refused else ("CHECK" if check else "CLOSED")
     held = any(line.startswith("REFUSED ") and "PERMISSION_DENIED: held open: " in line for line in lines)
@@ -390,7 +399,21 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
     return code
 
 
-def _relative_line(line: str, root: Path) -> str:
+def _parts(line: str) -> tuple[str, str, str]:
+    """An item line's outcome, its path, and its reason after the opening parenthesis: the parenthesis that the
+    line's last character closes, since a path may hold `` (`` itself; without one the first `` (``."""
     outcome, _, rest = line.partition(" ")
-    target, sep, why = rest.partition(" (")
-    return f"{outcome} {cli_conventions.relative(target, root)}{sep}{why}"
+    depth = 0
+    for at in range(len(rest) - 1, -1, -1):
+        depth += (rest[at] == ")") - (rest[at] == "(")
+        if depth <= 0:
+            if rest[at] == "(" and rest[at - 1:at] == " ":
+                return outcome, rest[:at - 1], rest[at + 1:]
+            break
+    target, _, why = rest.partition(" (")
+    return outcome, target, why
+
+
+def _relative_line(line: str, root: Path) -> str:
+    outcome, target, why = _parts(line)
+    return f"{outcome} {cli_conventions.relative(target, root)}" + (f" ({why}" if why else "")

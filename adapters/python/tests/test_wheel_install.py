@@ -71,7 +71,9 @@ def test_the_wheel_runs_version_doctor_and_hook(installed: Path, tmp_path: Path)
     (root / "shared" / "governance" / "INDEX.md").write_text("# INDEX.md\n", encoding="utf-8")
     (root / "workspace.yaml").write_text(f"version: 1\nworkspace_root: {root.as_posix()}\nprojects: {{}}\n",
                                          encoding="utf-8")
-    doctor = run_atc(installed, "doctor", "--root", str(root), cwd=tmp_path)
+    home = tmp_path / "home"
+    home.mkdir()
+    doctor = run_atc(installed, "doctor", "--root", str(root), cwd=tmp_path, home=home)
     output = doctor.stdout + doctor.stderr
     assert "Traceback" not in output and "MISSING_DEPENDENCY" not in output, output
     assert "installed atc" in output and "records no installed commit" in output, output

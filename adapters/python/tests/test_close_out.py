@@ -153,20 +153,22 @@ def test_keep_exceptions_in_the_record_are_kept(ws: Workspace, atc_tmp: Path, tm
     ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
     reports = tmp_path / "home" / ".atc" / "reports"
     reports.mkdir(parents=True)
-    (reports / f"{TASK}-x.md").write_text("r", encoding="utf-8")
+    other = reports / f"{TASK}-x.json"
+    for path in (reports / f"{TASK}-x.md", other):
+        path.write_text("r", encoding="utf-8")
     environ = {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp), "USERPROFILE": str(tmp_path / "home"),
                "HOME": str(tmp_path / "home")}
     code, payload, _err = close(ws, environ, capsys, ws.root)
     assert code == 0
-    assert outcomes(payload) == {str(topic): ("KEPT", "record keep"),
+    assert outcomes(payload) == {str(topic): ("KEPT", "record keep"), str(other): ("KEPT", "record keep"),
                                  str(reports / f"{TASK}-x.md"): ("KEPT", "record keep")}
     assert topic.is_dir() and (reports / f"{TASK}-x.md").is_file()
     assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+kept", "scratches": [],
-                               "runs": [], "reports": [str(reports / f"{TASK}-x.md")], "unregistered": []}
+                               "runs": [], "reports": [str(reports / f"{TASK}-x.md")], "unregistered": [str(other)]}
     assert task_records.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
     relative = topic.relative_to(ws.root).as_posix()
     assert capsys.readouterr().out.splitlines() == [
-        f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch worktree-claude+kept, reports 1"]
+        f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch worktree-claude+kept, reports 1, unregistered 1"]
 
 
 def test_a_task_main_does_not_hold_is_refused_before_anything(ws: Workspace, atc_tmp: Path,
@@ -655,22 +657,25 @@ def test_a_scratch_registered_to_one_task_refuses_another(atc_tmp: Path, tmp_pat
     assert row.task == TASK
 
 
-def test_check_lists_unregistered_scratches_named_for_the_task_for_consent_and_keeps_them(
+def test_check_lists_unregistered_entries_named_for_the_task_for_consent_and_keeps_them(
         done, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ws, topic, environ = done
     for name in (f"{TASK.lower()}-review", TASK, f"{TASK}0", "DEMO-0002-review", "demo0001-probe", "DEMO_0001",
                  "DEMO_00010", f"{TASK}-1abc"):
         (atc_tmp / name / "bt").mkdir(parents=True)
-    (atc_tmp / f"{TASK}-file").write_text("x", encoding="utf-8")
+    for name in (f"{TASK}-file (1).txt", f"{TASK}1.txt"):
+        (atc_tmp / name).write_text("x", encoding="utf-8")
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     consent = sorted(item["path"] for item in payload["items"] if item["outcome"] == "CONSENT")
     assert code == 0, (payload, err)
     assert consent == sorted(str(atc_tmp / name) for name in (
-        TASK, f"{TASK.lower()}-review", "demo0001-probe", "DEMO_0001", f"{TASK}-1abc"))
+        TASK, f"{TASK.lower()}-review", "demo0001-probe", "DEMO_0001", f"{TASK}-1abc",
+        f"{TASK}-file (1).txt"))
     assert outcomes(payload)[str(atc_tmp / "mine")][0] == "DELETE"
-    assert payload["counts"]["consent"] == 5
+    assert payload["counts"]["consent"] == 6
     code, payload, err = close(ws, environ, capsys, ws.root)
-    assert code == 0 and payload["counts"]["consent"] == 5, (payload, err)
+    assert code == 0 and payload["counts"]["consent"] == 6, (payload, err)
+    assert sorted(payload["left"]["unregistered"]) == consent and (atc_tmp / f"{TASK}-file (1).txt").is_file()
     assert (atc_tmp / f"{TASK.lower()}-review").is_dir() and (atc_tmp / TASK).is_dir()
     assert not (atc_tmp / "mine").exists()
 
@@ -678,5 +683,28 @@ def test_check_lists_unregistered_scratches_named_for_the_task_for_consent_and_k
 def test_the_consent_list_leaves_out_the_scratches_close_out_takes(atc_tmp: Path) -> None:
     for name in (f"{TASK}-mine", f"{TASK}-other"):
         (atc_tmp / name).mkdir()
-    assert close_out.unregistered_scratches(atc_tmp, TASK, [str(atc_tmp / f"{TASK}-mine")]) == [
+    assert close_out.unregistered_entries(atc_tmp, TASK, [str(atc_tmp / f"{TASK}-mine")]) == [
         atc_tmp / f"{TASK}-other"]
+
+
+@pytest.mark.parametrize(("line", "parts"), [
+    ("CONSENT C:/a b/RIA-0208-log (1).txt (named for the task; why)", ("C:/a b/RIA-0208-log (1).txt", "named for the task; why)")),
+    ("REFUSED C:/a b/x (error: denied (5))", ("C:/a b/x", "error: denied (5))")),
+    ("DELETED C:/a b/x", ("C:/a b/x", "")),
+])
+def test_an_item_line_splits_at_the_parenthesis_its_end_closes(line: str, parts: tuple[str, str]) -> None:
+    assert close_out._parts(line) == (line.split(" ")[0], *parts)
+
+
+def test_a_report_the_close_does_not_delete_needs_consent_and_stays(done, capsys: pytest.CaptureFixture[str]) -> None:
+    ws, _topic, environ = done
+    reports = Path(environ["HOME"]) / ".atc" / "reports"
+    other = reports / f"{TASK}-real-run.json"
+    for path in (other, reports / f"{TASK}1.json"):
+        path.write_text("{}", encoding="utf-8")
+    for argv in (["--check"], []):
+        code, payload, err = close(ws, environ, capsys, ws.root, *argv)
+        assert code == 0, (payload, err)
+        assert [item["path"] for item in payload["items"] if item["outcome"] == "CONSENT"] == [str(other)]
+    assert other.is_file() and not (reports / f"{TASK}-abc.md").exists()
+    assert payload["left"]["unregistered"] == [str(other)] and payload["left"]["reports"] == []

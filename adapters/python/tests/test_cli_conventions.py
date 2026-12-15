@@ -8,6 +8,7 @@ from pathlib import Path
 
 import atc_cli
 import cli_conventions
+import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import pytest
 from test_atc_cli import (  # noqa: F401  (fixtures)
     NOT_CANONICAL, SUBCOMMANDS, _a_workspace_above_nothing, ascii_stdout, call, parsers)
