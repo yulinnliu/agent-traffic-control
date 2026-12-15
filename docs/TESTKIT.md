@@ -108,6 +108,9 @@ stage:
 | `serial` | sensitive to parallel load; runs without xdist workers |
 | `interactive_desktop` | needs the interactive Windows desktop (§ Private desktop) |
 
+A collection that breaks the marker contract stops the run as a usage error
+(pytest's exit 4) that names each such test, on xdist workers as without them.
+
 ## Stages
 
 A test run of the gate or the verifier is the same three stages in this

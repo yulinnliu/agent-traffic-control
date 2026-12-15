@@ -123,6 +123,50 @@ def test_the_marker_contract_is_enforced(project: Path, atc_tmp: Path, body: str
     assert run.returncode != 0 and expected in run.stdout + run.stderr
 
 
+WORKERS = pytest.mark.parametrize("workers", [("-n", "0"), ("-n", "4", "--dist", "loadgroup")],
+                                  ids=["serial", "xdist"])
+OFFERED = """
+def pytest_xdist_node_collection_finished(node, ids):
+    print("OFFERED", node.gateway.id)
+"""
+
+
+@pytest.mark.integration
+@WORKERS
+def test_a_marker_refusal_names_every_test_with_and_without_workers(project: Path, atc_tmp: Path,
+                                                                    workers: tuple[str, ...]) -> None:
+    (project / "conftest.py").write_text(CONFTEST + OFFERED, encoding="utf-8")
+    (project / "tests/test_b.py").write_text("def test_x(): pass\ndef test_y(): pass\n", encoding="utf-8")
+    (project / "tests/test_c.py").write_text("def test_z(): pass\n", encoding="utf-8")
+    run = pytest_in(project, *workers)
+    assert run.returncode == pytest.ExitCode.USAGE_ERROR, run.stdout + run.stderr
+    assert run.stderr.strip().splitlines() == [
+        "ERROR: pytest marker contract violations:",
+        *(f"- {test}: unmarked test is not in the legacy baseline"
+          for test in ("tests/test_b.py::test_x", "tests/test_b.py::test_y", "tests/test_c.py::test_z"))]
+    assert "INTERNALERROR" not in run.stdout and "passed" not in run.stdout
+    assert "OFFERED" not in run.stdout, "a refusing worker's tests reached the scheduler"
+
+
+NO_FIXTURE_INFO = """import pytest
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_itemcollected(item):
+    del item._fixtureinfo
+"""
+
+
+@pytest.mark.integration
+@WORKERS
+def test_a_missing_fixture_info_is_named_with_and_without_workers(project: Path, atc_tmp: Path,
+                                                                  workers: tuple[str, ...]) -> None:
+    (project / "conftest.py").write_text(CONFTEST + NO_FIXTURE_INFO, encoding="utf-8")
+    run = pytest_in(project, *workers)
+    assert run.returncode == pytest.ExitCode.USAGE_ERROR, run.stdout + run.stderr
+    assert run.stderr.startswith("ERROR: FIXTURE_INFO_MISSING tests/test_a.py::test_reports:")
+    assert "INTERNALERROR" not in run.stdout
+
+
 def test_the_named_baseline_allows_a_listed_test(project: Path, atc_tmp: Path) -> None:
     (project / "tests/test_b.py").write_text("def test_x(): pass\n", encoding="utf-8")
     (project / "baseline.txt").write_text("tests/test_b.py::test_x\n", encoding="utf-8")

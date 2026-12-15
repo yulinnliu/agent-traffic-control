@@ -21,6 +21,7 @@ REAP_OPTION = "atc_testkit_reap_seconds"
 REAP_INVALID = "REAP_SECONDS_INVALID"
 GROUP_MARK = "xdist_group"
 FIXTURE_INFO_MISSING = "FIXTURE_INFO_MISSING"
+REFUSAL_KEY = "atc_testkit_collection_refusal"
 OUTCOMES_VARIABLE = inputs.OUTCOMES
 COLLECTED_VARIABLE = inputs.COLLECTED
 _outcomes: dict[str, str] = {}
@@ -85,9 +86,7 @@ def shared_group(item) -> str | None:
     return None
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_collection_modifyitems(config, items):
-    """Runs before xdist's worker hook, which reads ``xdist_group`` to name the scheduler's groups."""
+def _check_and_group(config, items) -> None:
     violations = marker_contract_violations(items, allowed_unmarked=_unmarked_baseline(config))
     if violations:
         detail = "\n".join(f"- {violation}" for violation in violations)
@@ -95,6 +94,26 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker(GROUP_MARK) is None and (group := shared_group(item)) is not None:
             item.add_marker(pytest.mark.xdist_group(group))
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """Runs before xdist's worker hook, which reads ``xdist_group`` to name the scheduler's groups. A worker leaves
+    its refusal for the controller, which ends the run with it."""
+    try:
+        _check_and_group(config, items)
+    except pytest.UsageError as refusal:
+        if hasattr(config, "workerinput"):
+            config.workeroutput[REFUSAL_KEY] = str(refusal)
+        raise
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """Raises a worker's refusal in the controller, so the run ends with it as a run without workers does."""
+    refusal = getattr(node, "workeroutput", {}).get(REFUSAL_KEY)
+    if refusal is not None:
+        raise pytest.UsageError(refusal)
 
 
 @pytest.fixture(autouse=True)
@@ -118,9 +137,14 @@ def pytest_collectreport(report):
         _note(report.nodeid, True)
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_finish(session):
     """The files of the selected tests, where ``ATC_COLLECTED_FILES`` names
-    (docs/development/TESTKIT_INTERNALS.md § Input evidence)."""
+    (docs/development/TESTKIT_INTERNALS.md § Input evidence). pytest calls this after a refused collection too; a
+    worker raises its refusal again before xdist's hook offers the tests to the scheduler."""
+    refusal = getattr(session.config, "workeroutput", {}).get(REFUSAL_KEY)
+    if refusal is not None:
+        raise pytest.UsageError(refusal)
     target = os.environ.get(COLLECTED_VARIABLE)
     if target and not hasattr(session.config, "workerinput"):
         files = sorted({item.nodeid.split("::", 1)[0] for item in session.items})
