@@ -14,3 +14,5 @@ authority:
   integrate_main: false
   push_main: false
   deploy: false
+decisions:
+- 'Owner 2026-12-15: started this task from the proposal card, then wrote to the coordinator: 「開單應該要按照 atc 流程?」. The task follows the ATC flow: the coordinator starts the independent reviewer.'
