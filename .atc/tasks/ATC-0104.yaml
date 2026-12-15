@@ -1,0 +1,19 @@
+task_id: ATC-0104
+title: Close-out, prune and doctor find the leftovers under ~/.atc
+repository: yulinnliu/agent-traffic-control
+base_sha: 46180dfedb48233fb89a0dcd130d060950658c5b
+scope: 'From the Owner''s clean-up of `~/.atc` on 2026-12-15 (about 900 MB, 104 entries at the top of `<tmp>` that no ATC command reported or removed), three gaps: 1. `atc task close` lists as `CONSENT` only directories under `<tmp>` named for the task, and deletes only `~/.atc/reports/<ID>-*.md`. Loose files named for the task (`RIA-0208-candidate-*.txt`, `RIN-0106-*.log`) and reports with another suffix (`RIA-0199-*-real-run.json`, `HQ-0010-*-verify.log`) stay without a word. Make the close name the loose files for the Owner''s consent, and decide in the design how a task''s reports with another suffix are closed. 2. The prune covers only `<tmp>/systmp` and `<tmp>/candidates`. The root''s test suite makes its session `<tmp>` as a random hex directory at the top of `<tmp>` (`adapters/python/tests/conftest.py` `_session_tmp`, `_new_root`) and removes it at teardown only, so a killed session leaves it for good (about 40 found). Make such a leftover expire without deleting anything that could
+  be someone''s file. 3. No command names what does not belong: an unknown entry at the top of `~/.atc` or `<tmp>`, a scratch registry line that names no task, a linked worktree of a registered repository outside its managed roots. `atc doctor` reports them as warnings and deletes nothing. A design step comes first, committed as `docs/design/<ID>.md`: the rules, the output lines (text and `--json`), what is never deleted, the tests. Output changes follow `shared/conformance/CLI.md` (spec first, then the tool, then the tests). Out of scope: a hook rule that denies loose writes under `<tmp>`, a governance change unless the design shows one is needed, a release.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 46180dfedb48233fb89a0dcd130d060950658c5b
+branch: claude+ATC-0104
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-15: 「開 task」, on the question whether to open one ATC task, design first, for the three clean-up gaps.'
