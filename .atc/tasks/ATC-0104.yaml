@@ -18,3 +18,4 @@ authority:
 decisions:
 - 'Owner 2026-12-15: 「開 task」, on the question whether to open one ATC task, design first, for the three clean-up gaps.'
 - 'Owner 2026-12-15: 「同意，送審」: the design at 8fdeb69 (loose files and other reports listed for consent at the close, marked test roots pruned, atc doctor''s leftover warnings, notes/ in the layout), sent to review.'
+- 'Owner 2026-12-15: 「開始實作」: the design at ef79d7b (review PASS), with the review''s note that config.toml is written by hand folded into the introduction of docs/ATC_HOME.md.'
