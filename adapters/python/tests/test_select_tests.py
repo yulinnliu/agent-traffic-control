@@ -8,6 +8,7 @@ import re
 import pytest
 
 import select_tests
+from selector_graph import small_graph
 
 pytestmark = pytest.mark.integration
 
@@ -79,15 +80,6 @@ def test_the_selector_and_its_guard_select_the_full_suite(graph):
     for path in (f"{ADAPTER}/scripts/select_tests.py", f"{ADAPTER}/tests/root_reads.py",
                  f"{ADAPTER}/atc-testkit/src/atc_testkit/selection.py", f"{ADAPTER}/atc-testkit/src/atc_testkit/git.py"):
         assert chosen(graph, path) == [], path
-
-
-def small_graph(tmp_path, monkeypatch, files: dict[str, str]) -> select_tests.Graph:
-    """A graph of a workspace holding only ``files``, given relative to the adapter."""
-    monkeypatch.setattr(select_tests, "directory_readers", lambda workspace: {})
-    for rel, text in {"atc-testkit/src/atc_testkit/plugin.py": "", **files}.items():
-        (tmp_path / ADAPTER / rel).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / ADAPTER / rel).write_text(text, encoding="utf-8")
-    return select_tests.Graph(tmp_path)
 
 
 def test_an_import_inside_a_function_reaches_for_the_tests_that_reach_its_module(tmp_path, monkeypatch):

@@ -26,6 +26,7 @@ import yaml
 import cli_conventions
 import validate_workspace
 import sync_project
+import workspace_files
 
 ROOT = Path(__file__).resolve().parents[5]
 SCRIPTS = Path(__file__).resolve().parent
@@ -173,7 +174,7 @@ def install_opt_in(root: Path, project: Path, skills: list[str],
 def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool = False) -> int:
     if not NAME.match(name):
         return _error("PROJECT_NAME_INVALID", name, "use a lowercase hyphenated name")
-    reserved = validate_workspace.reserved_root_problem(name, f"worktrees/{name}")
+    reserved = workspace_files.reserved_root_problem(name, f"worktrees/{name}")
     if reserved:
         return _error("PROJECT_NAME_RESERVED", f"{name}: {reserved}", "choose another name")
     if url and not URL.match(url):

@@ -11,7 +11,7 @@ import pytest
 import close_out
 import git_preflight
 import managed_worktree as hw
-import task_records
+import task_command
 from atc_testkit import scratch, testrun
 from atc_testkit.locations import Refusal
 from test_task_records import PROJECT, Workspace, commit, record, run_git, ws  # noqa: F401 - the fixture
@@ -42,7 +42,7 @@ def done(ws: Workspace, atc_tmp: Path, tmp_path: Path) -> tuple[Workspace, Path,
 def close(ws: Workspace, environ: dict[str, str], capsys: pytest.CaptureFixture[str], cwd: Path,
           *argv: str, task: str = TASK) -> tuple[int, dict, str]:
     """Run `atc task close --json`: the exit code, the parsed verdict object and stderr."""
-    code = task_records.main(["close", task, "--json", *argv], root=ws.root, environ=environ, cwd=str(cwd))
+    code = task_command.main(["close", task, "--json", *argv], root=ws.root, environ=environ, cwd=str(cwd))
     captured = capsys.readouterr()
     return code, (json.loads(captured.out) if captured.out.strip() else {}), captured.err
 
@@ -165,7 +165,7 @@ def test_keep_exceptions_in_the_record_are_kept(ws: Workspace, atc_tmp: Path, tm
     assert topic.is_dir() and (reports / f"{TASK}-x.md").is_file()
     assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+kept", "scratches": [],
                                "runs": [], "reports": [str(reports / f"{TASK}-x.md")], "unregistered": [str(other)]}
-    assert task_records.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
+    assert task_command.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
     relative = topic.relative_to(ws.root).as_posix()
     assert capsys.readouterr().out.splitlines() == [
         f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch worktree-claude+kept, reports 1, unregistered 1"]
@@ -184,7 +184,7 @@ def test_a_task_main_does_not_hold_is_refused_before_anything(ws: Workspace, atc
 
 def test_the_close_removed_flags_are_usage_errors(ws: Workspace, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as stop:
-        task_records.main(["close", TASK, "--skip", "branch"], root=ws.root, environ={"ATC_TMP": str(atc_tmp)},
+        task_command.main(["close", TASK, "--skip", "branch"], root=ws.root, environ={"ATC_TMP": str(atc_tmp)},
                           cwd=str(ws.root))
     assert stop.value.code == 2
 
@@ -593,7 +593,7 @@ def test_kept_reports_write_no_ledger_line(ws: Workspace, atc_tmp: Path, tmp_pat
 
 def test_close_prints_one_verdict_line(done, capsys: pytest.CaptureFixture[str]) -> None:
     ws, _topic, environ = done
-    assert task_records.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
+    assert task_command.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
     assert capsys.readouterr().out.splitlines() == [f"CLOSED {TASK}: 4 deleted; left: none"]
 
 

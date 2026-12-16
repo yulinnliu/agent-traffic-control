@@ -37,7 +37,7 @@ Exit codes, `--json`, output and naming: `shared/conformance/CLI.md`.
 
 | `atc` command | Script | Does | Reference |
 | --- | --- | --- | --- |
-| `task` | `task_records.py` | `create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE]` opens a task: worktree, branch, lock reason and record in one commit; `update`, `list [-v]`, `resume`: task records under `.atc/tasks/` and their worktrees; `--project NAME` selects the repository, `root` this checkout's own topics under `worktrees/root/`; human output names `<project>/<worktree>`, `--json` the path | `docs/TASKS.md` |
+| `task` | `task_command.py` | `create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE]` opens a task: worktree, branch, lock reason and record in one commit; `update`, `list [-v]`, `resume`: task records under `.atc/tasks/` and their worktrees; `--project NAME` selects the repository, `root` this checkout's own topics under `worktrees/root/`; human output names `<project>/<worktree>`, `--json` the path | `docs/TASKS.md` |
 | `task close` | `close_out.py` | `ID [--check] [--abandon] [-v]`: after integration removes the task's worktree, branch, registered scratches and reports; consent items are listed, never deleted; `--abandon` closes an unintegrated task and keeps its tip as tag `archive/<ID>` | `docs/TASKS.md` § Close-out |
 | `test` | `task_tests.py` | `ID [--sha SHA] [--all] [-v] [-- PYTEST_ARG...]`: the related tests in the task's worktree, in an export of SHA, or the full suite; `ID --mutants FILE`: one guard mutant at a time; `ID --candidate`: the integration verifier on the candidate `atc integrate` would build, recorded for reuse; `ID --clean`, `--list [ID]`, `--private -- COMMAND` | `docs/TESTKIT.md` § Commands |
 | `policy render` | `policy_render.py` | `ID [--check] [-v]`: renders `generated/enforcement/` from `policies/hard-deny.yaml` in a project task's worktree, and the copies the project keeps (`.claude/settings.json` `permissions.deny`, `scripts/git-hooks/pre-commit`) | `docs/ENFORCEMENT.md` § Outputs |
@@ -79,7 +79,8 @@ byte-for-byte copy of `shared/policies/schemas/` that `test_packaged_schemas.py`
 holds equal, ship in the `atc` wheel. `scripts/` holds this repository's own
 tools, which the wheel leaves out: the integration verifier
 (`integration_verify.py` and the argv file `AGENTS.md` names), the test
-selector `select_tests.py` and `build_testkit_release.py`.
+selector `select_tests.py`, `import_cycles.py`, which the lint stage runs, and
+`build_testkit_release.py`.
 
 ### validate
 

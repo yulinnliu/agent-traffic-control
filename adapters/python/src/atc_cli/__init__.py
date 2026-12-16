@@ -37,7 +37,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
 COMMANDS = {
-    "task": "task_records",
+    "task": "task_command",
     "test": "task_tests",
     "policy": "policy_render",
     "integrate": "git_integrate",

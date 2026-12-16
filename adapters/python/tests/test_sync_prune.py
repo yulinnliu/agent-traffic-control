@@ -11,6 +11,7 @@ import pytest
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import sync_project
 import validate_workspace as validator
+import workspace_files
 from test_tooling import commit_workspace, make_workspace, managed_adapter, run_git, user_home, write  # noqa: F401  (user_home: autouse)
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "src" / "atc_cli" / "scripts"
@@ -123,7 +124,7 @@ def test_skill_harnesses_selects_the_tool_dirs_and_validate_agrees(tmp_path: Pat
     (["codex"], (".agents",)),
 ], ids=["absent", "all", "dsh claude", "codex"])
 def test_a_skill_harnesses_value_names_tool_dirs_in_their_fixed_order(value: object, dirs: tuple[str, ...]) -> None:
-    assert validator.tool_dirs_for(value) == dirs
+    assert workspace_files.tool_dirs_for(value) == dirs
 
 
 @pytest.mark.unit

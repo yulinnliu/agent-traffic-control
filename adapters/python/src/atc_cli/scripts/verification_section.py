@@ -6,6 +6,7 @@ argv file and timeout from them.
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 
@@ -40,3 +41,14 @@ def declaration(text: str) -> Declaration | None:
         argv_file.group(1) if argv_file else None,
         float(timeout.group(1)) if timeout else None,
     )
+
+
+def parse_argv(text: str) -> list[str]:
+    """The verifier argv ``text`` holds, a JSON array of non-empty strings; ValueError says what is wrong."""
+    try:
+        argv = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("the verifier argv must be a JSON array of executable and arguments") from exc
+    if not isinstance(argv, list) or not argv or not all(isinstance(item, str) and item for item in argv):
+        raise ValueError("the verifier argv must be a non-empty JSON array of strings")
+    return argv

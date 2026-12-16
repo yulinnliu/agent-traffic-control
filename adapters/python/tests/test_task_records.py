@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import git_history
+import task_command
 import task_records
 
 pytestmark = pytest.mark.integration
@@ -81,7 +82,7 @@ class Workspace:
             handle.write(json.dumps(line) + "\n")
 
     def cli(self, capsys: pytest.CaptureFixture[str], *argv: str, cwd: Path) -> tuple[int, str, str]:
-        status = task_records.main(list(argv), root=self.root, environ=dict(HARNESS), cwd=str(cwd))
+        status = task_command.main(list(argv), root=self.root, environ=dict(HARNESS), cwd=str(cwd))
         captured = capsys.readouterr()
         return status, captured.out, captured.err
 
@@ -273,7 +274,7 @@ def test_create_refuses_an_unknown_project(ws: Workspace, capsys: pytest.Capture
 
 
 def test_create_refuses_a_missing_harness(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
-    status = task_records.main(["create", "widget", "--scope", "s"], root=ws.root, environ={}, cwd=str(ws.repo))
+    status = task_command.main(["create", "widget", "--scope", "s"], root=ws.root, environ={}, cwd=str(ws.repo))
     err = capsys.readouterr().err
     assert status != 0 and "HARNESS_UNKNOWN" in err
 
@@ -297,14 +298,14 @@ def test_create_prints_one_verdict_line(ws: Workspace, capsys: pytest.CaptureFix
 
 def test_invalid_task_id_is_a_usage_error(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
     for task in ("bad-id", "Upper-1"):
-        status = task_records.main(["close", task], root=ws.root, environ=dict(HARNESS), cwd=str(ws.repo))
+        status = task_command.main(["close", task], root=ws.root, environ=dict(HARNESS), cwd=str(ws.repo))
         err = capsys.readouterr().err
         assert status == 2 and err.startswith("ERROR TASK_INVALID "), (task, err)
 
 
 def test_uninferable_cwd_lists_the_registered_names(ws: Workspace, tmp_path: Path,
                                                     capsys: pytest.CaptureFixture[str]) -> None:
-    status = task_records.main(["list"], root=ws.root, environ=dict(HARNESS), cwd=str(tmp_path))
+    status = task_command.main(["list"], root=ws.root, environ=dict(HARNESS), cwd=str(tmp_path))
     err = capsys.readouterr().err
     assert status == 2 and "UNKNOWN_PROJECT" in err and f"registered: {PROJECT}" in err
 

@@ -14,6 +14,7 @@ import pytest
 import git_history
 import policy_render
 import validate_workspace
+import workspace_files
 
 CASES = Path(__file__).resolve().parents[3] / "shared/conformance/generate-enforcement"
 POLICY = (CASES / "filesystem-modes/input/policies/hard-deny.yaml").read_text(encoding="utf-8")
@@ -192,7 +193,7 @@ def test_a_root_task_stops(monkeypatch, tmp_path, capsys):
     from managed_worktree import Project
     monkeypatch.setattr(task_records, "workspace", lambda root, environ: None)
     monkeypatch.setattr(task_records, "project_of_task",
-                        lambda ws, task_id: Project(validate_workspace.ROOT_TOPICS_NAME, str(tmp_path), "", None))
+                        lambda ws, task_id: Project(workspace_files.ROOT_TOPICS_NAME, str(tmp_path), "", None))
     assert policy_render.main(["render", TASK], root=tmp_path, environ={}) == 1
     assert capsys.readouterr().err.startswith(f"STOP ROOT_POLICY: {TASK} is a task of the workspace root")
 

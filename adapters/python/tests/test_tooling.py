@@ -15,6 +15,7 @@ import git_history
 import leftovers
 import sync_project
 import validate_workspace as validator
+import workspace_files
 
 IDENTITY = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
 
@@ -195,7 +196,7 @@ def test_project_claiming_the_root_worktrees_is_rejected(tmp_path: Path, name: s
 @pytest.mark.unit
 @pytest.mark.parametrize("worktrees", ["worktrees/rooted", "worktrees/other", "../elsewhere/worktrees/root"])
 def test_worktrees_beside_the_root_worktrees_are_accepted(worktrees: str) -> None:
-    assert validator.reserved_root_problem("other", worktrees, "C:/ws") is None
+    assert workspace_files.reserved_root_problem("other", worktrees, "C:/ws") is None
 
 
 def test_workspace_root_mismatch_is_contract_failure(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -354,7 +355,8 @@ def test_atc_dir_is_installed_locked_and_checked(tmp_path: Path, tmp_path_factor
         assert (project / ".atc/governance" / module).read_text(encoding="utf-8") == (root / "shared/governance" / module).read_text(encoding="utf-8")
     assert (project / ".atc/README.md").read_text(encoding="utf-8") == BOOTLOADER
     lock = (project / ".atc/atc.lock").read_bytes()
-    assert lock == validator.render_lock(sync_project.governance_source(root), sync_project.governance_revision(root)).encode("utf-8")
+    assert lock == workspace_files.render_lock(sync_project.governance_source(root),
+                                               sync_project.governance_revision(root)).encode("utf-8")
     assert lock.startswith(b'version = 1\nsource = "') and b"\r" not in lock and lock.endswith(b'"\n') and lock.count(b"\n") == 3
     assert check_registered_projects(root, monkeypatch) == []
     write(project / ".atc/governance/CORE.md", "# edited locally\n")

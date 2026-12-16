@@ -121,7 +121,7 @@ def guarded(command: str, rest: list[str]) -> bool:
     return command in ("integrate", "push")
 
 
-PARSERS = {"task": "task_records", "test": "task_tests", "policy": "policy_render", "integrate": "git_integrate",
+PARSERS = {"task": "task_command", "test": "task_tests", "policy": "policy_render", "integrate": "git_integrate",
            "push": "push"}
 
 
@@ -161,9 +161,9 @@ def targets(command: str, rest: list[str], ws, cwd: str) -> list:
 
 def pin(project) -> str | None:
     """The revision the project's `.atc/atc.lock` pins; None when it has no readable lock."""
-    import validate_workspace as validator
+    import workspace_files
     try:
-        lock = validator.read_lock(Path(project.repo))
+        lock = workspace_files.read_lock(Path(project.repo))
     except (OSError, ValueError):
         return None
     return lock["revision"].strip().lower() if lock else None

@@ -30,6 +30,7 @@ from pathlib import Path
 from atc_testkit import elapsed, inputs, locations, owner, scratch, stages, timing, workers as host_workers
 import git_preflight as gp
 import cli_conventions
+import close_out
 import managed_worktree as hw
 import task_authority as ta
 import task_records
@@ -483,16 +484,6 @@ def _failure_extra(log: Path | None, stdout: str, stderr: str) -> list[str]:
         return _tails(stdout, stderr)
     first = stderr.strip().splitlines()[:1]
     return [f"log {log}", *(f"verifier: {line}" for line in first), *(f"  {line}" for line in stages.failure_lines(log))]
-
-
-def parse_verify_command(command: str) -> list[str]:
-    try:
-        argv = json.loads(command)
-    except json.JSONDecodeError as exc:
-        raise Refused("VERIFIER_ARGV_INVALID", "the verifier argv must be a JSON array of executable and arguments") from exc
-    if not isinstance(argv, list) or not argv or not all(isinstance(item, str) and item for item in argv):
-        raise Refused("VERIFIER_ARGV_INVALID", "the verifier argv must be a non-empty JSON array of strings")
-    return argv
 
 
 def _strings(value: object) -> bool:
@@ -1591,9 +1582,9 @@ def declared_verifier(repo: Path, main: str, main_tip: str) -> tuple[verificatio
     if argv_text.returncode:
         return declared, None, f"{main} {main_tip} holds no {declared.argv_file}"
     try:
-        return declared, parse_verify_command(argv_text.stdout.lstrip("﻿")), None
-    except Refused as exc:
-        return declared, None, f"{declared.argv_file} at {main}: {exc.detail}"
+        return declared, verification_section.parse_argv(argv_text.stdout.lstrip("﻿")), None
+    except ValueError as exc:
+        return declared, None, f"{declared.argv_file} at {main}: {exc}"
 
 
 def check_executable(argv0: str) -> None:
@@ -1781,7 +1772,6 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
                 environ: dict[str, str] | None = None) -> argparse.Namespace:
     """The resolved request for ``task``: the reviewed SHA from ``sha`` or the newest PASS review, and the
     record's branch tip as the rebased SHA when the tip no longer descends from it."""
-    import close_out
     environ = dict(os.environ) if environ is None else environ
     try:
         ws = hw.load_workspace(root, environ)

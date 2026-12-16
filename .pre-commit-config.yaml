@@ -31,6 +31,12 @@ repos:
         language: system
         pass_filenames: false
         files: ^adapters/python/(src|atc-testkit/src)/
+      - id: import-cycles
+        name: no import cycle among the atc command modules (import_cycles.py)
+        entry: uv run --quiet --locked --project adapters/python python adapters/python/scripts/import_cycles.py
+        language: system
+        pass_filenames: false
+        files: ^adapters/python/(src/atc_cli/scripts/|scripts/(import_cycles|select_tests)\.py$)
       - id: ast-grep
         name: ast-grep
         entry: uv run --quiet --locked --project adapters/python --group lint ast-grep scan --config adapters/python/sgconfig.yml

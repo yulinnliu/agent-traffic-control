@@ -12,6 +12,7 @@ import content
 import manifest as mf
 import sync_project
 import validate_workspace as validator
+import workspace_files
 from test_tooling import MANIFEST, RELEASE, make_workspace, run_git, user_home, write  # noqa: F401
 
 COMMIT = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m")
@@ -281,7 +282,7 @@ def test_a_lock_before_the_manifest_is_a_problem_until_sync(tmp_path: Path, tmp_
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "before the manifest")
     old = git_out(root, "rev-parse", "HEAD")
-    write(project / ".atc/atc.lock", validator.render_lock("unknown", old))
+    write(project / ".atc/atc.lock", workspace_files.render_lock("unknown", old))
     (tmp_path / "held.yaml").rename(root / "atc-manifest.yaml")
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "the manifest")

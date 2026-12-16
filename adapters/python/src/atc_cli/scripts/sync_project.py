@@ -35,14 +35,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-import yaml
-
 import content
 import manifest as mf
 import validate_workspace as validator
 import verification_section
 import cli_conventions
 from integration_slot import IntegrationSlot
+from workspace_files import governance_source, render_lock
 
 ROOT = Path(__file__).resolve().parents[5]
 MAIN = "main"
@@ -149,25 +148,6 @@ def pointer_plan(project_path: Path, line: str) -> PlanItem:
     return PlanItem("create", agents_md, "insert the pointer line", updated)
 
 
-def governance_source(root: Path) -> str:
-    """The locked source name: workspace.yaml's governance_source, else the
-    origin remote's owner/repo, else ``unknown``."""
-    workspace_file = root / "workspace.yaml"
-    if workspace_file.is_file():
-        try:
-            doc = yaml.safe_load(workspace_file.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError:
-            doc = {}
-        if isinstance(doc, dict) and isinstance(doc.get("governance_source"), str):
-            return doc["governance_source"]
-    try:
-        url = subprocess.check_output(["git", "-C", str(root), "remote", "get-url", "origin"], text=True, stderr=subprocess.DEVNULL).strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return "unknown"
-    match = re.search(r"[:/]([^/:]+/[^/]+?)(\.git)?$", url)
-    return match.group(1) if match else "unknown"
-
-
 def governance_revision(root: Path) -> str:
     try:
         return subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip() or "unknown"
@@ -225,7 +205,7 @@ def lock_plan(project_path: Path, root: Path, changed: bool, revision: str, repo
     ``repo``'s `main` (the content repository; ``root`` by default) moves too."""
     path = project_path / validator.ATC_LOCK
     source = governance_source(root)
-    content = validator.render_lock(source, revision)
+    content = render_lock(source, revision)
     lock = validator.read_lock(project_path)
     if lock is None:
         return PlanItem("create", path, "ATC lock", content)

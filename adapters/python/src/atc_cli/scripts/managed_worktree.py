@@ -22,7 +22,7 @@ from pathlib import Path
 
 import git_preflight as gp
 from atc_testkit import locations, owner as candidate_owner
-import validate_workspace as validator
+import workspace_files
 
 ROOT = Path(__file__).resolve().parents[5]
 CONTRACT = 2
@@ -125,11 +125,11 @@ def disjoint(a: str, b: str) -> bool:
 
 def load_workspace(root: Path, environ: dict[str, str]) -> Workspace:
     root_str = os.path.normpath(str(root))
-    problems = [f"{var}: {p}" for var, p in validator.workspace_env_problems(root, environ).items() if p]
-    validator.FAILURES.clear()
-    configured, entries = validator.load_and_check_workspace_yaml(root / "workspace.yaml")
-    problems += validator.FAILURES
-    validator.FAILURES.clear()
+    problems = [f"{var}: {p}" for var, p in workspace_files.workspace_env_problems(root, environ).items() if p]
+    workspace_files.FAILURES.clear()
+    configured, entries = workspace_files.load_and_check_workspace_yaml(root / "workspace.yaml")
+    problems += workspace_files.FAILURES
+    workspace_files.FAILURES.clear()
     if configured and key(os.path.expanduser(configured)) != key(root_str):
         problems.append(f"workspace_root {configured} does not match the checkout {root_str}")
     if problems:
@@ -148,7 +148,8 @@ def root_project(ws: Workspace) -> Project:
     import content
     checkout = content.governance_checkout(Path(ws.root))
     repo = ws.root if checkout is None or content.is_workspace_checkout(Path(ws.root)) else os.path.normpath(str(checkout))
-    return Project(validator.ROOT_TOPICS_NAME, repo, os.path.join(ws.root, *validator.ROOT_WORKTREES.split("/")), None)
+    return Project(workspace_files.ROOT_TOPICS_NAME, repo,
+                   os.path.join(ws.root, *workspace_files.ROOT_WORKTREES.split("/")), None)
 
 
 def infer_project(ws: Workspace, cwd: str) -> Project | None:
@@ -165,7 +166,7 @@ def infer_project(ws: Workspace, cwd: str) -> Project | None:
 
 
 def project_named(ws: Workspace, name: str) -> Project:
-    found = root_project(ws) if name == validator.ROOT_TOPICS_NAME else ws.projects.get(name)
+    found = root_project(ws) if name == workspace_files.ROOT_TOPICS_NAME else ws.projects.get(name)
     if found is None:
         raise Stop(Result("UNKNOWN_PROJECT", name, f"registered: {', '.join(sorted(ws.projects)) or 'none'}"))
     return found

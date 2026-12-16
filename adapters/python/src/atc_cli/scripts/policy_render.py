@@ -140,11 +140,11 @@ def worktree_of(root: Path, environ: dict[str, str], task_id: str) -> Path:
     """The managed worktree of a project task; the workspace policy has no enforcement files (the hook composes it
     from `main`)."""
     import managed_worktree as hw
-    import validate_workspace as validator
+    import workspace_files
     import task_records
     ws = task_records.workspace(root, environ)
     project = task_records.project_of_task(ws, task_id)
-    if project.name == validator.ROOT_TOPICS_NAME:
+    if project.name == workspace_files.ROOT_TOPICS_NAME:
         raise Refusal("ROOT_POLICY", f"{task_id} is a task of the workspace root, whose policy has no enforcement "
                       "files", "check it with atc-maintain policies check; the hook composes it from main")
     branch, _ = task_records.task_record(Path(project.repo), task_id)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Task records and the task lifecycle: `atc task create|update|list|resume|close` (docs/TASKS.md).
+"""Task records and the operations of `atc task create|update|list|resume` (docs/TASKS.md); `task_command.py` is their
+command line.
 
 `create` makes the worktree, the branch, the record and its commit in one step; every later command takes the
 task ID and finds the task's worktree from its record's `branch`. `check` is `atc-maintain task check`.
@@ -21,7 +22,9 @@ from jsonschema import Draft202012Validator
 import cli_conventions
 from cli_conventions import Refusal
 import git_preflight as gp
+import managed_worktree as hw
 import task_section
+import workspace_files
 
 ROOT = Path(__file__).resolve().parents[5]
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "task.schema.json"  # packaged copy of shared/policies/schemas
@@ -102,7 +105,6 @@ def main_prefix(repo: Path, main: str = MAIN) -> str | None:
 def declaring(ws, task: str | None) -> list:
     """The repositories, the workspace root and the registered projects, whose `AGENTS.md` on ``main`` declares
     the prefix of the record ID ``task``."""
-    import managed_worktree as hw
     record = RECORD_ID.fullmatch(task or "")
     if not record:
         return []
@@ -169,7 +171,6 @@ def toplevel(directory: Path) -> Path | None:
 
 
 def workspace(root: Path, environ: dict[str, str]):
-    import managed_worktree as hw
     try:
         return hw.load_workspace(root, environ)
     except hw.Stop as stop:
@@ -179,7 +180,6 @@ def workspace(root: Path, environ: dict[str, str]):
 
 def project_of(ws, cwd: str, project: str | None):
     """The project ``project`` names, else the one holding ``cwd``; the root for the rest of the root checkout."""
-    import managed_worktree as hw
     registered = f"registered: {', '.join(sorted(ws.projects)) or 'none'}"
     if project is not None:
         try:
@@ -286,13 +286,11 @@ def repository_identity(repo: Path) -> dict[str, str]:
 
 def bound_governance(name: str, root: Path, worktree: Path) -> tuple[str, str]:
     """The governance (source, revision) a new task of ``name`` binds: the root's `main`, or a project's lock."""
-    import validate_workspace as validator
     if name == "root":
-        import sync_project
-        return sync_project.governance_source(root), git(root, "rev-parse", f"refs/heads/{MAIN}").stdout.strip()
-    lock_path = worktree / validator.ATC_LOCK
+        return workspace_files.governance_source(root), git(root, "rev-parse", f"refs/heads/{MAIN}").stdout.strip()
+    lock_path = worktree / workspace_files.ATC_LOCK
     try:
-        lock = validator.read_lock(worktree)
+        lock = workspace_files.read_lock(worktree)
     except (OSError, ValueError) as exc:
         raise Refusal("NO_GOVERNANCE_BINDING", f"{lock_path}: {exc}", "atc sync") from None
     if lock is None:
@@ -362,7 +360,6 @@ def check_tests_level(level: str, decisions: list, testkit: bool, task: str = "<
 
 def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, scope: str | None,
            tests: str | None, file: Path | None, project: str | None) -> tuple[str, Path]:
-    import managed_worktree as hw
     fields = read_task_file(file) if file is not None else {}
     if title is not None and "title" in fields:
         raise Refusal("USAGE", "TITLE and the file's # title both name the title", "drop one of them",
@@ -443,7 +440,6 @@ def commit_record(worktree: Path, task_id: str, text: str, message: str) -> None
 def update(root: Path, environ: dict[str, str], task_id: str, title: str | None, scope: str | None,
            tests: str | None, decisions: list[str], file: Path | None) -> list[str]:
     """Apply the changes to the record in the task's worktree in one commit; the changed field names."""
-    import managed_worktree as hw
     fields = read_task_file(file) if file is not None else {}
     ws = workspace(root, environ)
     target = project_of_task(ws, task_id)
@@ -643,10 +639,9 @@ def render(rows: list[dict], with_project: bool, found: list[dict]) -> list[str]
     return lines or ["no tasks"]
 
 
-# resume and close
+# resume
 
 def resume(root: Path, environ: dict[str, str], task_id: str):
-    import managed_worktree as hw
     ws = workspace(root, environ)
     target = project_of_task(ws, task_id)
     branch, _ = task_record(Path(target.repo), task_id)
@@ -682,160 +677,3 @@ def check_main(argv: list[str] | None = None, cwd: str | None = None) -> int:
     else:
         print(f"OK {directory}")
     return cli_conventions.STOP if found else cli_conventions.OK
-
-
-# command line
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="atc task", allow_abbrev=False, **cli_conventions.form(
-        "Create, update, list, resume and close tasks: a worktree, a branch and a record each.",
-        exit="0 OK; 1 STOP; 2 ERROR; 3 PARTIAL (close: an item refused after another was deleted)",
-        see="docs/TASKS.md § Commands; docs/WORKFLOW.md § The flow"))
-    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
-    create_parser = sub.add_parser("create", allow_abbrev=False, help="create the worktree, branch and record",
-                                   **cli_conventions.form(
-                                       "Create a task: its ID, worktree and branch <harness>+<ID> from main, and its "
-                                       "record, committed on the branch.",
-                                       "The harness is the session's own (Claude Code, Codex or dsh).",
-                                       exit="0 created; 1 STOP; 2 ERROR", see="docs/TASKS.md § Commands"))
-    create_parser.add_argument("title", nargs="?", metavar="TITLE", help="the task's title, a few words")
-    update_parser = sub.add_parser("update", allow_abbrev=False, help="change a record in one commit",
-                                   **cli_conventions.form(
-                                       "Change the record in the task's worktree and commit it.",
-                                       "A scope change appends the old scope as a decision; decisions only grow.",
-                                       exit="0 updated; 1 STOP; 2 ERROR", see="docs/TASKS.md § Commands"))
-    update_parser.add_argument("task", metavar="ID", help="the task")
-    update_parser.add_argument("--title", metavar="TEXT", help="a new title")
-    update_parser.add_argument("--decision", action="append", default=[], metavar="TEXT",
-                               help="append one decision (repeatable)")
-    for p in (create_parser, update_parser):
-        p.add_argument("--scope", metavar="TEXT", help="what the task covers" +
-                       (" (default: the title)" if p is create_parser else ""))
-        p.add_argument("--tests", choices=TESTS, help="the test level (docs/TASKS.md § Test levels)")
-        p.add_argument("--file", type=Path, metavar="FILE",
-                       help="Markdown with # title, ## Scope, ## Decisions (a list) and ## Tests")
-    cli_conventions.add_project(create_parser, " (default: the working directory's project)")
-    list_parser = sub.add_parser("list", allow_abbrev=False, help="list tasks with their status",
-                                 **cli_conventions.form("List tasks from the records on main, every local branch "
-                                                        "and the archive tags, with their status.",
-                                                        exit="0 listed; 2 ERROR", see="docs/TASKS.md § Status"))
-    list_parser.add_argument("task", nargs="?", metavar="ID", help="only this task")
-    target = list_parser.add_mutually_exclusive_group()
-    cli_conventions.add_project(target, " (default: the working directory's project)")
-    target.add_argument("--all", action="store_true", help="every registered project and the root")
-    list_parser.add_argument("--status", choices=STATUSES, help="only tasks with this status")
-    cli_conventions.add_verbose(list_parser)
-    resume_parser = sub.add_parser("resume", allow_abbrev=False, help="find and check a task's worktree",
-                                   **cli_conventions.form("Find the task's worktree from its record and check it.",
-                                                          exit="0 found; 1 STOP; 2 ERROR",
-                                                          see="docs/TASKS.md § Commands"))
-    resume_parser.add_argument("task", metavar="ID", help="the task")
-    close_parser = sub.add_parser("close", allow_abbrev=False, help="remove a task's worktree, scratches and reports",
-                                  **cli_conventions.form(
-                                      "Close an integrated task: remove its worktree and branch, scratches and "
-                                      "report files.",
-                                      "Files and directories named for the task but not registered to it, and its "
-                                      "reports other than ID-*.md, are listed for the Owner's consent and never "
-                                      "deleted. --abandon closes a task that was not "
-                                      "integrated, keeping its tip under the local tag archive/<ID>.",
-                                      exit="0 every item deleted (under --check: would be); 1 STOP, or an item "
-                                           "refused with nothing deleted; 3 PARTIAL; 2 ERROR",
-                                      see="docs/TASKS.md § Close-out; DELIVERY.md § Close-out"))
-    close_parser.add_argument("task", metavar="ID", help="the task")
-    close_parser.add_argument("--check", action="store_true",
-                              help="list what the run would delete and refuse; delete nothing")
-    close_parser.add_argument("--abandon", action="store_true",
-                              help="close a task that was not integrated; its tip stays under archive/<ID>")
-    cli_conventions.add_verbose(close_parser)
-    for p in (create_parser, update_parser, list_parser, resume_parser, close_parser):
-        cli_conventions.add_json(p)
-    return parser
-
-
-def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, str] | None = None,
-         cwd: str | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    environ = dict(os.environ) if environ is None else environ
-    cwd = cwd or os.getcwd()
-    try:
-        if args.command == "create":
-            if args.title is None and args.file is None:
-                parser.error("create needs TITLE or --file")
-            task_id, worktree = create(root, environ, cwd, args.title, args.scope, args.tests, args.file, args.project)
-            path = cli_conventions.relative(worktree, root)
-            print(json.dumps({"verdict": "CREATED", "task_id": task_id, "worktree": str(worktree)}, indent=2)
-                  if args.json else f"CREATED {task_id} {path}")
-            return cli_conventions.OK
-        if args.command == "update":
-            changed = update(root, environ, args.task, args.title, args.scope, args.tests, args.decision, args.file)
-            print(json.dumps({"verdict": "UPDATED", "task_id": args.task, "changed": changed}, indent=2)
-                  if args.json else f"UPDATED {args.task} ({', '.join(changed)})")
-            return cli_conventions.OK
-        if args.command == "resume":
-            path, behind = resume(root, environ, args.task)
-            print(json.dumps({"verdict": "RESUMED", "task_id": args.task, "worktree": path, "behind_main": behind},
-                             indent=2) if args.json else f"RESUMED {args.task} {path} (behind main {behind})")
-            return cli_conventions.OK
-        if args.command == "close":
-            import close_out
-            return close_out.close(root, environ, cwd, args.task, check=args.check, abandon=args.abandon,
-                                   verbose=args.verbose, as_json=args.json)
-        return list_main(args, root, environ, cwd)
-    except Refusal as refusal:
-        return cli_conventions.refuse(refusal, args.json)
-
-
-def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd: str) -> int:
-    import managed_worktree as hw
-    ws = workspace(root, environ)
-    if args.task is not None:
-        projects = [project_of_task(ws, args.task)]
-    elif args.all:
-        projects = [hw.root_project(ws), *sorted(ws.projects.values(), key=lambda p: p.name)]
-        projects = [p for p in projects if Path(p.repo).is_dir()]
-    else:
-        projects = [project_of(ws, cwd, args.project)]
-    rows = [row for p in projects for row in tasks(p.name, Path(p.repo))]
-    if args.task is not None:
-        rows = [row for row in rows if row["task_id"] == args.task]
-    if args.status:
-        rows = [row for row in rows if row["status"] == args.status]
-    findings: list[str] = []
-    if args.verbose:
-        for p in projects:
-            findings += worktree_findings(root, environ, ws, p.name, rows)
-    found = overlaps({p.name: Path(p.repo) for p in projects}, rows)
-    if args.json:
-        for row in rows:
-            row.pop("worktree", None)
-        print(json.dumps({"tasks": rows, "overlaps": found, **({"findings": findings} if args.verbose else {})},
-                         indent=2))
-    else:
-        print("\n".join([*render(rows, with_project=len(projects) > 1, found=found), *findings]))
-    return cli_conventions.OK
-
-
-def worktree_findings(root: Path, environ: dict[str, str], ws, name: str, rows: list[dict]) -> list[str]:
-    """``-v``: attach each row's worktree and whether it is removable; return the findings no row explains."""
-    import managed_worktree as hw
-    try:
-        results = hw.audit(hw.context(root, environ, name), environ)
-    except hw.Stop as stop:
-        return [f"{stop.result.code} {name}: {stop.result.detail}"]
-    rows_by_branch = {row["branch"]: row for row in rows if row["project"] == name and row["branch"]}
-    findings = []
-    for result in results:
-        row = rows_by_branch.get(result.evidence.get("branch"))
-        where = hw.display_target(result.target, ws)
-        if row is not None:
-            row["worktree"] = [f"{where}: {result.detail or result.code}"]
-            row["worktree_state"] = {"path": where, "code": result.code, "detail": result.detail,
-                                     "removable": result.evidence.get("removable")}
-        else:
-            findings.append(f"{result.code} {where}" + (f" ({result.detail})" if result.detail else ""))
-    return findings
-
-
-if __name__ == "__main__":
-    sys.exit(main())

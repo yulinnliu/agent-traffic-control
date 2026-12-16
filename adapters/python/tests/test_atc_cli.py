@@ -184,14 +184,14 @@ def test_sync_dispatch_passes_the_resolved_root(tmp_path: Path, monkeypatch: pyt
 
 
 def test_task_dispatch_passes_the_resolved_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import task_records
+    import task_command
     seen: dict[str, object] = {}
 
     def record(rest: list[str], root: Path) -> int:
         seen.update(rest=rest, root=root)
         return 0
 
-    monkeypatch.setattr(task_records, "main", record)
+    monkeypatch.setattr(task_command, "main", record)
     assert call(["--root", str(tmp_path), "task", "list", "--all"]) == 0
     assert seen == {"rest": ["list", "--all"], "root": tmp_path.resolve()}
 
