@@ -28,6 +28,10 @@ NEXT = {
         "reconcile main and its checkout with the retained candidate ref the detail names "
         "before any other integration of this repository"
     ),
+    "LEDGER_WRITE_FAILED": (
+        "make the ledger the detail names writable, then run the same command again; it writes the line from the "
+        "retained recovery ref"
+    ),
     "CARRY_OVER_REFUSED": "the rebased tip needs a fresh review; integrate the SHA that review names",
     "TASK_NOT_FOUND": "commit the task's record on the topic branch and re-review, or name the task the record holds",
     "TASK_BRANCH_MISMATCH": "integrate the branch the record binds, or correct the record on the topic and re-review",

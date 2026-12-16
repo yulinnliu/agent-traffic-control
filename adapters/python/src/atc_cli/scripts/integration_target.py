@@ -23,7 +23,6 @@ from integration_stop import Refused, stop
 MIN_PREFIX = 12
 SHA_FORM = "the full SHA or a unique prefix of 12 or more hexadecimal characters"
 OWNER_RUN_QUOTE = "Owner run: approve integration"  # the authority every run records (GIT_WORKFLOW.md § Owner-run commands)
-CANDIDATE_REFS = "refs/atc/integration-candidates"
 RECORD_CHECK = "record check"
 
 
@@ -88,13 +87,6 @@ def local_branches(repo: Path, main: str, *selector: str) -> list[str]:
     return sorted(name for name in names if name != main)
 
 
-def _recovery_ref_at(repo: Path, sha: str) -> bool:
-    return any(
-        line.split(" ", 1)[-1] == sha
-        for line in git(repo, "for-each-ref", "--format=%(refname) %(objectname)", CANDIDATE_REFS).stdout.splitlines()
-    )
-
-
 def render_binding(binding: Binding) -> str:
     """The tasks and the authority by kind; the quote stays in `--json` and the records."""
     tasks = ",".join(binding.tasks)
@@ -113,7 +105,7 @@ class Target:
     repo: Path
     main: str
     main_tip: str
-    branch: str | None
+    branch: str
     branch_source: str
     reviewed: str
     binding: Binding
@@ -136,7 +128,7 @@ class Target:
         )
         return (
             f"resolved: {self.project} main={self.main}@{self.main_tip} fetched={self.fetched} "
-            f"branch={self.branch or '-'} ({self.branch_source}) reviewed={self.reviewed}{carried} "
+            f"branch={self.branch} ({self.branch_source}) reviewed={self.reviewed}{carried} "
             f"{render_binding(self.binding)} verifier={verifier}"
         )
 
@@ -173,14 +165,9 @@ def resolve_repo(args: argparse.Namespace, root: Path, cwd: str) -> tuple[str, P
     return project.name, Path(project.repo)
 
 
-def infer_branch(repo: Path, reviewed: str, main: str, main_tip: str) -> tuple[str | None, str]:
+def infer_branch(repo: Path, reviewed: str, main: str, main_tip: str) -> tuple[str, str]:
     """The branch to integrate from the reviewed SHA, or the stop of `GIT_WORKFLOW.md` § Command results."""
     if is_ancestor(repo, reviewed, main_tip):
-        if _recovery_ref_at(repo, main_tip):
-            # A crash after the update left the candidate on main; the slot's
-            # recovery decides whether it is this request's.
-            at = local_branches(repo, main, "--points-at", reviewed)
-            return (at[0] if len(at) == 1 else None), "recovery"
         raise stop("ALREADY_MERGED", f"the reviewed SHA {reviewed} is already reachable from {main}; nothing to integrate")
     at = local_branches(repo, main, "--points-at", reviewed)
     if len(at) == 1:
@@ -199,8 +186,8 @@ def infer_branch(repo: Path, reviewed: str, main: str, main_tip: str) -> tuple[s
 def record_branch(repo: Path, reviewed: str, main_tip: str, record_task: str | None) -> tuple[str | None, str]:
     """The integrated branch: the `branch` of the record ``record_task`` in the reviewed tree, which the
     preflight then checks against the reviewed SHA; for a records-only range it must already be at the reviewed
-    SHA. ``(None, "")`` sends the caller to `infer_branch`: no record, or a reviewed SHA already on main (a
-    recovery or `ALREADY_MERGED`)."""
+    SHA. ``(None, "")`` sends the caller to `infer_branch`: no record, or a reviewed SHA already on main
+    (`ALREADY_MERGED`)."""
     record = ta.parse(ta.show(repo, reviewed, ta.record_path(record_task))) if record_task is not None else None
     if record is None or is_ancestor(repo, reviewed, main_tip):
         return None, ""
@@ -243,24 +230,13 @@ def check_executable(argv0: str) -> None:
 
 
 def resolve_binding(
-    args: argparse.Namespace, repo: Path, main: str, main_tip: str, branch: str | None, branch_source: str,
-    reviewed: str,
+    args: argparse.Namespace, repo: Path, main: str, main_tip: str, branch: str, reviewed: str,
 ) -> Binding:
     """The tasks of the run and its authority, the Owner's run (governance `GIT_WORKFLOW.md` § Task and authority),
     or the stop that refuses them."""
     words = {"kind": "owner_words", "quote": args.owner_words}
     match = ta.RECORD_ID.fullmatch(args.task or "")
     record_task = args.task if match and task_records.main_prefix(repo, main) == match["prefix"] else None
-    if branch is None or branch_source == "recovery":
-        # A recovered candidate is already on main; its range was checked by the run that made it,
-        # and its authority is resolved here as for any other run.
-        if args.task is None:
-            raise Refused("USAGE", "the reviewed SHA is already on main; name the integration's task")
-        if getattr(args, "verify_only", False):
-            return Binding([args.task], dict(NOT_CHECKED))
-        if record_task is not None and branch is not None:
-            ta.check_record(repo, record_task, reviewed, branch)
-        return Binding([args.task], words)
     rng = ta.scan(repo, git(repo, "merge-base", main_tip, reviewed).stdout.strip(), reviewed)
     if record_task is not None and not rng.records_only:
         ta.check_record(repo, record_task, reviewed, branch)
@@ -311,7 +287,7 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
     if branch is None:
         branch, branch_source = infer_branch(repo, reviewed, main, main_tip)
     try:
-        binding = resolve_binding(args, repo, main, main_tip, branch, branch_source, reviewed)
+        binding = resolve_binding(args, repo, main, main_tip, branch, reviewed)
     except ta.Stop as exc:
         raise stop(exc.token, exc.detail) from None
     if binding.records_only:

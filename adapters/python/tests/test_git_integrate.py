@@ -20,6 +20,7 @@ import integration_candidate
 import integration_evidence
 import integration_stop
 import integration_target
+import push
 import verifier_run
 
 SETTLE = 20.0  # seconds a process gets to reach a state on a loaded host
@@ -419,7 +420,8 @@ def test_crash_after_main_update_is_reconciled_without_reset(repo: Path, monkeyp
     assert run_git(repo, "status", "--porcelain") == ""
     assert run_git(repo, "for-each-ref", "--format=%(refname)", "refs/atc/integration-candidates") == ""
     recovery = json.loads((repo / ".git" / "atc" / "integrations.jsonl").read_text(encoding="utf-8").splitlines()[-1])
-    assert (recovery["candidate_sha"], recovery["main_before"], "commits" in recovery) == (tip, None, False)
+    assert (recovery["candidate_sha"], recovery["main_before"], "commits" in recovery) == (
+        tip, run_git(repo, "rev-parse", f"{tip}~1"), True)
 
 
 
@@ -1869,3 +1871,430 @@ def test_a_backfill_git_failure_still_records_the_runs_own_line(
     last = ledger_lines(repo)[-1]
     assert (last["candidate_sha"], last["commits"]) == (tip, [tip])
     assert [r.get("kind") for r in ledger_lines(repo)].count("commits") == 0
+
+
+# The ledger line of an interrupted integration (design ATC-0108)
+
+def kill_after_ff(repo: Path, monkeypatch: pytest.MonkeyPatch, branch: str, tip: str) -> list[dict]:
+    """Integrate ``branch`` and end the run right after `main` moved; the ledger lines the run left to write."""
+    real_git = gi.git
+
+    def merge_then_crash(repo_arg, *args, **kwargs):
+        result = real_git(repo_arg, *args, **kwargs)
+        if args[:2] == ("merge", "--ff-only"):
+            raise SystemExit(77)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gi, "git", merge_then_crash)
+        with pytest.raises(SystemExit, match="77"):
+            integrate(repo, branch, tip)
+    assert ledger_lines(repo) == []
+    return json.loads(gi._lines_file(repo, main_tip(repo)).read_text(encoding="utf-8"))
+
+
+def assert_settled(repo: Path, lines: list[dict]) -> None:
+    """The ledger holds each of ``lines`` once, as the killed run made them, and nothing is left to recover."""
+    held = [line for line in ledger_lines(repo) if line.get("candidate_sha") == lines[0]["candidate_sha"]]
+    assert held == lines
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == ""
+    assert list((repo / ".git" / "atc" / "integration-candidates").iterdir()) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("later", ["same request", "other request integrates", "other request stops",
+                                   "other request is refused unresolved"])
+def test_any_later_run_records_a_killed_integration(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], later: str,
+) -> None:
+    publish(repo, "main")
+    before = main_tip(repo)
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    lines = kill_after_ff(repo, monkeypatch, "topic-one", first)
+    assert [(line["task"], line["reviewed"], line["main_before"], line["commits"], line["authority"])
+            for line in lines] == [(task_id("topic-one"), first, before, [first], {"kind": "owner_words", "quote": OWNER})]
+    assert push.main(["repo", "--check"], root=repo.parent) == 1
+    assert "UNRECORDED_COMMITS" in capsys.readouterr().out
+    note = (f"NOTE recovery ref for candidate {first[:12]}: main_retains_commit_ref_removed_request_not_matched "
+            f"({CANDIDATES}/{first[:12]}); ledger line WRITTEN for {task_id('topic-one')}")
+    if later == "same request":
+        assert integrate(repo, "topic-one", first) == 0
+        assert capsys.readouterr().out.startswith(f"RECOVERED repo main {first[:12]} -> {first[:12]} ")
+    elif later == "other request integrates":
+        publish(repo, "topic-two")
+        assert integrate(repo, "topic-two", second) == 0
+        assert note in capsys.readouterr().err.splitlines()
+    elif later == "other request stops":
+        assert integrate(repo, "topic-two", second) == 1
+        err = capsys.readouterr().err
+        assert note in err.splitlines() and refusal(err)[0].startswith("STOP REBASE_REQUIRED: ")
+    else:
+        run_git(repo, "remote", "set-url", "origin", str(repo.parent / "missing.git"))
+        assert integrate(repo, "topic-two", second, "--json") == 1
+        data = json.loads(capsys.readouterr().out)
+        assert (data["refusal"]["reason"], data["recovered_candidates"][0]["ledger_backfill"]) == (
+            "FETCH_FAILED", {"added": 0, "unresolvable": 0})
+        run_git(repo, "remote", "set-url", "origin", str(repo.parent / "origin.git"))
+    assert_settled(repo, lines)
+    assert push.main(["repo", "--check"], root=repo.parent) == 0
+
+
+@pytest.mark.integration
+def test_a_killed_integration_is_recorded_after_main_moved_on(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    lines = kill_after_ff(repo, monkeypatch, "topic", tip)
+    commit(repo, "c.txt", "a sync commit\n")
+    assert integrate(repo, "topic", tip) == 0
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("state", "branch", "code", "stopped"), [
+    ("dirty", "topic-one", 3, "STOP RECOVERY_REQUIRED: "), ("dirty", "topic-two", 1, "STOP CHECKOUT_DIRTY: "),
+    ("off main", "topic-one", 3, "STOP RECOVERY_REQUIRED: "),
+    ("off main", "topic-two", 1, "STOP CHECKOUT_NOT_ON_MAIN: ")])
+def test_a_killed_integration_in_a_checkout_to_reconcile_is_recorded_and_keeps_its_ref(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    state: str, branch: str, code: int, stopped: str,
+) -> None:
+    tips = {"topic-one": topic(repo, {"a.txt": "first\n"}, branch="topic-one"),
+            "topic-two": topic(repo, {"b.txt": "second\n"}, branch="topic-two")}
+    lines = kill_after_ff(repo, monkeypatch, "topic-one", tips["topic-one"])
+    if state == "dirty":
+        (repo / "a.txt").write_text("unexpected checkout mutation\n", encoding="utf-8")
+    else:
+        run_git(repo, "switch", "-q", "-c", "elsewhere", "main~1")
+    assert integrate(repo, branch, tips[branch]) == code
+    assert refusal(capsys.readouterr().err)[0].startswith(stopped)
+    assert ledger_lines(repo) == lines
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{tips['topic-one']}"
+    run_git(repo, "checkout", "--", "a.txt")
+    run_git(repo, "switch", "-q", "main")
+    assert integrate(repo, "topic-one", tips["topic-one"]) == 0
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_a_check_reports_a_killed_integration_and_writes_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    kill_after_ff(repo, monkeypatch, "topic", tip)
+    capsys.readouterr()
+    assert integrate(repo, "topic", tip, "--check") == 0
+    assert capsys.readouterr().out == (
+        f'CHECK RECOVERED CANDIDATE_ALREADY_ON_MAIN: repo tip={tip[:12]} task="ATC-0001" authority=owner_words\n')
+    assert ledger_lines(repo) == []
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{tip}"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("killed", ["_record_integration", "_release"])
+def test_a_recovery_killed_at_any_step_is_finished_by_the_next(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, killed: str,
+) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    lines = kill_after_ff(repo, monkeypatch, "topic", tip)
+
+    def crash(*_args):
+        raise SystemExit(77)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gi, killed, crash)
+        with pytest.raises(SystemExit, match="77"):
+            integrate(repo, "topic", tip)
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{tip}"
+    assert integrate(repo, "topic", tip) == 0
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("appended", [False, True])
+def test_an_interrupt_while_the_line_is_written_keeps_the_recovery_ref(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, appended: bool,
+) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    real = gi._record_integration
+
+    def interrupted(*args):
+        if appended:
+            real(*args)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gi, "_record_integration", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            integrate(repo, "topic", tip)
+    assert len(ledger_lines(repo)) == int(appended)
+    lines = json.loads(gi._lines_file(repo, tip).read_text(encoding="utf-8"))
+    assert integrate(repo, "topic", tip) == 0
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_a_failed_append_stops_with_the_recovery_ref_until_a_run_writes_the_line(
+    repo: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    publish(repo, "topic-two")
+    ledger = repo / ".git" / "atc" / "integrations.jsonl"
+    ledger.mkdir(parents=True)  # a directory there refuses the append on every platform
+    for branch, reviewed in (("topic-one", first), ("topic-one", first), ("topic-two", second)):
+        assert integrate(repo, branch, reviewed) == 3
+        stopped, hint = refusal(capsys.readouterr().err)
+        assert stopped.startswith(f"STOP LEDGER_WRITE_FAILED: main holds {first[:12]}, but its line is not in ")
+        assert stopped.endswith(f"; retained {CANDIDATES}/{first[:12]}")
+        assert hint.startswith("hint: make the ledger the detail names writable, then run the same command again")
+        assert main_tip(repo) == first
+        assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{first}"
+    lines = json.loads(gi._lines_file(repo, first).read_text(encoding="utf-8"))
+    ledger.rmdir()
+    assert integrate(repo, "topic-one", first) == 0
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_lines_that_cannot_be_retained_leave_main_unchanged(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    before = main_tip(repo)
+    (repo / ".git" / "atc").mkdir(parents=True, exist_ok=True)
+    (repo / ".git" / "atc" / "integration-candidates").write_text("a file, not a directory\n", encoding="utf-8")
+    assert integrate(repo, "topic", tip) == 2
+    assert refusal(capsys.readouterr().err)[0].startswith(
+        "ERROR CANDIDATE_REF_FAILED could not retain candidate recovery ref: ")
+    assert main_tip(repo) == before and run_git(repo, "for-each-ref", CANDIDATES) == ""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("kept", [30, None], ids=["fragment", "only the newline is missing"])
+def test_lines_after_a_torn_append_stand_on_their_own_and_complete_the_tasks(repo: Path, kept: int | None) -> None:
+    sha = main_tip(repo)
+    records = [{"candidate_sha": sha, "task": task, "integrated_at": "2026-12-16T00:00:00+00:00"}
+               for task in ("ATC-0001", "ATC-0002")]
+    path = repo / ".git" / "atc" / "integrations.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(records[0]) + "\n" + json.dumps(records[1])[:kept], encoding="utf-8")
+    assert gi._record_integration(repo, records)[1] == (None if kept is None else {"added": 0, "unresolvable": 0})
+    assert gp._ledger(repo) == records and path.read_bytes().endswith(b"\n")
+    written = path.read_bytes()
+    assert gi._record_integration(repo, records)[1] is None
+    assert path.read_bytes() == written
+
+
+def stop_at_ff(repo: Path, monkeypatch: pytest.MonkeyPatch, branch: str, tip: str, how: str) -> None:
+    """Integrate ``branch`` and end the run with its ref made and `main` unmoved: killed before, or refused by, the
+    fast-forward."""
+    real_git = gi.git
+    before = main_tip(repo)
+
+    def at_ff(repo_arg, *args, **kwargs):
+        if args[:2] != ("merge", "--ff-only"):
+            return real_git(repo_arg, *args, **kwargs)
+        if how == "killed":
+            raise SystemExit(77)
+        return subprocess.CompletedProcess(args, 1, "", "simulated")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gi, "git", at_ff)
+        if how == "killed":
+            with pytest.raises(SystemExit, match="77"):
+                integrate(repo, branch, tip)
+        else:
+            assert integrate(repo, branch, tip) == 3
+    assert main_tip(repo) == before and gi._lines_file(repo, tip).exists()
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("how", ["killed", "refused"])
+def test_a_candidate_main_does_not_hold_gets_no_line_and_keeps_its_ref(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], how: str,
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    stop_at_ff(repo, monkeypatch, "topic-one", first, how)
+    (repo / "a.txt").write_text("dirty\n", encoding="utf-8")
+    capsys.readouterr()
+    assert integrate(repo, "topic-two", second, "--json") == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["stale_candidate_refs"] == [{"ref": f"{CANDIDATES}/{first}", "sha": first}]
+    assert "recovered_candidates" not in data
+    assert ledger_lines(repo) == [] and gi._lines_file(repo, first).exists()
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{first}"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("how", ["killed", "refused"])
+@pytest.mark.parametrize("later_killed", [False, True])
+def test_a_candidate_that_reaches_main_inside_a_later_one_gets_no_line(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], how: str, later_killed: bool,
+) -> None:
+    before = main_tip(repo)
+    first = topic(repo, {"a.txt": "first\n"})
+    stop_at_ff(repo, monkeypatch, "topic", first, how)
+    run_git(repo, "switch", "-q", "topic")
+    second = commit(repo, "b.txt", "a further commit\n")
+    run_git(repo, "switch", "-q", "main")
+    if later_killed:
+        kill_after_ff(repo, monkeypatch, "topic", second)
+    else:
+        assert integrate(repo, "topic", second) == 0
+    other = topic(repo, {"a.txt": "third\n"}, branch="topic-three")
+    capsys.readouterr()
+    assert integrate(repo, "topic-three", other, "--json") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert [(line["candidate_sha"], line["main_before"], line["commits"]) for line in ledger_lines(repo)] == [
+        (second, before, [first, second]), (other, second, [other])]
+    assert data["stale_candidate_refs"] == [{"ref": f"{CANDIDATES}/{first}", "sha": first}]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("content", ["[{\"candidate_sha\": ", "{\"a\": 1}", "[1]", "[{}]"])
+def test_an_unreadable_lines_file_makes_its_ref_stale(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], content: str,
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    kill_after_ff(repo, monkeypatch, "topic-one", first)
+    gi._lines_file(repo, first).write_text(content, encoding="utf-8")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    capsys.readouterr()
+    assert integrate(repo, "topic-two", second, "--json") == 0
+    assert json.loads(capsys.readouterr().out)["stale_candidate_refs"] == [
+        {"ref": f"{CANDIDATES}/{first}", "sha": first}]
+    assert [line["candidate_sha"] for line in ledger_lines(repo)] == [second]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("branch", ["topic-one", "topic-two"])
+def test_a_backfill_made_while_settling_is_reported(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], branch: str,
+) -> None:
+    tips = {"topic-one": topic(repo, {"a.txt": "first\n"}, branch="topic-one"),
+            "topic-two": topic(repo, {"b.txt": "second\n"}, branch="topic-two")}
+    kill_after_ff(repo, monkeypatch, "topic-one", tips["topic-one"])
+    legacy_ledger(repo)
+    integrate(repo, branch, tips[branch])
+    assert capsys.readouterr().err.count("ledger: backfilled 1 lines") == 1
+
+
+@pytest.mark.integration
+def test_a_run_past_its_settle_spares_the_lines_of_a_candidate_on_main(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    publish(repo, "topic-two")
+    real_settle = gi.settle
+    killed: list[dict] = []
+
+    def settle_then_another_run_is_killed(*args, **kwargs):
+        settled = real_settle(*args, **kwargs)
+        monkeypatch.setattr(gi, "settle", real_settle)  # the other run settles as usual
+        killed.extend(kill_after_ff(repo, monkeypatch, "topic-one", first))
+        return settled
+
+    monkeypatch.setattr(gi, "settle", settle_then_another_run_is_killed)
+    assert integrate(repo, "topic-two", second) == 0
+    assert [(line["reviewed"], line["main_before"]) for line in ledger_lines(repo)] == [(second, first)]
+    assert json.loads(gi._lines_file(repo, first).read_text(encoding="utf-8")) == killed
+    assert integrate(repo, "topic-one", first) == 0
+    assert_settled(repo, killed)
+
+
+@pytest.mark.integration
+def test_a_further_commit_of_a_killed_task_is_integrated_and_not_taken_for_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"})
+    lines = kill_after_ff(repo, monkeypatch, "topic", first)
+    run_git(repo, "switch", "-q", "topic")
+    second = commit(repo, "b.txt", "a further commit\n")
+    run_git(repo, "switch", "-q", "main")
+    assert integrate(repo, "topic", second) == 0
+    assert capsys.readouterr().out.startswith(f"FF repo main {first[:12]} -> {second[:12]} ")
+    assert [line["commits"] for line in ledger_lines(repo)] == [[first], [second]]
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_another_task_naming_the_killed_sha_is_not_recovered_as_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    lines = kill_after_ff(repo, monkeypatch, "topic-one", first)
+    capsys.readouterr()
+    assert integrate(repo, "topic-two", first) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and refusal(captured.err)[0].startswith("STOP ALREADY_MERGED: ")
+    assert f"; ledger line WRITTEN for {task_id('topic-one')}" in captured.err
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_a_check_of_another_request_is_silent_about_a_killed_integration(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    publish(repo, "topic-two")
+    kill_after_ff(repo, monkeypatch, "topic-one", first)
+    capsys.readouterr()
+    assert integrate(repo, "topic-two", second, "--check") == 0
+    captured = capsys.readouterr()
+    assert captured.out.startswith("CHECK NO_FF ") and "NOTE" not in captured.err
+    assert integrate(repo, "topic-two", second, "--check", "--json") == 0
+    assert "recovered_candidates" not in json.loads(capsys.readouterr().out)
+    run_git(repo, "remote", "set-url", "origin", str(repo.parent / "missing.git"))
+    assert integrate(repo, "topic-two", second, "--check", "--json") == 1
+    data = json.loads(capsys.readouterr().out)
+    assert data["refusal"]["reason"] == "FETCH_FAILED" and "recovered_candidates" not in data
+    assert ledger_lines(repo) == [] and gi._lines_file(repo, first).exists()
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{first}"
+
+
+@pytest.mark.integration
+def test_a_ref_that_cannot_be_deleted_keeps_its_lines_file(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    first = topic(repo, {"a.txt": "first\n"}, branch="topic-one")
+    second = topic(repo, {"b.txt": "second\n"}, branch="topic-two")
+    lines = kill_after_ff(repo, monkeypatch, "topic-one", first)
+    real_git = gi.git
+
+    def refusing(repo_arg, *args, **kwargs):
+        if args[:2] == ("update-ref", "-d"):
+            return subprocess.CompletedProcess(args, 1, "", "simulated")
+        return real_git(repo_arg, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gi, "git", refusing)
+        assert integrate(repo, "topic-two", second) == 1
+    assert "main_retains_commit_ref_removal_failed_request_not_matched" in capsys.readouterr().err
+    assert ledger_lines(repo) == lines
+    assert json.loads(gi._lines_file(repo, first).read_text(encoding="utf-8")) == lines
+    assert integrate(repo, "topic-two", second) == 1
+    assert "; ledger line PRESENT for " in capsys.readouterr().err
+    assert_settled(repo, lines)
+
+
+@pytest.mark.integration
+def test_settling_holds_the_slot_only_when_it_may_write(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Taken(Exception):
+        pass
+
+    def taken(_repo):
+        raise Taken
+
+    def settle(**options) -> gi.Settled:
+        with monkeypatch.context() as patch:
+            patch.setattr(gi, "IntegrationSlot", taken)
+            return gi.settle(repo, "main", "ATC-0001", tip, **options)
+
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert settle() == gi.Settled()
+    kill_after_ff(repo, monkeypatch, "topic", tip)
+    assert settle(check=True).own[0] == 0
+    with pytest.raises(Taken):
+        settle()

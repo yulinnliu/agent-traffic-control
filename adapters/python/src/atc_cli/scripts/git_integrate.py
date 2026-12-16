@@ -11,8 +11,8 @@ import json
 import os
 import re
 import sys
-from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,27 +29,38 @@ from integration_evidence import (
 from integration_slot import IntegrationSlot
 from integration_stop import ERROR, Refused, STOP_AFTER_CANDIDATE, STOP_BEFORE_CANDIDATE, stop
 from integration_target import (
-    Binding, CANDIDATE_REFS, SHA_FORM, Target, branch_tip, local_branches, render_binding, resolve, target_args,
+    Binding, SHA_FORM, Target, branch_tip, render_binding, resolve, resolve_repo, target_args,
 )
 
 INTEGRATIONS = ("atc", "integrations.jsonl")
+CANDIDATE_REFS = "refs/atc/integration-candidates"
 FULL_SHA_WORD = re.compile(r"\b([0-9a-f]{12})[0-9a-f]{28}\b")
+
+
+def _common_dir(repo: Path) -> Path:
+    return Path(git_ok(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
 
 
 def _record_integration(repo: Path, records: list[dict]) -> tuple[Path, dict | None]:
     """Append one integration, a line per task, to `<git common dir>/atc/integrations.jsonl`, after the
-    supplement lines that record the commits of earlier lines written without them; the backfill count is
-    `None` when the integration was already recorded and nothing was appended."""
-    common = Path(git_ok(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-    path = common.joinpath(*INTEGRATIONS)
+    supplement lines that record the commits of earlier lines written without them; a line the log already
+    holds is not repeated, and the backfill count is `None` when no line was missing."""
+    path = _common_dir(repo).joinpath(*INTEGRATIONS)
     path.parent.mkdir(parents=True, exist_ok=True)
     ledger = gp._ledger(repo)
-    if any(line.get("candidate_sha") == records[0]["candidate_sha"] for line in ledger):
-        return path, None  # a run that stopped for recovery already recorded it
-    supplements, unresolvable = gp.ledger_backfill(repo, ledger, records[0]["integrated_at"])
-    with path.open("a", encoding="utf-8", newline="\n") as handle:
-        handle.write("".join(json.dumps(record, sort_keys=True) + "\n" for record in [*supplements, *records]))
-    return path, {"added": len(supplements), "unresolvable": unresolvable}
+    held = {(line.get("candidate_sha"), line.get("task")) for line in ledger}
+    missing = [record for record in records if (record["candidate_sha"], record["task"]) not in held]
+    # An append that failed part way left no newline; nothing may follow on its line.
+    text = "\n" if path.exists() and not path.read_bytes().endswith(b"\n") else ""
+    backfill = None
+    if missing:
+        supplements, unresolvable = gp.ledger_backfill(repo, ledger, records[0]["integrated_at"])
+        text += "".join(json.dumps(record, sort_keys=True) + "\n" for record in [*supplements, *missing])
+        backfill = {"added": len(supplements), "unresolvable": unresolvable}
+    if text:
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+    return path, backfill
 
 
 def _binding_keys(binding: Binding) -> dict:
@@ -61,105 +72,145 @@ def _binding_keys(binding: Binding) -> dict:
     }
 
 
-def _note_integration(
-    repo: Path, result: dict, candidate_sha: str, reviewed: str, binding: Binding,
-    carried_from: str | None = None, main_before: str | None = None, verifier: dict | None = None,
-    verification_evidence: dict | None = None,
-) -> None:
-    """One line per task; `main_before` is present on every line, `None` only after a recovery, and
-    `commits` is every commit of `main_before..candidate` on every line that has a `main_before`.
-
-    `verifier` names the source the candidate was verified with (`None` for a range of task records only).
-    """
+def _ledger_lines(t: Target, candidate_sha: str, main_before: str, reuse: dict | None) -> list[dict]:
+    """The ledger lines of the integration, one per task, made before `main` moves; `commits` is every commit of
+    `main_before..candidate` on each, and `verifier` the source the candidate was verified with (`None` for a
+    range of task records only)."""
+    commits = gp.recorded_range(t.repo, candidate_sha, main_before)
     at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    commits = None
-    if main_before is not None:
-        try:
-            commits = gp.recorded_range(repo, candidate_sha, main_before)
-        except GitError as exc:
-            result["integration_record_warning"] = f"could not list the integration's commits: {exc}"
-        else:
-            if commits is None:
-                result["integration_record_warning"] = (
-                    f"could not list the integration's commits: {main_before}..{candidate_sha} does not resolve")
+    return [{
+        "candidate_sha": candidate_sha,
+        "reviewed": t.reviewed,
+        "main_before": main_before,
+        "commits": commits,
+        **({"carried_over_from": t.carried_from} if t.carried_from else {}),
+        "task": task,
+        "authority": t.binding.authority,
+        "records_only": t.binding.records_only,
+        "verifier": t.verifier,
+        "verification_evidence": reuse_note(reuse),
+        "integrated_at": at,
+    } for task in t.binding.tasks]
+
+
+def _write_lines(repo: Path, candidate_sha: str, lines: list[dict], result: dict) -> None:
+    """Append ``lines`` to the ledger, or the stop that leaves them with the recovery ref."""
     try:
-        path, backfill = _record_integration(repo, [{
-            "candidate_sha": candidate_sha,
-            "reviewed": reviewed,
-            "main_before": main_before,
-            **({"commits": commits} if commits is not None else {}),
-            **({"carried_over_from": carried_from} if carried_from else {}),
-            "task": task,
-            "authority": binding.authority,
-            "records_only": binding.records_only,
-            "verifier": verifier,
-            "verification_evidence": verification_evidence,
-            "integrated_at": at,
-        } for task in binding.tasks])
-        result["integration_record"] = str(path)
-        if backfill is not None:
-            result["ledger_backfill"] = backfill
+        path, backfill = _record_integration(repo, lines)
     except (OSError, GitError) as exc:
-        result["integration_record"] = None
-        result["integration_record_warning"] = f"could not append the integration record: {exc}"
+        raise stop(
+            "LEDGER_WRITE_FAILED",
+            f"main holds {candidate_sha}, but its line is not in {'/'.join(INTEGRATIONS)} of the Git common "
+            f"directory: {exc}; retained {CANDIDATE_REFS}/{candidate_sha}",
+            after_candidate=True,
+        ) from None
+    result["integration_record"] = str(path)
+    if backfill is not None:
+        result["ledger_backfill"] = backfill
 
 
-def _recover_interrupted_update(
-    repo: Path, main: str, branch: str | None, reviewed: str, binding: Binding,
-    recovered_candidates: list[dict], *, check: bool = False,
-) -> tuple[int, dict] | None:
-    """Reconcile a verified candidate already installed on main after a crash.
+def _lines_file(repo: Path, candidate_sha: str) -> Path:
+    return _common_dir(repo) / "atc" / "integration-candidates" / f"{candidate_sha}.json"
 
-    With ``check`` it only reports what the run would do and changes nothing.
+
+def _retain(repo: Path, candidate_sha: str, main_before: str, lines: list[dict]) -> str:
+    """The recovery ref of the candidate, made after the file that holds its ledger lines, so that whoever finds
+    the ref on `main` can write them. A lines file whose candidate `main` does not hold is of a run that never
+    moved it, and goes first: this run may bring that candidate onto `main` with its own."""
+    failed = "could not retain candidate recovery ref"
+    path = _lines_file(repo, candidate_sha)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for other in path.parent.glob("*.json"):
+            if not is_ancestor(repo, other.stem, main_before):
+                other.unlink()
+        path.write_text(json.dumps(lines), encoding="utf-8")
+    except OSError as exc:
+        raise Refused("CANDIDATE_REF_FAILED", f"{failed}: {exc}") from None
+    ref = f"{CANDIDATE_REFS}/{candidate_sha}"
+    created = git(repo, "update-ref", ref, candidate_sha, check=False)
+    if created.returncode:
+        raise Refused("CANDIDATE_REF_FAILED", f"{failed}: {(created.stderr or created.stdout).strip()}")
+    return ref
+
+
+def _release(repo: Path, candidate_sha: str) -> bool:
+    """Delete the recovery ref, then its lines file; called only once the ledger holds the lines."""
+    if git(repo, "update-ref", "-d", f"{CANDIDATE_REFS}/{candidate_sha}", candidate_sha, check=False).returncode:
+        return False
+    with suppress(OSError):
+        _lines_file(repo, candidate_sha).unlink()
+    return True
+
+
+def _retained(repo: Path) -> list[tuple[str, str, list[dict] | None]]:
+    """Each recovery ref: its name, its candidate and the candidate's ledger lines, `None` without a
+    readable lines file."""
+    found = []
+    for line in git(repo, "for-each-ref", "--format=%(refname) %(objectname)", CANDIDATE_REFS).stdout.splitlines():
+        ref, _, sha = line.partition(" ")
+        try:
+            lines = [line for line in json.loads(_lines_file(repo, sha).read_text(encoding="utf-8"))
+                     if line["candidate_sha"] == sha]
+        except (OSError, ValueError, TypeError, KeyError):
+            lines = None
+        found.append((ref, sha, lines))
+    return found
+
+
+@dataclass
+class Settled:
+    """What `settle` found: the request's own interrupted integration, if any, and the keys every result carries."""
+
+    own: tuple[int, dict, Binding] | None = None
+    notes: dict = field(default_factory=dict)
+
+
+def settle(repo: Path, main: str, task: str, reviewed: str, *, check: bool = False) -> Settled:
+    """Finish the integrations an earlier run moved `main` to and did not finish, whoever asked for them: write
+    the ledger lines that are missing, then drop the recovery ref unless the checkout needs manual reconciliation.
+    The one ``task`` and ``reviewed`` name is the request's own and ends it as `RECOVERED`.
+
+    With ``check`` it writes nothing and takes no slot.
     """
-    main_tip = rev(repo, main)
-    if main_tip is None:
-        return None
-    refs = git(repo, "for-each-ref", "--format=%(refname) %(objectname)", CANDIDATE_REFS).stdout.splitlines()
-    matching = []
-    for line in refs:
-        ref_name, _, sha = line.partition(" ")
-        if sha == main_tip:
-            matching.append(ref_name)
-    if not matching:
-        return None
+    settled = Settled()
+    if not _retained(repo):
+        return settled
+    with nullcontext() if check else IntegrationSlot(repo):
+        gp.memo_invalidate()  # the run reads the refs as of the slot
+        main_tip, head = rev(repo, main), rev(repo, "HEAD")
+        status = git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
+        consistent = head == main_tip and not status
+        for ref, sha, lines in _retained(repo):
+            if not lines or main_tip is None or not is_ancestor(repo, sha, main_tip):
+                settled.notes.setdefault("stale_candidate_refs", []).append({"ref": ref, "sha": sha})
+                continue
+            binding = Binding([line["task"] for line in lines], lines[0]["authority"], lines[0]["records_only"])
+            written: dict = {}
+            if not check:
+                _write_lines(repo, sha, lines, written)
+            released = consistent and not check and _release(repo, sha)
+            if task in binding.tasks and reviewed in (lines[0]["reviewed"], lines[0].get("carried_over_from")):
+                settled.own = _recovered(binding, main_tip, sha, None if released else ref, consistent,
+                                         f"HEAD={head} and status={status!r}", written)
+                continue
+            settled.notes.setdefault("recovered_candidates", []).append({
+                "candidate_sha": sha,
+                "candidate_refs": [ref],
+                "tasks": binding.tasks,
+                "ledger_backfill": written.get("ledger_backfill"),
+                "disposition": (
+                    "main_retains_commit_ref_retained_checkout_inconsistent" if not consistent
+                    else "main_retains_commit_ref_removed_request_not_matched" if released
+                    else "main_retains_commit_ref_removal_failed_request_not_matched"
+                ),
+            })
+    return settled
 
-    # A recovery ref is evidence of a retained candidate, not proof that this
-    # invocation requested that candidate. Never report another request as ours.
-    reviewed_tip = rev(repo, reviewed)
-    branch_at_reviewed = rev(repo, branch) == reviewed if branch else bool(local_branches(repo, main, "--points-at", reviewed))
-    parents = git(repo, "rev-list", "--parents", "-n", "1", main_tip).stdout.split()
-    candidate_matches_request = (
-        reviewed_tip == reviewed
-        and branch_at_reviewed
-        and (main_tip == reviewed or (len(parents) == 3 and parents[2] == reviewed))
-    )
-    head = rev(repo, "HEAD")
-    status = git(repo, "status", "--porcelain", "--untracked-files=no").stdout.strip()
-    if not candidate_matches_request:
-        # A ref retained because the checkout needs manual reconciliation is
-        # evidence for that reconciliation; only a consistent checkout lets
-        # another request release it.
-        if head != main_tip or status:
-            disposition = "main_retains_commit_ref_retained_checkout_inconsistent"
-        elif check:
-            disposition = "main_retains_commit_ref_would_be_removed_request_not_matched"
-        else:
-            removed = [
-                git(repo, "update-ref", "-d", ref_name, main_tip, check=False).returncode == 0
-                for ref_name in matching
-            ]
-            disposition = (
-                "main_retains_commit_ref_removed_request_not_matched" if all(removed)
-                else "main_retains_commit_ref_removal_failed_request_not_matched"
-            )
-        recovered_candidates.append({
-            "candidate_sha": main_tip,
-            "candidate_refs": matching,
-            "disposition": disposition,
-        })
-        return None
 
+def _recovered(binding: Binding, main_tip: str, candidate_sha: str, ref: str | None, consistent: bool,
+               checkout: str, written: dict) -> tuple[int, dict, Binding]:
+    """The exit code, result and tasks of the request's own interrupted integration."""
     result = {
         "command": "integrate",
         **_binding_keys(binding),
@@ -169,7 +220,7 @@ def _recover_interrupted_update(
         "main_after": main_tip,
         "reviewed": None,
         "source_before": None,
-        "candidate_sha": main_tip,
+        "candidate_sha": candidate_sha,
         "first_parent": None,
         "second_parent": None,
         "message": None,
@@ -177,27 +228,22 @@ def _recover_interrupted_update(
         "verification_seconds": None,
         "evidence": None,
         "evidence_reason": "RECOVERED",
-        "candidate_ref": matching[0],
+        "candidate_ref": ref,
         "recovery_status": "CONSISTENT",
+        **written,
     }
-    if head != main_tip or status:
-        result.update(
-            recovery_status="REQUIRES_MANUAL_RECONCILIATION",
-            recovery_required=True,
-            refusal=stop(
-                "RECOVERY_REQUIRED",
-                f"candidate is main={main_tip}, but HEAD={head} and status={status!r}; retained {matching[0]}",
-                after_candidate=True,
-            ),
-        )
-        return STOP_AFTER_CANDIDATE, result
-    if check:
-        return 0, result
-    for ref_name in matching:
-        git(repo, "update-ref", "-d", ref_name, main_tip)
-    result["candidate_ref"] = None
-    _note_integration(repo, result, main_tip, reviewed, binding)
-    return 0, result
+    if consistent:
+        return 0, result, binding
+    result.update(
+        recovery_status="REQUIRES_MANUAL_RECONCILIATION",
+        recovery_required=True,
+        refusal=stop(
+            "RECOVERY_REQUIRED",
+            f"candidate {candidate_sha} is on main={main_tip}, but {checkout}; retained {ref}",
+            after_candidate=True,
+        ),
+    )
+    return STOP_AFTER_CANDIDATE, result, binding
 
 
 def _patch_ids(repo: Path, commits: list[str]) -> list[str]:
@@ -267,7 +313,6 @@ def carry_over(repo: Path, main: str, approved: str, rebased: str, main_tip: str
 class Moved:
     """How far the update of `main` went; filled as it goes, so a stop still reports it."""
 
-    candidate_ref: str | None = None
     updated: bool = False
 
 
@@ -296,8 +341,8 @@ def _new_result(t: Target, report: gp.Report) -> dict:
 
 def _fast_forward(t: Target, candidate_sha: str, source_before: str, main_before: str, reuse: dict | None,
                   result: dict, moved: Moved) -> str:
-    """The last drift checks, the recovery ref, the update of `main` and its ledger line, in this order; the step's
-    result."""
+    """The last drift checks, the recovery ref with the ledger lines, the update of `main` and the append of those
+    lines, in this order; the step's result."""
     repo, main, branch, reviewed = t.repo, t.main, t.branch, t.reviewed
     # Final source and target checks are inside the cooperative slot.
     if rev(repo, branch, fresh=True) != source_before or source_before != reviewed:
@@ -307,11 +352,8 @@ def _fast_forward(t: Target, candidate_sha: str, source_before: str, main_before
     if git(repo, "status", "--porcelain", "--untracked-files=no", fresh=True).stdout.strip():
         raise stop("REF_DRIFT", "integration checkout became dirty; main unchanged", after_candidate=True)
 
-    candidate_ref = moved.candidate_ref = f"{CANDIDATE_REFS}/{candidate_sha}"
-    ref_create = git(repo, "update-ref", candidate_ref, candidate_sha, check=False)
-    if ref_create.returncode:
-        raise Refused("CANDIDATE_REF_FAILED", f"could not retain candidate recovery ref: {(ref_create.stderr or ref_create.stdout).strip()}")
-    result["candidate_ref"] = candidate_ref
+    lines = _ledger_lines(t, candidate_sha, main_before, reuse)
+    candidate_ref = result["candidate_ref"] = _retain(repo, candidate_sha, main_before, lines)
 
     update = git(repo, "merge", "--ff-only", candidate_sha, check=False)
     if update.returncode:
@@ -326,8 +368,7 @@ def _fast_forward(t: Target, candidate_sha: str, source_before: str, main_before
     if main_after == candidate_sha:
         # main holds the candidate, so the integration happened even
         # when its checkout needs recovery below.
-        _note_integration(repo, result, candidate_sha, reviewed, t.binding, t.carried_from, main_before,
-                          t.verifier, reuse_note(reuse))
+        _write_lines(repo, candidate_sha, lines, result)
     if main_after != candidate_sha or rev(repo, "HEAD") != candidate_sha:
         raise stop(
             "RECOVERY_REQUIRED",
@@ -377,8 +418,7 @@ def _record_run(t: Target, built: Built, main_before: str, reuse: dict | None, r
         result["push"] = gp.push_listing(repo, main, own)
     except GitError as exc:
         result["push_warning"] = f"could not list origin/{main}..{main}: {exc}"
-    return "WRITE_FAILED" if result.get("integration_record_warning") else \
-        "WRITE_FAILED evidence" if result.get("evidence_reason") == "WRITE_FAILED" else "OK"
+    return "WRITE_FAILED evidence" if result.get("evidence_reason") == "WRITE_FAILED" else "OK"
 
 
 def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[int, dict]:
@@ -387,33 +427,12 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
     repo, main, branch, reviewed = t.repo, t.main, t.branch, t.reviewed
     with IntegrationSlot(repo):
         gp.memo_invalidate()  # the run reads the refs as of the slot, not as `resolve` read them
-        main_tip_for_refs = rev(repo, main)
-        stale_candidate_refs = []
-        for line in git(repo, "for-each-ref", "--format=%(refname) %(objectname)", CANDIDATE_REFS).stdout.splitlines():
-            name, _, sha = line.partition(" ")
-            if sha != main_tip_for_refs:
-                stale_candidate_refs.append({"ref": name, "sha": sha})
-        recovered_candidates: list[dict] = []
-        recovered = _recover_interrupted_update(
-            repo, main, branch, reviewed, t.binding, recovered_candidates
-        )
-        if recovered is not None:
-            code, recovered_result = recovered
-            if stale_candidate_refs:
-                recovered_result["stale_candidate_refs"] = stale_candidate_refs
-            return code, recovered_result
-        if branch is None:
-            raise stop("ALREADY_MERGED", f"the reviewed SHA {reviewed} is already reachable from {main}; nothing to integrate")
         if steps is not None:
             steps.begin()
         report = merge_preflight(repo, branch, reviewed, main)
         main_before = report.evidence["main_tip"]
         source_before = report.evidence["topic_tip"]
         result = _new_result(t, report)
-        if recovered_candidates:
-            result["recovered_candidates"] = recovered_candidates
-        if stale_candidate_refs:
-            result["stale_candidate_refs"] = stale_candidate_refs
         if report.verdict == "STOP":
             cli_conventions.step_done(steps, "preflight", f"STOP {report.reason}")
             return STOP_BEFORE_CANDIDATE, {**result, "report": report}
@@ -454,6 +473,9 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
                 with cli_conventions.timed_step(steps, "ledger") as outcome:
                     outcome.value = _record_run(t, built, main_before, reuse, result)
             code = 0
+            # `main` retains the candidate and the ledger holds its lines.
+            _release(repo, built.candidate_sha)
+            result["candidate_ref"] = None
         except Refused as exc:
             built.fill(result)
             result["refusal"] = exc
@@ -466,16 +488,6 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
         finally:
             if built.cleanup_warning:
                 result["candidate_cleanup_warning"] = built.cleanup_warning
-            # Keep the immutable candidate ref when integration/verification
-            # failed. On success main now retains the commit through its branch.
-            if (
-                moved.candidate_ref
-                and not result.get("recovery_required")
-                and result.get("verification") == "PASS"
-                and result.get("main_after") == result.get("candidate_sha")
-            ):
-                git(repo, "update-ref", "-d", moved.candidate_ref, check=False)
-                result["candidate_ref"] = None
         return code, result
 
 
@@ -495,7 +507,7 @@ def render_check(verdict: str, reason: str, t: Target, tip: str | None, carried:
     """The `--check` line: `CHECK <verdict> <reason>:` then project, branch, tip, binding and the verifier reuse;
     evidence is `--json`."""
     line = (
-        f"CHECK {verdict} {reason}: {t.project} branch={t.branch or '-'} tip={gp.short(tip)} "
+        f"CHECK {verdict} {reason}: {t.project} branch={t.branch} tip={gp.short(tip)} "
         f"{render_binding(t.binding)}"
     )
     if carried:
@@ -542,7 +554,7 @@ def build_parser() -> argparse.ArgumentParser:
         "stops. verify also has a line as it starts naming the verifier's log, and the verifier's lines follow\n"
         "as '  verify: ' lines while it runs. --check prints no step line.",
         exit="0 integrated, or CHECK FF / CHECK NO_FF; 1 STOP before a candidate exists; 2 ERROR; 3 STOP after the "
-             "candidate exists, main unchanged, or a required recovery",
+             "candidate exists, main unchanged, a required recovery, or main moved and the ledger not written",
         see="GIT_WORKFLOW.md § Integrate, § Command results"))
     parser.add_argument("task", metavar="ID", help="the task record ID; its prefix names the repository")
     parser.add_argument("--sha", metavar="SHA", help="the reviewed SHA: " + SHA_FORM + " (default: the newest PASS "
@@ -594,23 +606,6 @@ def diff_check_warning(repo: Path, main: str, reviewed: str) -> str | None:
 def check(t: Target, as_json: bool) -> int:
     payload = {"command": "integrate", "check": True, "resolved": {**asdict(t), "repo": str(t.repo)}}
     gp.memo_invalidate()  # the run reads the refs anew, not as `resolve` read them
-    recovered = _recover_interrupted_update(t.repo, t.main, t.branch, t.reviewed, t.binding, [], check=True)
-    if recovered is not None:
-        code, result = recovered
-        refusal = result.pop("refusal", None)
-        if refusal is not None:
-            _print_refusal(refusal, {**payload, **result}, as_json)
-        elif as_json:
-            print(json.dumps({**payload, **result}, indent=2))
-        else:
-            print(render_check(result["verdict"], result["reason"], t, result["main_after"]))
-        return code
-    if t.branch is None:
-        _print_refusal(
-            stop("ALREADY_MERGED", f"the reviewed SHA {t.reviewed} is already reachable from {t.main}; nothing to integrate"),
-            payload, as_json,
-        )
-        return STOP_BEFORE_CANDIDATE
     if warning := diff_check_warning(t.repo, t.main, t.reviewed):
         t.warnings.append(warning)
         payload["resolved"]["warnings"] = list(t.warnings)
@@ -689,18 +684,60 @@ def main(argv: list[str] | None = None, root: Path = hw.ROOT, cwd: str | None = 
         return _main(args, root, cwd)
 
 
+def _print_backfill(result: dict) -> None:
+    if (result.get("ledger_backfill") or {}).get("added"):
+        print(f"ledger: backfilled {result['ledger_backfill']['added']} lines", file=sys.stderr)
+
+
+def _print_settled(notes: dict, as_json: bool) -> None:
+    for entry in [] if as_json else notes.get("recovered_candidates", []):
+        ledger = "PRESENT" if entry["ledger_backfill"] is None else "WRITTEN"
+        print(f"NOTE recovery ref for candidate {entry['candidate_sha']}: {entry['disposition']}"
+              f" ({', '.join(entry['candidate_refs'])}); ledger line {ledger} for {', '.join(entry['tasks'])}",
+              file=sys.stderr)
+        _print_backfill(entry)
+
+
+def _print_recovered(code: int, result: dict, binding: Binding, payload: dict, project: str,
+                     args: argparse.Namespace) -> int:
+    """The output of a request whose own interrupted integration `settle` found."""
+    refusal = result.pop("refusal", None)
+    result = {**payload, **result, **({"check": True} if args.check else {}), "project": project, "warnings": []}
+    if not args.json:
+        _print_backfill(result)
+    if refusal is not None:
+        _print_refusal(refusal, result, args.json)
+    elif args.json:
+        print(json.dumps({**result, "hint": None if args.check else f"atc task close {args.task}"}, indent=2))
+    elif args.check:
+        print(f"CHECK {result['verdict']} {result['reason']}: {project} tip={gp.short(result['candidate_sha'])} "
+              f"{render_binding(binding)}")
+    else:
+        print(render_result(result, binding, project))
+    return code
+
+
 def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
     payload = {"command": "integrate"}
     try:
         locations.enter()
         steps = None if args.check else cli_conventions.Steps("")
-        target = resolve(target_args(args.task, args.sha, root, check=args.check), root, cwd or os.getcwd(), steps)
+        request = target_args(args.task, args.sha, root, check=args.check)
+        project, repo = resolve_repo(request, root, cwd or os.getcwd())
+        settled = settle(repo, "main", request.task, request.reviewed, check=args.check)
+        if not args.check:
+            payload.update(settled.notes)
+            _print_settled(settled.notes, args.json)
+        if settled.own is not None:
+            return _print_recovered(*settled.own, payload, project, args)
+        target = resolve(request, root, cwd or os.getcwd(), steps)
         _name_paths(target)
         for warning in target.warnings:
             print(f"WARNING {warning}", file=sys.stderr)
         if args.check:
             return check(target, args.json)
         code, result = integrate(target, steps)
+        result.update(settled.notes)
     except locations.Refusal as refusal:
         print(f"STOP {refusal.token}: {refusal.detail}", file=sys.stderr)
         if args.json:
@@ -720,17 +757,10 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
     report = result.pop("report", None)
     refusal = result.pop("refusal", None)
     if not args.json:
-        for key in ("verification_warning", "candidate_cleanup_warning", "integration_record_warning", "push_warning"):
+        for key in ("verification_warning", "candidate_cleanup_warning", "push_warning"):
             if result.get(key):
                 print(f"WARNING {result[key]}", file=sys.stderr)
-        for entry in result.get("recovered_candidates", []):
-            print(
-                f"NOTE recovery ref for candidate {entry['candidate_sha']}: {entry['disposition']}"
-                f" ({', '.join(entry['candidate_refs'])})",
-                file=sys.stderr,
-            )
-        if (result.get("ledger_backfill") or {}).get("added"):
-            print(f"ledger: backfilled {result['ledger_backfill']['added']} lines", file=sys.stderr)
+        _print_backfill(result)
     if report is not None:
         _print_stop_report(report, result, args.json)
     elif refusal is not None:
@@ -747,12 +777,6 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
     each step on stderr."""
     payload = {"command": "test", "resolved": {**asdict(t), "repo": str(t.repo)}}
     gp.memo_invalidate()  # the run reads the refs anew, not as `resolve` read them
-    if t.branch is None:
-        _print_refusal(
-            stop("ALREADY_MERGED", f"the reviewed SHA {t.reviewed} is already reachable from {t.main}; nothing to verify"),
-            payload, as_json,
-        )
-        return STOP_BEFORE_CANDIDATE
     if steps is not None:
         steps.begin()
     report = merge_preflight(t.repo, t.branch, t.reviewed, t.main)

@@ -14,8 +14,8 @@ import pytest
 import git_integrate as gi
 import git_preflight as gp
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
-    OWNER, REPORT, add_origin, commit, declare_verifier, evidence_dir, integrate, main_tip, publish, refusal, repo,
-    report_command, run_git, task_at, task_id, task_record, topic,
+    OWNER, REPORT, add_origin, assert_settled, commit, declare_verifier, evidence_dir, integrate, kill_after_ff, main_tip,
+    publish, refusal, repo, report_command, run_git, task_at, task_id, task_record, topic,
 )
 
 pytestmark = pytest.mark.integration
@@ -314,3 +314,17 @@ def test_a_published_overlap_keeps_the_reconcile_step(repo: Path, capsys: pytest
     commit(repo, "a.txt", "1\n2\n3\n4\n5\n6\n7\n8\nnine\n")
     assert run(repo, tip) == 1
     assert refusal(capsys.readouterr().err)[1] == f"hint: {gp.NEXT['OVERLAP']}"
+
+
+def test_a_killed_carry_over_is_recovered_by_the_same_command(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    approved = topic(repo, {"a.txt": "a2\n"})
+    commit(repo, "c.txt", "c\n")
+    rebased = rebase(repo, "topic")
+    lines = kill_after_ff(repo, monkeypatch, "topic", approved)
+    assert [(line["reviewed"], line["carried_over_from"]) for line in lines] == [(rebased, approved)]
+    capsys.readouterr()
+    assert integrate(repo, "topic", approved) == 0
+    assert capsys.readouterr().out.startswith("RECOVERED repo main ")
+    assert_settled(repo, lines)
