@@ -432,3 +432,24 @@ def test_direct_is_the_changed_tests_and_the_tests_one_edge_from_a_changed_modul
         "tests/test_tooling.py"]
     assert select_tests.main(["--json", "--paths", f"{ADAPTER}/scripts/build_testkit_release.py", "--direct"]) == 0
     assert json.loads(capsys.readouterr().out) == ["tests/test_testkit_release.py"]
+
+
+class _ReadCounter(list):
+    reads = 0
+
+    def __iter__(self):
+        type(self).reads += 1
+        return super().__iter__()
+
+
+def test_a_second_lookup_reads_no_test_literals_again(tmp_path, monkeypatch):
+    graph = small_graph(tmp_path, monkeypatch, {
+        "tests/conftest.py": "", "tests/test_a.py": "import helper\nNAME = 'marker.txt'\n",
+        "scripts/helper.py": "TEXT = 'other'\n"})
+    for module in graph.modules.values():
+        module.literals = _ReadCounter(module.literals)
+    first = graph.naming(("marker.txt",))
+    assert first and _ReadCounter.reads
+    _ReadCounter.reads = 0
+    assert graph.naming(("marker.txt",)) == first and graph.naming(("absent",)) == set()
+    assert _ReadCounter.reads == 0

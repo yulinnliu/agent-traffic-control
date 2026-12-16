@@ -55,6 +55,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 
 from atc_testkit import dependents
@@ -134,6 +135,14 @@ class Module:
     imports: set[str] = field(default_factory=set)
     literals: list[str] = field(default_factory=list)
 
+    @cached_property
+    def text(self) -> str:
+        return "\n".join(self.literals)
+
+    @cached_property
+    def reads_literals(self) -> bool:
+        return PurePosixPath(self.path).name not in IMPORTS_ONLY
+
 
 def module_name(path: str) -> tuple[str, str | None] | None:
     """The importable name and package of a source file, or None outside the source roots."""
@@ -186,6 +195,7 @@ class Graph:
                 name, package = module_name(rel)
                 self.modules[name] = parse(file, name, rel, package)
         self.by_path = {m.path: m for m in self.modules.values()}
+        self._reach_literals: dict[str, tuple[set[str], str]] = {}
         self.tests = tuple(sorted(m.path for m in self.modules.values()
                                   if m.path.startswith(f"{TESTS}/test_")))
         self.edges = {name: self._edges(module) for name, module in self.modules.items()}
@@ -241,14 +251,17 @@ class Graph:
     def importers(self, name: str) -> set[str]:
         """Modules that import ``name`` or name its file in a string, whether or not it still exists."""
         return {other.name for other in self.modules.values()
-                if PurePosixPath(other.path).name not in IMPORTS_ONLY
+                if other.reads_literals
                 and (any(i == name or i.startswith(f"{name}.") for i in other.imports)
-                     or f"{name}.py" in "\n".join(other.literals))}
+                     or f"{name}.py" in other.text)}
 
     def literals_of(self, test: str) -> tuple[set[str], str]:
-        lits = [lit for name in self.reach[test] for lit in self.modules[name].literals
-                if PurePosixPath(self.modules[name].path).name not in IMPORTS_ONLY]
-        return set(lits), "\n".join(lits)
+        if test not in self._reach_literals:
+            names = [name for name in self.reach[test] if self.modules[name].reads_literals]
+            self._reach_literals[test] = (
+                {lit for name in names for lit in self.modules[name].literals},
+                "\n".join(lit for name in names for lit in self.modules[name].literals))
+        return self._reach_literals[test]
 
     def naming(self, needles: Iterable[str], exact: Iterable[str] = ()) -> set[str]:
         """Test files whose reach names one of ``needles`` in a string, or equals one of ``exact``."""
