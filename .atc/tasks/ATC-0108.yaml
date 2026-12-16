@@ -1,0 +1,21 @@
+task_id: ATC-0108
+title: Integration ledger line is never lost after main moves
+repository: yulinnliu/agent-traffic-control
+base_sha: 1fc01dfe5a322ebb5809536a813891920ed545dc
+scope: 'When `atc integrate` has moved `main` to a candidate and the ledger line in `integrations.jsonl` is not written, the repository must still reach a recorded state through `atc` alone. Today the recovery ref (`refs/atc/integration-candidates/<sha>`) can be deleted before the line is safely written, and no command writes the line afterwards: `atc push` refuses with `UNRECORDED_COMMITS` for good, the same request gives `ALREADY_MERGED`, and `atc task close` finds `NOT_INTEGRATED`. The ways into that state, all reproduced by the ATC-0107 reviewer in `adapters/python/src/atc_cli/scripts/git_integrate.py` (older than ATC-0107): 1. The run is killed between the fast-forward and the ledger line, and a different request of the same repository runs next: it deletes the ref and writes no line for the first candidate, even when that other run then stops in its own preflight. 2. The run is killed inside `_recover_interrupted_update`, between deleting the ref and writing the line. 3. Ctrl-C while
+  the line is being written: the `finally` of `integrate` deletes the ref. 4. Appending the line fails (`OSError`): the run exits 0 with only the warning `could not append the integration record` and deletes the ref. Direction: the ref stays until the line is written, in the recovery, in the `finally` and before another request drops it. A design step comes first, committed as `docs/design/<ID>.md`: what each of the four cases does afterwards, what a different request does when it meets another request''s unrecorded candidate, how the missing line gets its task, reviewed SHA and authority, the exit code and text of a failed append, and the test that shows each case. It looks for the least new mechanism, and states any change of a command''s output, exit code, refusal token or file format with the `shared/conformance/CLI.md` text it needs. Out of scope: a repository already in the broken state (none is known); the order of the checks before `main` moves; a release or version bump.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 1fc01dfe5a322ebb5809536a813891920ed545dc
+branch: claude+ATC-0108
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-16: 「要，整合後開」 (open this task after ATC-0107 is integrated).'
+- 'Owner 2026-12-16: 「回報失敗」 (main moved and the ledger line cannot be written: atc integrate exits 3 with LEDGER_WRITE_FAILED)'
+- 'Owner 2026-12-16: 「同意，開始實作」 (the design at 6326fc8, with its § 5 text for GIT_WORKFLOW.md in four places)'
