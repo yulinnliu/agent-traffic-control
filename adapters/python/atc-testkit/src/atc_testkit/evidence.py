@@ -5,7 +5,6 @@ at the workspace governance revision.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import platform
 import sys
@@ -62,11 +61,11 @@ def default_dependency_files() -> tuple[str, ...]:
 
 
 def dependency_digests(root: Path, names: Iterable[str] | None = None) -> dict[str, str]:
-    """The digest of each dependency file under ``root``, ``absent`` for a missing one."""
+    """The digest of each dependency file under ``root``, carriage returns ignored; ``absent`` for a missing one."""
     digests = {}
     for name in default_dependency_files() if names is None else names:
         try:
-            digests[name] = hashlib.sha256((root / name).read_bytes()).hexdigest()
+            digests[name] = inputs.text_digest((root / name).read_bytes())
         except FileNotFoundError:
             digests[name] = ABSENT
     return digests

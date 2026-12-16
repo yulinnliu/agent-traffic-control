@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import functools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -207,8 +208,10 @@ def classify(path: str, selection: Selection, referenced_by: Callable[[str], set
     selection.widen(path, "no selection rule")
 
 
+@functools.cache
 def string_literals(source: str) -> str:
-    """Every string constant in ``source`` except docstrings, newline-joined.
+    """Every string constant in ``source`` except docstrings, newline-joined; one parse per distinct source, since the
+    verifier calls a project's ``select`` once per classified path (docs/TESTKIT.md § Input evidence).
 
     A test names a file it reads in code; prose in comments and docstrings is
     not an input reference.

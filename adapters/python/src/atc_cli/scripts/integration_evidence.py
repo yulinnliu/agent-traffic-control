@@ -135,12 +135,15 @@ def host_platform() -> dict:
     return {"system": sys.platform, "machine": platform.machine()}
 
 
-def _checkout_digest(repo: Path, tree: str, name: str) -> str:
-    """The digest of ``name`` as a checkout of ``tree`` writes it, ``absent`` when the tree has none."""
+def _checkout_digests(repo: Path, tree: str, name: str) -> tuple[str, ...]:
+    """The digests a report may hold for ``name`` as a checkout of ``tree`` writes it: without its carriage returns,
+    and of its raw bytes, which an earlier testkit reports; ``absent`` when the tree has none."""
     done = subprocess.run(["git", "cat-file", "--filters", f"{tree}:{name}"], cwd=repo, capture_output=True,
                           env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
                           stdin=subprocess.DEVNULL)
-    return hashlib.sha256(done.stdout).hexdigest() if done.returncode == 0 else "absent"
+    if done.returncode:
+        return ("absent",)
+    return inputs.text_digest(done.stdout), hashlib.sha256(done.stdout).hexdigest()
 
 
 def _vendored_selector(repo: Path, tree: str) -> str | None:
@@ -229,7 +232,7 @@ def reuse_check(t: Target, verdict: str, expected_main: str) -> tuple[dict | Non
     if record["platform"] != host_platform():
         return None, "PLATFORM_MISMATCH", path
     dependencies = report["dependency_inputs"]
-    if any(_checkout_digest(t.repo, tree, name) != digest for name, digest in dependencies.items()):
+    if any(digest not in _checkout_digests(t.repo, tree, name) for name, digest in dependencies.items()):
         return None, "DEPENDENCY_MISMATCH", path
     vendored = _vendored_selector(t.repo, tree)
     if vendored is not None and report["selector"]["version"] != vendored:

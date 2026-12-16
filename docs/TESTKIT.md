@@ -292,7 +292,7 @@ toolchain, is the default. Any other name stops the gate, the verifier and
 | --- | --- |
 | The runner of a stage, given the category expression, the workers and the ignored paths | pytest through `python -m atc_testkit.ci`: `-q -m <expression>`, `-n <workers> --dist loadgroup` or `-n 0`, `--ignore=<path>` |
 | The exit code of a run that collects no test | 5 |
-| The dependency files whose digests evidence compares | `uv.lock`, `.python-version` |
+| The dependency files whose digests, carriage returns ignored, evidence compares | `uv.lock`, `.python-version` |
 | The lock check of the verifier | `uv lock --check` |
 | The repository-wide collection of the verifier | `python -m pytest -q -n 0 --collect-only` |
 | The variable pointed at the run's bytecode directory | `PYTHONPYCACHEPREFIX` |
@@ -448,10 +448,13 @@ place.
   | --- | --- | --- | --- |
   | `atc test ID` | its log label, `related`, `all` or `explicit` | the pytest `-n` it ran, 1 in process | the summary line's first word |
   | `atc test ID --mutants` | `baseline` (none when reused), then `mutant:<label>` per mutant | the `-n` the run ran, 1 in process | `PASS` or `FAIL` for the baseline, the mutant's verdict |
-  | the verifier, through `atc test ID --candidate` and `atc integrate` | `checks` (every static check before the stages, or up to the first that fails), then each stage of § Stages | 1 for `checks`, the granted count for `parallel`, 1 for the others | `PASS`, `FAIL`, `NO_TESTS`, `TIMEOUT` or `STALL`; `REUSED` for a stage whose every file a record covered |
+  | the verifier, through `atc test ID --candidate` and `atc integrate` | `inputs` (the classification of the input set, § Input evidence), `checks` (every static check before the stages, or up to the first that fails), then each stage of § Stages | 1 for `inputs` and `checks`, the granted count for `parallel`, 1 for the others | `PASS`, `FAIL`, `NO_TESTS`, `TIMEOUT` or `STALL`; `REUSED` for a stage whose every file a record covered; `inputs` is `FAIL` when the input set cannot be read, which leaves the verdict alone: the stages run every file |
   | the verifier through `atc integrate`, when a candidate record is reused | `reused`, 0 seconds | 0 | `REUSED` |
   | the pre-push gate | `checks` (the static checks together), then each stage it runs, or `reused` when evidence covers the push | as for the verifier | as for the verifier |
 
+- `atc test ID` times its tests alone. Its own classification of the input set
+  (§ Input evidence) runs after them, has no line and no record, and ends with
+  the `EVIDENCE` or `NOTE input evidence` line.
 - `atc test ID` prints its line just before the summary line. A mutant run
   prints its line just before the verdict line. The verifier prints its
   lines on its stdout, which `atc integrate` and
@@ -784,6 +787,14 @@ consumer its managed files and the Markdown the selection maps to no test).
 The candidate and gate records of that README carry the same digest
 (`report.inputs`).
 
+The classification calls the project's `select` once for each managed or
+non-automation Markdown path of the commit, hundreds of times in one process,
+because `select` may be any function of the whole list of paths: its answer
+for a list does not give its answer for each path.
+`atc_testkit.selection.test_sources` parses each distinct test source once
+per process and reads the files on every call; a `select` that parses or
+scans files in its own code must keep the result between its calls.
+
 - A record, schema `atc-input-evidence/1`, lies in the repository's Git
   common directory and stands for one test file that passed under one
   category expression, selector, platform, time slack and set of dependency
@@ -808,7 +819,8 @@ after the run: the worktree's `HEAD` with a clean status, or an export still
 equal to its commit. The tree's own verifier argv file classifies the
 commit's input set (`ATC_INPUTS_OF=<commit>`), for an export as well, and no
 code runs in the source checkout; an export that already holds a `.git`
-records nothing. The run records each file whose every test passed under the
+records nothing, and neither does a run whose classification takes more than
+600 seconds. The run records each file whose every test passed under the
 expression it used, and prints `EVIDENCE <n> test files recorded for <sha12>
 (inputs <digest12>)` or `NOTE input evidence: not recorded: <reason>`.
 

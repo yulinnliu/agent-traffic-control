@@ -102,6 +102,7 @@ def test_the_report_groups_by_project_and_versions_and_names_old_records_by_thei
         record(task="HQT-0001", seconds=4.0),
         record(**NEW, sha="b", passed=8, failed=1, skipped=1, selection="related"),
         record(**NEW, sha="c", command="verify", stage="checks", seconds=3.0),
+        record(**NEW, sha="c", command="verify", stage="inputs", seconds=7.0, selection="full"),
         record(**NEW, sha="c", command="verify", stage="parallel", seconds=30.0, passed=20, failed=0, skipped=0,
                selection="full", reused_files=3, run_files=1),
         record(**NEW, sha="c", command="verify", stage="serial", seconds=10.0, passed=None, failed=None, skipped=None,

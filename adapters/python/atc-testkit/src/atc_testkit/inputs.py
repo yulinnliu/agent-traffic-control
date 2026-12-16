@@ -52,6 +52,11 @@ def non_inputs(paths: Iterable[str], non_input: Callable[[str], bool]) -> list[s
     return sorted(path for path in paths if non_input(path))
 
 
+def text_digest(data: bytes) -> str:
+    """The sha256 of ``data`` without its carriage returns: equal for the LF and the CRLF copy of one file."""
+    return hashlib.sha256(data.replace(b"\r", b"")).hexdigest()
+
+
 def canonical(value: object) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
 

@@ -22,6 +22,7 @@ TASK_SEPARATOR = ","
 FULL, RELATED, EXPLICIT, NONE, DOCUMENTATION_ONLY = "full", "related", "explicit", "none", "documentation-only"
 REUSED = "REUSED"
 REUSED_STAGE = "reused"
+INPUTS_STAGE = "inputs"
 FULL_SUITE_MARK = "-> full suite"
 # A pytest summary line's counts; `error` and `errors` count as failed.
 COUNT = re.compile(r"\b(\d+) (passed|failed|errors?|skipped)\b")

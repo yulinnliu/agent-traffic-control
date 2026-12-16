@@ -2,6 +2,7 @@
 (GIT_WORKFLOW.md § Integrate; shared/conformance/verification-evidence/README.md § Integration reuse)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -172,6 +173,25 @@ def test_a_mismatched_record_runs_the_verifier(repo: Path, counted: tuple[Path, 
     captured = capsys.readouterr()
     assert run_count(runs) == 2 and json.loads(captured.out)["verification_reuse"] == reason
     assert f"STEP verify repo 0.0s START {tip} RUN (evidence: {reason}) timeout 300s (default) log " in captured.err
+
+
+@pytest.mark.parametrize(("reported", "reused"), [
+    (b"lock 1\n", True), (b"lock 1\r\n", True), (b"lock 2\n", False), (b"lock 1", False)])
+def test_a_dependency_digest_of_either_line_end_is_reused_and_of_other_content_is_not(
+        repo: Path, counted: tuple[Path, Path], capsys: pytest.CaptureFixture[str], reported: bytes,
+        reused: bool) -> None:
+    """The checkout writes CRLF here: the report holds the digest without carriage returns, or an earlier testkit's
+    digest of the raw bytes."""
+    runs, _failing = counted
+    base = main_tip(repo)
+    tip = topic(repo, {".gitattributes": b"uv.lock text eol=crlf\n", "uv.lock": b"lock 1\n"})
+    assert verify(repo, tip) == 0
+    digest = hashlib.sha256(reported).hexdigest()
+    tamper(repo, base, tip, lambda r: r["report"]["dependency_inputs"].update({"uv.lock": digest}))
+    capsys.readouterr()
+    assert integrate(repo, "topic", tip, "--json") == 0
+    verdict = json.loads(capsys.readouterr().out)["verification_reuse"]
+    assert (verdict, run_count(runs)) == (("REUSED", 1) if reused else ("DEPENDENCY_MISMATCH", 2))
 
 
 def test_a_reworded_tip_reuses_the_record_of_the_same_tree(

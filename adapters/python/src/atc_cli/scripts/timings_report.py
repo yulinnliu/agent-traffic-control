@@ -11,7 +11,7 @@ from atc_testkit import elapsed
 
 UNKNOWN = "-"
 # Stages that run no pytest: their seconds are not test seconds.
-NO_TEST_STAGES = frozenset({"checks", elapsed.REUSED_STAGE})
+NO_TEST_STAGES = frozenset({"checks", elapsed.INPUTS_STAGE, elapsed.REUSED_STAGE})
 COLUMNS = ("project", "atc", "testkit", "runs", "tests", "test-s", "s/test", "full", "full-s", "reuse",
            "reused-runs")
 

@@ -14,7 +14,7 @@ import sys
 import time
 import xml.etree.ElementTree as ElementTree
 
-from . import elapsed, lines, mutant_baseline, scratch, stages, testrun, timing
+from . import elapsed, inputs, lines, mutant_baseline, scratch, stages, testrun, timing
 from . import workers as host_workers
 from .git import git_env
 from .locations import Refusal
@@ -401,8 +401,8 @@ def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], granted: int, xdist
 
     mismatched = False
     for path in sorted(touched):
-        same = (testrun.text_digest((tree / path).read_bytes())
-                == testrun.text_digest(testrun.blob_at(session.worktree, args.sha, path)))
+        same = (inputs.text_digest((tree / path).read_bytes())
+                == inputs.text_digest(testrun.blob_at(session.worktree, args.sha, path)))
         mismatched |= not same
         print("restored-ok" if same else "RESTORE-MISMATCH", path, flush=True)
     counted = f"{finished} of {len(entries)}" if aborted else finished

@@ -2,7 +2,9 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).parents[1] / 'atc-testkit/src'))
 
+import ast
 from dataclasses import replace
+from types import SimpleNamespace
 import pytest
 from atc_testkit import selection as s
 import subprocess
@@ -104,6 +106,25 @@ def test_reference_scanner_excludes_prose_and_selector_examples(tmp_path):
     lookup = s.reference_lookup(s.test_sources(tmp_path, ('tests',)))
     assert lookup('INPUT.md') == {'tests'}
     assert all(lookup(name) == set() for name in ('DOC.md', 'COMMENT.md', 'EXAMPLE.md'))
+
+
+@pytest.mark.unit
+def test_each_distinct_source_is_parsed_once_and_an_edit_is_read(tmp_path, monkeypatch):
+    """docs/TESTKIT.md § Input evidence: the verifier calls a project's select once per classified path."""
+    (tmp_path / 'tests').mkdir()
+    file = tmp_path / 'tests' / 'test_input.py'
+    file.write_text('PATH = "PARSED-ONCE.md"')
+    parsed = []
+
+    def counted(source):
+        parsed.append(source)
+        return ast.parse(source)
+    # The module's own name alone: pytest parses sources with the shared ast.parse to report a failure.
+    monkeypatch.setattr(s, 'ast', SimpleNamespace(**{**vars(ast), 'parse': counted}))
+    assert s.test_sources(tmp_path, ('tests',)) == s.test_sources(tmp_path, ('tests',)) == {'tests': 'PARSED-ONCE.md'}
+    assert parsed == ['PATH = "PARSED-ONCE.md"']
+    file.write_text('PATH = "PARSED-EDIT.md"')
+    assert s.test_sources(tmp_path, ('tests',)) == {'tests': 'PARSED-EDIT.md'} and len(parsed) == 2
 
 
 @pytest.mark.parametrize(('mode', 'expected'), [('full', None), ('merge-base', ['changed.py'])])

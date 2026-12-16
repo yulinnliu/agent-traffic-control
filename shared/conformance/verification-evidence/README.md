@@ -31,7 +31,9 @@ inputs              {"ran_on": str, "digest": str, "excluded": [str, ...]} | nul
   environment, such as the lock file and the interpreter version file, by its
   path from the repository root. A project whose toolchain lives in a
   subdirectory names those files with that directory, as the workspace root
-  names `adapters/python/uv.lock`.
+  names `adapters/python/uv.lock`. The digest is the SHA-256 of the file's
+  bytes without carriage returns, so an LF and a CRLF copy have one digest. A
+  report of an earlier testkit holds the digest of the raw bytes.
 - `time_slack` is the slack the stages ran with, the default when the
   variable was unset (`docs/TESTKIT.md` § Time slack).
 - `inputs` names the run's input set (§ Input set): `ran_on` is the commit
@@ -88,6 +90,11 @@ file again (`docs/TESTKIT.md` § Input evidence).
 - **Retention.** Every write deletes records and excluded lists older than
   14 days. A failure while reading or writing evidence never changes a
   verdict: the files run.
+- **Changed identity.** A record holds the identity of the run that wrote it
+  and is never rewritten. After a change to an identity field, such as another
+  testkit version or another digest of a dependency file, no lookup finds it,
+  the files run once and write new records, and the old one is deleted by
+  age.
 
 ## Record
 
@@ -223,7 +230,7 @@ the verifier runs.
 | `verify_argv` equals the resolved verifier argv | `ARGV_MISMATCH` |
 | `timeout` equals the resolved timeout | `TIMEOUT_MISMATCH` |
 | `platform` equals the integrating host's platform | `PLATFORM_MISMATCH` |
-| `report.dependency_inputs` equals the digests of those files as a checkout of the candidate tree writes them, `absent` for a missing one | `DEPENDENCY_MISMATCH` |
+| Each digest in `report.dependency_inputs` is the one of that file as a checkout of the candidate tree writes it, without carriage returns or of the raw bytes; `absent` for a missing one | `DEPENDENCY_MISMATCH` |
 | When the candidate tree holds `vendor/atc-testkit.json`, `report.selector.version` equals its version | `SELECTOR_MISMATCH` |
 | `report.time_slack` equals the integrating process's time slack | `TIME_SLACK_MISMATCH` |
 

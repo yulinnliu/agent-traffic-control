@@ -5,7 +5,6 @@ import argparse
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 import glob
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -241,10 +240,6 @@ def blob_at(worktree: str, sha: str, path: str) -> bytes:
                           env=git_env(), stdin=subprocess.DEVNULL, creationflags=scratch.WINDOW_HIDDEN).stdout
 
 
-def text_digest(data: bytes) -> str:
-    return hashlib.sha256(data.replace(b"\r", b"")).hexdigest()
-
-
 TOUCHED = "mutants-touched.txt"
 
 
@@ -266,7 +261,7 @@ def check_pristine(tree: Path, worktree: str, sha: str, paths: Sequence[str]) ->
         except subprocess.CalledProcessError:
             continue
         try:
-            same = text_digest((tree / path).read_bytes()) == text_digest(blob)
+            same = inputs.text_digest((tree / path).read_bytes()) == inputs.text_digest(blob)
         except OSError:
             same = False
         if not same:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+import functools
 import importlib
 import importlib.util
 import json
@@ -321,9 +322,10 @@ class _Checks:
 
     def __init__(self, project: Project, work: Path, isolated: isolation.IsolatedRun, run: stages.Run,
                  workers: stages.Workers | None = None, budget: workers_module.Budget | None = None,
-                 clock: elapsed.Clock | None = None, reuse: _Reuse | None = None):
+                 clock: elapsed.Clock | None = None):
         self.project, self.work, self.isolated, self.run_logged = project, work, isolated, run
-        self.workers, self.budget, self.clock, self.reuse = workers, budget, clock, reuse
+        self.workers, self.budget, self.clock = workers, budget, clock
+        self.reuse: _Reuse | None = None
         self.check_seconds, self.checks_run = 0.0, 0
 
     def row(self, row: _Row | StaticCheck, name: str | None = None) -> None:
@@ -353,6 +355,16 @@ class _Checks:
         """The run's selection on the clock's records (docs/TESTKIT.md § Stage times)."""
         if self.clock is not None:
             self.clock.select(kind, elapsed.selection_reason(kind, reasons, changed))
+
+    def read_inputs(self, sha: str, environ: Mapping[str, str]) -> None:
+        """Classify the candidate's input set and read its records, as the ``inputs`` stage of the clock."""
+        if self.isolated.toolchain.name != PYTHON:
+            return
+        started = time.monotonic()
+        self.reuse = _Reuse.create(self.project, self.work, sha, environ)
+        if self.clock is not None:
+            self.clock.stage(elapsed.INPUTS_STAGE, time.monotonic() - started, 1,
+                             "FAIL" if self.reuse is None else "PASS", summary="")
 
     def static(self, checks: Iterable[StaticCheck], paths: Sequence[str]) -> None:
         for check in checks:
@@ -445,7 +457,7 @@ def _lint(checks: _Checks, root: Path) -> None:
 
 
 def _consumer_checks(project: Project, checks: _Checks, base: str, paths: list[str],
-                     consumer_selection: Selection) -> bool:
+                     consumer_selection: Selection, read_inputs: Callable[[], None]) -> bool:
     """The rows from the selection to the stages, for a project that carries the testkit; whether documentation-only."""
     pytest_paths = consumer_selection.pytest_paths()
     doc_only = documentation_only(paths, pytest_paths, project.automation_markdown_prefixes,
@@ -457,6 +469,7 @@ def _consumer_checks(project: Project, checks: _Checks, base: str, paths: list[s
                   consumer_selection.reasons, len(paths))
     print(f"classification: {'documentation-only' if doc_only else 'impact-selected'}; "
           f"repository-wide collection: {'check' if collect else 'skip'}", flush=True)
+    read_inputs()
     checks.static((check for check in project.checks if check.first), paths)
     checks.row(_Row("UV_LOCK_CHECK_FAILED", checks.isolated.toolchain.lock_check_argv))
     _lint(checks, project.root)
@@ -481,7 +494,8 @@ def _root_reasons(project: Project, paths: list[str]) -> Sequence[str]:
         return ()
 
 
-def _root_checks(project: Project, checks: _Checks, paths: list[str]) -> tuple[bool, list[str] | None]:
+def _root_checks(project: Project, checks: _Checks, paths: list[str],
+                 read_inputs: Callable[[], None]) -> tuple[bool, list[str] | None]:
     """The root form: its static checks, then the stages over its selection unless the range is documentation-only;
     whether it was, and the pytest paths the stages ran."""
     doc_only = project.documentation_only(paths)
@@ -494,6 +508,7 @@ def _root_checks(project: Project, checks: _Checks, paths: list[str]) -> tuple[b
             raise VerifyError("SELECTION_FAILED", f"{type(error).__name__}: {error}") from error
     checks.select(elapsed.DOCUMENTATION_ONLY if doc_only else elapsed.kind_of(pytest_paths),
                   _root_reasons(project, paths) if pytest_paths == [] else (), len(paths))
+    read_inputs()
     checks.static((check for check in project.checks if check.first), paths)
     _lint(checks, project.root)
     checks.static((check for check in project.checks if not check.first), paths)
@@ -537,17 +552,17 @@ def main(project: Project, environ: Mapping[str, str] | None = None, run: stages
                                          data_roots=project.data_root_variables, toolchain=toolchain)
         clock = elapsed.Clock.create(elapsed.task_of(environ), sha, CLOCK_COMMAND, stages.pool_directory(environ),
                                      environ, project.root)
-        reuse = _Reuse.create(project, work, sha, environ) if toolchain.name == PYTHON else None
-        checks = _Checks(project, work, isolated, run, workers, budget, clock, reuse)
+        checks = _Checks(project, work, isolated, run, workers, budget, clock)
+        read_inputs = functools.partial(checks.read_inputs, sha, environ)
         if project.select is None:
-            doc_only, pytest_paths = _root_checks(project, checks, paths)
+            doc_only, pytest_paths = _root_checks(project, checks, paths, read_inputs)
         else:
-            doc_only = _consumer_checks(project, checks, base, paths, chosen)
+            doc_only = _consumer_checks(project, checks, base, paths, chosen, read_inputs)
         checks.report_checks()
         check_final_state(project.root, sha)
-        if reuse is not None:
-            reuse.record()
-        _write_report(environ, project, pytest_paths, doc_only, reuse)
+        if checks.reuse is not None:
+            checks.reuse.record()
+        _write_report(environ, project, pytest_paths, doc_only, checks.reuse)
     except locations.Refusal as refusal:
         print(refusal.token, file=sys.stderr)
         print(refusal.detail, file=sys.stderr)

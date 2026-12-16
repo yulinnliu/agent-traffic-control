@@ -1,6 +1,7 @@
 """Evidence reuse refuses everything except the verified inputs, environment and selection."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -278,6 +279,28 @@ def test_changed_dependency_input_does_not_reuse(repo: Path, verified: str, name
     assert decide(repo, verified, [A]).reason == "DEPENDENCY_MISMATCH"
     (repo / name).unlink()
     assert decide(repo, verified, [A]).reason == "DEPENDENCY_MISMATCH"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("name", ev.default_dependency_files())
+def test_the_line_ends_of_a_dependency_file_do_not_refuse_a_reuse(repo: Path, verified: str, name: str) -> None:
+    data = (repo / name).read_bytes().replace(b"\r", b"")
+    for copy in (data, data.replace(b"\n", b"\r\n")):
+        (repo / name).write_bytes(copy)
+        assert decide(repo, verified, [A]).reuse
+
+
+@pytest.mark.unit
+def test_a_dependency_digest_ignores_carriage_returns_and_nothing_else(tmp_path: Path) -> None:
+    def digest(data: bytes) -> str:
+        (tmp_path / "uv.lock").write_bytes(data)
+        return ev.dependency_digests(tmp_path, ["uv.lock"])["uv.lock"]
+
+    lock = b"version = 1\n\n[[package]]\nname = \"a\"\n"
+    assert digest(lock) == digest(lock.replace(b"\n", b"\r\n")) == hashlib.sha256(lock).hexdigest()
+    others = [lock.replace(b"1", b"2"), lock.replace(b"\n\n", b"\n"), lock + b"\n", lock.rstrip(b"\n"),
+              lock.replace(b" = ", b"="), lock.replace(b"a", b"A"), b""]
+    assert len({digest(data) for data in (lock, *others)}) == len(others) + 1
 
 
 def test_record_without_dependency_inputs_does_not_reuse(repo: Path, verified: str) -> None:

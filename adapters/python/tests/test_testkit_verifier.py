@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -256,17 +257,17 @@ def test_the_checks_and_each_stage_print_and_record_their_elapsed_time(
     out = capsys.readouterr().out
     shown = [line for line in out.splitlines() if line.startswith("ELAPSED ")]
     granted = next(int(line.split()[1]) for line in out.splitlines() if line.startswith("workers: "))
-    assert [line.split()[1] for line in shown] == ["checks", "parallel", "serial", "interactive"], shown
+    assert [line.split()[1] for line in shown] == ["inputs", "checks", "parallel", "serial", "interactive"], shown
     assert all(re.fullmatch(r"ELAPSED \w+ \d+\.\d+s workers \d+ PASS", line) for line in shown), shown
     added = elapsed.records(pool)[before:]
     assert [(r["task"], r["sha"], r["command"], r["stage"]) for r in added] == [
-        ("ATC-0009", sha, "verify", stage) for stage in ("checks", "parallel", "serial", "interactive")]
+        ("ATC-0009", sha, "verify", stage) for stage in ("inputs", "checks", "parallel", "serial", "interactive")]
     # docs/TESTKIT.md § Stage times: the run's project, versions and selection ride on every record.
     assert {(r["project"], r["atc_version"], r["testkit_version"], r["selection"]) for r in added} == {
         ("demo", "9.9.9", atc_testkit.__version__, elapsed.FULL)}
     assert all(r["selection_reason"].endswith(" changed paths") for r in added)
     assert (added[0]["passed"], added[0]["failed"], added[0]["skipped"]) == (None, None, None)
-    assert granted > 1 and [r["workers"] for r in added] == [1, granted, 1, 1] and f"workers {granted} " in shown[1]
+    assert granted > 1 and [r["workers"] for r in added] == [1, 1, granted, 1, 1] and f"workers {granted} " in shown[2]
 
 
 @pytest.mark.integration
@@ -276,7 +277,34 @@ def test_a_failed_check_records_the_checks_as_failed(candidate: Candidate, capsy
     before = len(elapsed.records(pool))
     assert refused(consumer(candidate.root), candidate.env(), capsys, Recorder(lint=1))[0] == "LINT_FAILED"
     added = elapsed.records(pool)[before:]
-    assert [(r["task"], r["stage"], r["result"]) for r in added] == [("", "checks", "FAIL")]
+    assert [(r["task"], r["stage"], r["result"]) for r in added] == [("", "inputs", "PASS"), ("", "checks", "FAIL")]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("form", [consumer, root_form])
+def test_the_inputs_stage_times_the_classification_and_an_unreadable_one_fails_it_alone(
+        candidate: Candidate, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, form) -> None:
+    candidate.advance()
+    pool = stages.pool_directory({})
+    classify = verifier.excluded_paths
+
+    def slow(project: Project, commit: str) -> list[str]:
+        time.sleep(0.3)
+        return classify(project, commit)
+
+    def unreadable(project: Project, commit: str) -> list[str]:
+        raise ValueError("no input set")
+
+    for replaced, result in ((slow, "PASS"), (unreadable, "FAIL")):
+        monkeypatch.setattr(verifier, "excluded_paths", replaced)
+        before = len(elapsed.records(pool))
+        assert verifier.main(form(candidate.root), candidate.env(), Recorder()) == 0
+        out = capsys.readouterr().out
+        first = elapsed.records(pool)[before]
+        assert (first["stage"], first["result"], first["selection"]) == ("inputs", result, elapsed.FULL)
+        assert first["seconds"] >= 0.3 or result == "FAIL"
+        assert re.search(rf"(?m)^ELAPSED inputs \d+\.\d+s workers 1 {result}$", out)
+        assert ("input evidence: off (ValueError: no input set)" in out) is (result == "FAIL")
 
 
 def test_collection_runs_only_when_the_range_changes_a_test_input(candidate: Candidate) -> None:
@@ -876,7 +904,7 @@ def test_atc_verify_runs_the_verifier_on_the_candidate_without_the_slot_or_a_ref
     echoed = [line.removeprefix(integration_candidate.ECHO_PREFIX) for line in captured.err.splitlines()
               if line.startswith(integration_candidate.ECHO_PREFIX)]
     shown = [line.split()[1] for line in echoed if line.startswith("ELAPSED ")]
-    assert shown == ["checks", "parallel", "serial", "interactive"], captured.err
+    assert shown == ["inputs", "checks", "parallel", "serial", "interactive"], captured.err
     tip = (integration_repo / ".git/atc-test-tip").read_text(encoding="utf-8")
     added = elapsed.records(pool)[recorded:]
     assert [(r["task"], r["sha"], r["command"], r["stage"]) for r in added] == [
