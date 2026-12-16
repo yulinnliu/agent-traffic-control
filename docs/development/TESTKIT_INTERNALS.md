@@ -67,3 +67,84 @@ The recorder behind the mutant baseline's line records
   runs.
 - Each process writes the seconds of its tests to `durations-<pid>`; a name
   two processes recorded keeps the longer time.
+
+## Host worker pool
+
+What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
+
+- Each process keeps one row in `~/.atc/run/workers/`, locked for its life: its
+  label, stage, tokens and wait, and while a stage or run holds tokens its log
+  and its `workers:` line. Only the locks decide who holds a token; a row nobody
+  holds is stale, whatever process now has its PID, and the next run that reads
+  it removes it.
+- On Windows every stage's process tree, a static check's included, is in a
+  kill-on-close Job of the process that runs it, so the tree ends with that
+  process and its tokens, and what is left of it when the stage ends ends with
+  it. Elsewhere a stage's process group outlives a killed holder until it exits.
+- A pooled stage of 4 workers or more records its memory cost per worker in
+  `~/.atc/run/memory/<project>.json`, `<project>` being the `[project]` name of
+  the tested tree's `pyproject.toml`, else its directory name: on Windows the
+  Job's committed peak (`PeakJobMemoryUsed`) divided by its workers, elsewhere
+  the largest child's peak resident size. The file keeps the last 10 values; the
+  memory ceiling counts a worker at their largest times 1.25, at least 128 MiB,
+  unless the project declares `worker_memory_mib` (`docs/TESTKIT.md` § Stages).
+  The Windows value is committed memory, which the memory ceiling counts against
+  available physical memory: for private memory it is an upper bound of the RAM
+  a worker uses, so memory committed and never written makes the ceiling grant
+  fewer workers. File-mapped pages use RAM without commit; they are reclaimable.
+
+## Lint stage of an export
+
+An export (`--sha`) is no Git working tree, and pre-commit runs only in one: the
+run gives the export a Git directory `<scratch>/lint.git` holding an index of
+its files, and removes it with the export's `.git` pointer file when pre-commit
+ends, so the tree is again the export of its commit.
+
+## Baseline record
+
+The record of a passed mutant baseline; what a run prints about it is
+`docs/TESTKIT.md` § `atc test ID --mutants FILE`.
+
+- A passed baseline writes `<scratch>/baseline.json`: the export's commit
+  (`sha`), its inputs, the baseline's test arguments, whether it recorded lines
+  and which files, the digest of the recorder's files, the digest of the running
+  atc-testkit package's `.py` sources, the interpreter (by its path from the
+  scratch when it lies inside it) and whether the runs are private, with its
+  time, summary, seconds and workers. `inputs` is `{"digest", "excluded"}`, the
+  commit's input digest and the paths outside its input set, as the export's own
+  verifier argv file classifies them in the export (`docs/TESTKIT.md` § Input
+  evidence); without a classification it is `commit <sha>`.
+- A later run reuses the record when its commit has those inputs
+  (`shared/conformance/verification-evidence/README.md` § Input set; a `commit
+  <sha>` record only its own commit), its test arguments (in order), recording,
+  recorder, package, interpreter and privacy are equal, and the recorded files
+  include those it would record. It runs no baseline, prints no stage-time line
+  for it, prints `BASELINE-OK reused <time> (<seconds>s, workers <n>) <summary>`
+  and judges the mutants by the lines the baseline recorded. A record that
+  differs prints `NOTE baseline: not reused: <field>` first.
+- A scratch with no matching record of its own takes the newest matching record
+  of another scratch registered to the task, so an amend that changes only
+  excluded paths, under a new `<ID>-<sha7>`, runs no baseline: it copies that
+  scratch's line records with each recorded path moved to its own tree, keeps
+  the record as its own with its own `sha` and `reused_from {scratch, sha}`, and
+  prints `BASELINE-OK reused from <scratch> ...`. A record whose line records do
+  not read back, or which changed during the copy, is not taken, and the
+  baseline runs. Every baseline deletes the record before it starts and writes
+  it only after it passed, so a failed, timed-out or interrupted baseline leaves
+  none.
+
+## Choosing a mutant's tests
+
+From the baseline's line records (§ Line recorder):
+
+- The tests of a mutant are then the tests that executed a line it changes,
+  ordered to reach a kill soonest under `-x`: the node IDs named among its own
+  tests first, then the others fastest first, in collection order among equal
+  times and with a test without a time last, then its other items in place.
+- The changed lines are the lines where `old` and `new` differ, each widened to
+  its innermost statement, a compound statement by its header alone; a line of a
+  compound statement in none of its children (an `else:` or `finally:`, which
+  runs no line event) also stands for the first statement of its clause.
+- Every edit and restore moves the file's modification time to a later whole
+  second than its last, so a bytecode cache, which records that second and the
+  size, never stands in for the source the run is meant to see.

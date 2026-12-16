@@ -161,7 +161,7 @@ order. Each is one pytest invocation over the selected paths.
   1 GiB reserve, at least 1, each worker counted at, in order: the project's
   `worker_memory_mib` (§ What a project supplies); the project's recorded
   cost, the largest of its last 10 recorded runs times 1.25 and at least
-  128 MiB (§ Host worker budget), read only when `CI` is not set; 256 MiB.
+  128 MiB (`docs/development/TESTKIT_INTERNALS.md` § Host worker pool), read only when `CI` is not set; 256 MiB.
   The available memory is read on Windows and on Linux, where a cgroup v2
   limit lowers it; elsewhere it is unknown and nothing is cut. The ceiling
   cuts the flag and the default, on CI as elsewhere; the CPU count never cuts
@@ -267,30 +267,10 @@ set) use no pool.
   and `atc test ID --mutants`; the verifier refuses with it (§ Integration
   verifier), and `atc integrate` stops with it without judging the
   candidate.
-- Each process keeps one row in `~/.atc/run/workers/`, locked for its life:
-  its label, stage, tokens and wait, and while a stage or run holds tokens
-  its log and its `workers:` line. Only the locks decide who holds a
-  token; a row nobody holds is stale, whatever process now has its PID, and
-  the next run that reads it removes it. `atc doctor -v` lists the pool's free
-  tokens, the runs holding tokens and the runs waiting (`--json`: the
-  `worker_pool` field); it removes nothing.
-- On Windows every stage's process tree, a static check's included, is in a
-  kill-on-close Job of the process that runs it, so the tree ends with that
-  process and its tokens, and what is left of it when the stage ends ends with
-  it. Elsewhere a stage's process group outlives a killed holder until it
-  exits.
-- A pooled stage of 4 workers or more records its memory cost per worker in
-  `~/.atc/run/memory/<project>.json`, `<project>` being the `[project]`
-  name of the tested tree's `pyproject.toml`, else its directory name: on
-  Windows the Job's committed peak (`PeakJobMemoryUsed`) divided by its
-  workers, elsewhere the largest child's peak resident size. The file keeps
-  the last 10 values; the memory ceiling counts a worker at their largest
-  times 1.25, at least 128 MiB, unless the project declares
-  `worker_memory_mib` (§ Stages). The Windows value is committed memory,
-  which the memory ceiling counts against available physical memory: for
-  private memory it is an upper bound of the RAM a worker uses, so memory
-  committed and never written makes the ceiling grant fewer workers.
-  File-mapped pages use RAM without commit; they are reclaimable.
+- `atc doctor -v` lists the pool's free tokens, the runs holding tokens and the
+  runs waiting (`--json`: the `worker_pool` field); it removes nothing.
+- The pool's rows, the process trees that end with their holder and the recorded
+  memory cost are `docs/development/TESTKIT_INTERNALS.md` § Host worker pool.
 - On Windows `atc doctor -v` reports the physical memory available and the
   kernel nonpaged pool: `READY memory: 17.4 of 31.8 GiB available; kernel
   nonpaged pool 1.0 GiB`. A nonpaged pool above `max(4 GiB, physical
@@ -712,10 +692,9 @@ Its rules:
   the copy, untracked files included; a hook that removes the `GIT_*`
   variables, such as the link check `atc_testkit.docs --tracked`, reads the
   worktree's own index and skips them until they are added.
-- An export (`--sha`) is no Git working tree, and pre-commit runs only in
-  one: the run gives the export a Git directory `<scratch>/lint.git` holding
-  an index of its files, and removes it with the export's `.git` pointer
-  file when pre-commit ends, so the tree is again the export of its commit.
+- An export (`--sha`) is no Git working tree, and pre-commit runs only in one:
+  the run gives the export a temporary Git directory
+  (`docs/development/TESTKIT_INTERNALS.md` § Lint stage of an export).
 - After `atc sync` delivers stricter rules, every topic of that project
   whose tree still holds a file they reject fails the lint stage, at
   `atc test` and at the verifier, until a commit on `main` fixes the file;
@@ -1195,52 +1174,24 @@ clamp.
   rerun settles it, never a wrong verdict. A failing baseline prints
   `BASELINE-RED <first FAILED line>; failed: <node ID>, ...`, naming every
   failed and errored test, and exits 1 before any mutant is applied.
-- A passed baseline writes `<scratch>/baseline.json`: the export's commit
-  (`sha`), its inputs, the baseline's test arguments, whether it recorded
-  lines and which files, the digest of the recorder's files, the digest of
-  the running atc-testkit package's `.py` sources, the interpreter (by its
-  path from the scratch when it lies inside it) and whether the runs are
-  private, with its time, summary, seconds and workers. `inputs` is
-  `{"digest", "excluded"}`, the commit's input digest and the paths outside
-  its input set, as the export's own verifier argv file classifies them in
-  the export (§ Input evidence); without a classification it is
-  `commit <sha>`. A later run
-  reuses the record when its commit has those inputs
-  (`shared/conformance/verification-evidence/README.md` § Input set; a
-  `commit <sha>` record only its own commit), its test arguments (in order),
-  recording, recorder, package, interpreter and privacy are equal, and the
-  recorded files include those it would record. It runs no baseline, prints
-  no stage-time line for it, prints
-  `BASELINE-OK reused <time> (<seconds>s, workers <n>) <summary>` and judges
-  the mutants by the lines the baseline recorded. A record that differs
-  prints `NOTE baseline: not reused: <field>` first. A scratch with no
-  matching record of its own takes the newest matching record of another
-  scratch registered to the task, so an amend that changes only excluded
-  paths, under a new `<ID>-<sha7>`, runs no baseline: it copies that
-  scratch's line records with each recorded path moved to its own tree,
-  keeps the record as its own with its own `sha` and
-  `reused_from {scratch, sha}`, and prints
-  `BASELINE-OK reused from <scratch> ...`. A record whose line records do
-  not read back, or which changed during the copy, is not taken, and the
-  baseline runs. Every baseline deletes the record before it starts and
-  writes it only after it passed, so a failed, timed-out or interrupted
-  baseline leaves none. A hand edit of the export outside the edit paths is
-  not part of the key.
+- A passed baseline is kept in `<scratch>/baseline.json`. A later run whose
+  commit has the same inputs, with equal test arguments, recording, recorder,
+  testkit package, interpreter and privacy, reuses it, from this scratch or
+  another one of the task; so an amend that changes only paths outside the input
+  set runs no baseline. A reuse prints no stage-time line and `BASELINE-OK
+  reused <time> (<seconds>s, workers <n>) <summary>`, or `BASELINE-OK reused
+  from <scratch> ...`. A record that differs prints `NOTE baseline: not reused:
+  <field>` first. A failed, timed-out or interrupted baseline leaves no record.
+  A hand edit of the export outside the edit paths is not part of the key. The
+  record's fields and how another scratch's is taken are
+  `docs/development/TESTKIT_INTERNALS.md` § Baseline record.
 - Without `TEST...`, the baseline also records the lines each test executes
   in the `.py` files the mutants edit, in the pytest process and in every
   process it starts that keeps `PYTHONPATH` (a nested testkit run keeps the
   recorder). The baseline counts as recorded only when every pytest process
   of it, the xdist controller and every worker, started its recorder. Only
   the baseline records, together with each test's seconds from its setup
-  to its teardown. The tests of a mutant are then the tests that executed
-  a line it changes, ordered to reach a kill soonest under `-x`: the node
-  IDs named among its own tests first, then the others fastest first, in
-  collection order among equal times and with a test without a time last,
-  then its other items in place. The changed lines are the lines where `old` and `new`
-  differ, each widened to its innermost statement, a compound statement by
-  its header alone; a line of a compound statement in none of its children
-  (an `else:` or `finally:`, which runs no line event) also stands for the
-  first statement of its clause. A file or directory among its file-level tests narrows
+  to its teardown. The tests of a mutant are then the tests that executed a line it changes, ordered to reach a kill soonest under `-x` (`docs/development/TESTKIT_INTERNALS.md` § Choosing a mutant's tests). A file or directory among its file-level tests narrows
   to those tests; a node ID, an option and a path right after an option stay
   among them, unchanged. `<scratch>/mutants-covered.json` lists each mutant's lines,
   tests and how it is judged.
@@ -1259,10 +1210,7 @@ clamp.
   reads the source instead of executing it are not recorded, so a mutant
   only they would kill shows as `SURVIVED` or `NOT_COVERED`.
 - Each mutant prints one verdict line, preceded by its stage-time line
-  (§ Stage times; none for `NOT_COVERED`, which runs nothing). Its files are restored whether or not the run completes. Every edit and restore moves the file's modification time
-  to a later whole second than its last, so a bytecode cache, which records
-  that second and the size, never stands in for the source the run is meant
-  to see. A run that exits 0 prints `SURVIVED` with the summary.
+  (§ Stage times; none for `NOT_COVERED`, which runs nothing). Its files are restored whether or not the run completes. A run that exits 0 prints `SURVIVED` with the summary.
 - The kill rule decides a failed run. `failure`, the default: a run that
   exits 1 with a `FAILED` line prints `KILLED` with that line; on workers,
   where pytest-xdist ends a run at `-x`'s first failure as an interrupt, an

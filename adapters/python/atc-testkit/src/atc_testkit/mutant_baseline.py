@@ -12,7 +12,7 @@ import subprocess
 from . import inputs, lines, scratch, testrun
 
 BASELINE_RECORD = "baseline.json"
-# The fields of a reused baseline's key (docs/TESTKIT.md § ``atc test ID --mutants FILE``); ``files`` need only
+# The fields of a reused baseline's key (docs/development/TESTKIT_INTERNALS.md § Baseline record); ``files`` need only
 # hold the files this run records. ``inputs`` holds the input digest and excluded paths of the commit the baseline
 # ran on, so a commit with the same inputs, in any scratch of the task, reuses it.
 KEY_FIELDS = ("inputs", "tests", "lines", "files", "recorder", "testkit", "python", "private")

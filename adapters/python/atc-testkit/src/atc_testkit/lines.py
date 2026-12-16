@@ -257,7 +257,7 @@ def prepare(place: Path, tree: Path, entries: Sequence[Mapping]) -> Prepared:
 
 def pristine(place: Path, tree: Path, entries: Sequence[Mapping]) -> Prepared:
     """The recording of ``<scratch>/lines`` as it stands, with the pristine text of every edited ``.py`` file: a
-    reused baseline's (docs/TESTKIT.md § ``atc test ID --mutants FILE``)."""
+    reused baseline's (docs/development/TESTKIT_INTERNALS.md § Baseline record)."""
     root = place / DIRECTORY
     texts: dict[str, str | None] = {}
     for entry in entries:
