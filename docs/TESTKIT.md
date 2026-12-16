@@ -219,16 +219,21 @@ set) use no pool.
   link or not a directory stops the run with `WORKER_POOL_UNSUITABLE`, one
   the run cannot open or lock with `WORKER_POOL_UNAVAILABLE` (exit 9, before
   any stage).
-- Each stage takes its tokens before it starts and gives them all back when
-  it ends: the parallel stage its count, down to a floor of 2, or the whole
-  count of a flag; the serial and interactive stages one each. `atc test
-  ID` takes its pytest `-n K` (cut by the memory ceiling and the pool size
-  and rewritten when cut), one token for `-n 0`, and otherwise the default
-  count down to 2 (§ Commands), its `-n` becoming the granted count;
+- A run of stages (the integration verifier, the pre-push gate, the CI
+  runner's `--stages` on a host) takes tokens before the first stage it runs:
+  for the parallel stage its count, down to a floor of 2, or the whole
+  count of a flag; for a serial or interactive stage one. A stage that ends
+  gives back all but one token, and the next stage runs on that one, so a
+  run waits once. The last stage the run has, or one that fails, gives back
+  all; a stage whose every file a record covers (§ Input evidence) is none
+  the run has.
+- `atc test ID` takes its pytest `-n K` (cut by the memory ceiling and the
+  pool size and rewritten when cut), one token for `-n 0`, and otherwise the
+  default count down to 2 (§ Commands), its `-n` becoming the granted count;
   `atc test ID --mutants FILE` takes what `atc test ID` takes for its
-  baseline's tests, whether it runs or reuses that baseline, and holds it
-  to its end for the mutants. Static checks
-  take none. A flag
+  baseline's tests, whether it runs or reuses that baseline, and after the
+  baseline only gives tokens back: before each mutant those that neither it
+  nor a later one uses. Static checks take none. A flag
   above the pool size runs the pool size, and its line names the pool,
   `workers: 2 (flag 8, host pool: 2)`; on CI, outside the pool, only the
   memory ceiling cuts a flag.
@@ -236,9 +241,12 @@ set) use no pool.
   that moment, counting the runs granted in the last 60 seconds at their
   full size. Fewer free than its floor, it waits: it holds the pool's
   turnstile and no token until its floor is free, and no later run takes a
-  token meanwhile. It prints
+  token meanwhile. A run that holds a token never asks for more, so no two
+  runs wait for each other. It prints
   `WAIT host workers: <stage> needs <floor> (wants <n>), <free> of <size> free; <k> runs active, oldest <label> pid <pid> for <time>`
-  when it starts waiting and every 30 seconds after.
+  when it starts waiting and every 30 seconds after. The `<time>` of a run of
+  stages, here, in the `SHARED` line and in `atc doctor -v`, counts from the
+  start of its current stage, and `oldest` is the run with the longest.
 - A run granted fewer than it asked for while other runs hold tokens prints,
   before its `workers:` line,
   `SHARED host workers: <stage> got <n> of <asked> (<cut>); held by <label> pid <pid> <k> tokens for <time>[, ...]`,
@@ -268,7 +276,8 @@ set) use no pool.
   verifier), and `atc integrate` stops with it without judging the
   candidate.
 - `atc doctor -v` lists the pool's free tokens, the runs holding tokens and the
-  runs waiting (`--json`: the `worker_pool` field); it removes nothing.
+  runs waiting (`--json`: the `worker_pool` field); it removes nothing. A run
+  shows the tokens it holds now.
 - The pool's rows, the process trees that end with their holder and the recorded
   memory cost are `docs/development/TESTKIT_INTERNALS.md` § Host worker pool.
 - On Windows `atc doctor -v` reports the physical memory available and the
@@ -805,8 +814,9 @@ scans files in its own code must keep the result between its calls.
 - Records older than 14 days are deleted. A failure while reading or writing
   evidence never changes a verdict: the files run.
 
-The integration verifier, before each pytest stage of a candidate, runs only
-the files no record covers, printing `<stage>: REUSED <n> files, RUN <m> files`;
+The integration verifier runs, in each pytest stage of a candidate, only
+the files no record covers. It reads the records for every stage before the
+first one starts, printing `<stage>: REUSED <n> files, RUN <m> files` for each;
 a stage every file of which is covered does not run. After the final-state
 rows pass it records each file the stages ran whose every test passed. A
 non-Python toolchain reads no input set: it runs its stages whole after
@@ -1133,15 +1143,19 @@ the baseline runs their union, never the task's related tests. Each run is pytes
 tokens `atc test ID` takes for those tests (§ Commands, `atc test ID` step
 6: the default count, at most one worker per 8 collected tests and at
 least 2, or an `-n K` among them as a flag), also when it reuses the
-baseline, and holds them to its end. A
-wait past 900 seconds stops the command with `WORKER_WAIT_TIMEOUT` (exit
-124) before the baseline, and an interrupt during the wait stops it with
+baseline. A wait past 900 seconds stops the command with
+`WORKER_WAIT_TIMEOUT` (exit 124) before the baseline, and an interrupt during the wait stops it with
 `INTERRUPTED` (exit 130) (§ Host worker budget). Each mutant runs on
 those tokens with `-n W --dist loadgroup`, `W` being one worker per 8 node
 IDs its line record names, up to the grant, or the whole grant for
 file-level tests; a `W` of 1 runs in process. An `-n K` among a mutant's
-own tests decides its workers instead, outside the pool and its memory
-clamp.
+own tests decides its workers instead, outside the memory clamp and also
+past the grant; it counts as `K` tokens, up to the grant, and an `-n auto` or
+`-n logical` as the whole grant. The mutants no test runs come first: they use
+no token. The others run in the order of the tokens they use, the most first
+and in the file's order among equals, and before each the command gives back
+for good the tokens above that mutant's, so one large mutant of a list does
+not hold the pool for the small ones.
 
 - `ID` is checked as `atc test ID` checks it: `TASK_INVALID`. `SHA` must name
   a commit in the task's worktree (`git rev-parse --verify`): `SHA_NOT_FOUND`

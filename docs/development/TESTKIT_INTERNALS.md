@@ -26,10 +26,10 @@ The record format, its lookup and its coverage are
 a run reuses and prints is `docs/TESTKIT.md` § Input evidence. Between the
 processes of a run:
 
-- The integration verifier, before each pytest stage of a candidate,
-  collects the stage into the file `ATC_COLLECTED_FILES` names, where the
-  plugin writes the selected tests' files, and runs only the files no record
-  covers.
+- The integration verifier, before the first pytest stage of a candidate,
+  collects every stage, each into its own file that `ATC_COLLECTED_FILES`
+  names, where the plugin writes the selected tests' files. Each stage then
+  runs only the files no record covers.
 - It sets `ATC_FILE_OUTCOMES` only for the stages whose evidence it records,
   and the plugin writes each test file's outcome there. The isolated
   environment removes the caller's value (`docs/TESTKIT.md` § Isolated
@@ -77,11 +77,17 @@ What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
   and its `workers:` line. Only the locks decide who holds a token; a row nobody
   holds is stale, whatever process now has its PID, and the next run that reads
   it removes it.
+- A run that gives back part of its tokens unlocks their bytes and rewrites its
+  row: the tokens left, their memory reservation, and no log or `workers:` line
+  of the stage that ended. A stage that starts on the token a run kept sets the
+  row's grant time anew, so for 60 seconds the memory ceiling of other runs
+  counts its worker, whose memory is not yet in use.
 - On Windows every stage's process tree, a static check's included, is in a
   kill-on-close Job of the process that runs it, so the tree ends with that
   process and its tokens, and what is left of it when the stage ends ends with
   it. Elsewhere a stage's process group outlives a killed holder until it exits.
-- A pooled stage of 4 workers or more records its memory cost per worker in
+- A pooled stage of 4 workers or more, the baseline of a mutant run included and
+  its mutants not, records its memory cost per worker in
   `~/.atc/run/memory/<project>.json`, `<project>` being the `[project]` name of
   the tested tree's `pyproject.toml`, else its directory name: on Windows the
   Job's committed peak (`PeakJobMemoryUsed`) divided by its workers, elsewhere

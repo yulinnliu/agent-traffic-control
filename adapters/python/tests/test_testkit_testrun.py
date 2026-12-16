@@ -603,8 +603,8 @@ def test_with_lines_each_mutant_runs_only_the_tests_that_ran_its_lines_also_in_c
     lines = mutant_lines(run)
     assert run.returncode == 1, run.stdout + run.stderr
     assert lines[0].startswith("BASELINE-OK 3 passed")
-    assert lines[1].startswith("KILLED   K value -> FAILED tests/test_value.py::test_value")
-    assert lines[2] == "NOT_COVERED U unused -> no baseline test runs src/fixture_pkg/__init__.py:6"
+    assert lines[1] == "NOT_COVERED U unused -> no baseline test runs src/fixture_pkg/__init__.py:6"
+    assert lines[2].startswith("KILLED   K value -> FAILED tests/test_value.py::test_value")
     assert lines[3].startswith("KILLED   C child -> FAILED tests/test_child.py::test_child")
     assert lines[4].startswith("SURVIVED S value -> 1 passed in ")
     assert lines[-1] == "done: 4 mutants, 2 survived U unused S value"  # the survivor ran its one narrowed test
@@ -775,7 +775,7 @@ def test_a_run_on_the_same_key_reuses_the_baseline_and_judges_alike(lines_export
                         r"3 passed.*", shown[0]), second.stdout
     assert [line.split()[1] for line in elapsed_lines(second.stdout)] == ["mutant:K"]
     # a reused baseline still takes the grant its tests ask for: the mutants run on it
-    assert shown[1] == mutant_lines(first)[1] and re.search(r"^workers: \d+", second.stdout, re.MULTILINE)
+    assert shown[1] == mutant_lines(first)[2] and re.search(r"^workers: \d+", second.stdout, re.MULTILINE)
     assert json.loads(covered)[0] == json.loads(
         (lines_export.place / "mutants-covered.json").read_text(encoding="utf-8"))[0]
 
@@ -793,7 +793,7 @@ def test_a_mutant_with_more_tests_than_one_worker_takes_runs_on_workers_of_the_h
     shown = elapsed_lines(run.stdout)
     # nine tests ran the edited line: two workers of the grant the baseline took, with no wait for tokens between
     assert re.fullmatch(r"ELAPSED mutant:K value \d+\.\d+s workers 2 KILLED", shown[1]), shown
-    assert mutant_lines(run)[1].startswith("KILLED   K value -> FAILED tests/test_value.py::test_value[")
+    assert mutant_lines(run)[2].startswith("KILLED   K value -> FAILED tests/test_value.py::test_value[")
     assert list((lines_export.place / "lines" / "data").glob(f"{lines.DURATIONS}*"))
 
 
@@ -804,11 +804,81 @@ def test_a_mutant_with_more_tests_than_one_worker_takes_runs_on_workers_of_the_h
     ([f"t.py::test_{n}" for n in range(40)], lines.BY_LINES, 3, 3),
     ([f"t.py::test_{n}" for n in range(40)], lines.BY_LINES, 1, 1),
     (["tests/test_a.py", "tests/test_b.py"], lines.FALLBACK, 4, 4),
-    ([*(f"t.py::test_{n}" for n in range(40)), "-n", "3"], lines.BY_LINES, 6, 1),
+    ([*(f"t.py::test_{n}" for n in range(40)), "-n", "3"], lines.BY_LINES, 6, 3),
+    (["t.py::test_0", "-n", "9"], lines.BY_LINES, 6, 6),
+    (["t.py::test_0", "-n", "0"], lines.BY_LINES, 6, 1),
+    (["t.py::test_0", "-n", "auto"], lines.BY_LINES, 6, 6),
 ])
 def test_a_mutant_takes_one_worker_per_eight_named_tests_within_the_grant(tests: list[str], kind: str, granted: int,
                                                                           count: int) -> None:
     assert mutant_run.mutant_workers(tests, lines.Choice(kind, tests), granted) == count
+
+
+@pytest.mark.unit
+def test_the_mutants_are_judged_by_the_tokens_they_use_the_most_first() -> None:
+    entries = [{"label": label} for label in ("one", "none", "five", "other one", "files")]
+    choices = {"one": lines.Choice(lines.BY_LINES, ["t.py::a"]), "none": lines.Choice(lines.UNCOVERED, []),
+               "five": lines.Choice(lines.BY_LINES, [f"t.py::test_{n}" for n in range(40)]),
+               "other one": lines.Choice(lines.BY_LINES, ["t.py::b"]),
+               "files": lines.Choice(lines.FALLBACK, ["tests"])}
+    order = mutant_run.judging_order(entries, choices, ["tests"], 6, True)
+    assert [(mutant["label"], count) for mutant, count in order] == [
+        ("none", 0), ("files", 6), ("five", 5), ("one", 1), ("other one", 1)]
+    assert mutant_run.judging_order(entries[:2], {}, ["tests"], 6, True) == [(entries[0], 6), (entries[1], 6)]
+    assert [count for _, count in mutant_run.judging_order(entries, choices, ["tests"], 6, False)] == [0, 1, 1, 1, 1]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("reused", [False, True])
+def test_a_mutant_run_gives_back_what_no_later_mutant_uses(lines_export: Export, tmp_path: Path, reused: bool,
+                                                           monkeypatch: pytest.MonkeyPatch,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    """Each pytest run sees the tokens the command holds then; the small mutant stands first in the file."""
+    tests = lines_export.place / "tree/tests"
+    (tests / "test_value.py").write_text(
+        "import pytest\nimport fixture_pkg\n\n\n@pytest.mark.parametrize('case', range(9))\n"
+        "def test_value(case):\n    assert fixture_pkg.value() == 1\n", encoding="utf-8")
+    (tests / "test_other.py").write_text(
+        "import pytest\n\n\n@pytest.mark.parametrize('case', range(20))\ndef test_other(case):\n    pass\n",
+        encoding="utf-8")
+    pool = tmp_path / "pool"
+    monkeypatch.setenv(workers.POOL_DIRECTORY, str(pool))
+    monkeypatch.setattr(stages, "host_config", lambda: tmp_path / "config.toml")
+    monkeypatch.setattr(stages, "most_host_workers", lambda: 8)
+    (tmp_path / "config.toml").write_text("test_worker_pool = 8\n", encoding="utf-8")
+    value, unused, child, _ = BY_LINES
+    entries = [child, unused, value]
+    listing = tmp_path / "mutants.json"
+    listing.write_text(json.dumps(entries), encoding="utf-8")
+
+    def run() -> int:
+        with monkeypatch.context() as entered:
+            entered.chdir(tmp_path)
+            return mutant_run.run([lines_export.place.name, lines_export.sha, str(lines_export.worktree),
+                                   str(listing), "--task", TASK, "--python", sys.executable, "--lines", "--tests",
+                                   "tests"], dict(os.environ))
+
+    if reused:
+        assert run() == 1
+        capsys.readouterr()
+    held: list[tuple[int, int]] = []
+    recorded: list[int] = []
+    execute = mutant_run.execute
+
+    def watched(*args, **options):
+        held.append((sum(row.tokens for row in workers.holders(pool)), testrun.run_workers(args[3])))
+        return execute(*args, **options)
+
+    monkeypatch.setattr(mutant_run, "execute", watched)
+    monkeypatch.setattr(workers.Budget, "record_stage", lambda self, count: recorded.append(count))
+    code, out = run(), capsys.readouterr().out
+    assert code == 1, out
+    # 30 tests ask for 4 workers: the baseline's, then 2 for the nine tests of `value`, then 1
+    assert held == [*([] if reused else [(4, 4)]), (2, 2), (1, 1)], out
+    assert recorded == ([] if reused else [4])  # a mutant's memory is not the cost of a worker of the grant
+    verdicts = [line.split()[:2] for line in mutant_lines(out) if line.startswith(("KILLED", "NOT_COVERED"))]
+    assert verdicts == [["NOT_COVERED", "U"], ["KILLED", "K"], ["KILLED", "C"]]
+    assert workers.holders(pool) == []
 
 
 @pytest.mark.integration
@@ -886,7 +956,7 @@ def test_a_lent_record_that_does_not_read_back_is_cleared_before_the_baseline(li
     run = borrower.run(tmp_path, BY_LINES, "--lines")
     shown = mutant_lines(run)
     assert shown[0].startswith("BASELINE-OK 3 passed") and lines.NOT_RECORDED not in run.stdout, run.stdout
-    assert shown[2] == "NOT_COVERED U unused -> no baseline test runs src/fixture_pkg/__init__.py:6", run.stdout
+    assert shown[1] == "NOT_COVERED U unused -> no baseline test runs src/fixture_pkg/__init__.py:6", run.stdout
 
 
 @pytest.mark.unit

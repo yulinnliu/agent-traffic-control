@@ -278,6 +278,26 @@ def test_a_killed_holder_gives_its_tokens_back(tmp_path: Path, pool_dir: Path) -
 
 
 @pytest.mark.integration
+def test_a_run_killed_on_the_token_it_kept_gives_that_back_too(tmp_path: Path, pool_dir: Path) -> None:
+    script = tmp_path / "keeper.py"
+    script.write_text("import sys, time\nfrom pathlib import Path\nfrom atc_testkit import workers\n"
+                      "budget = workers.Budget(workers.Pool(Path(sys.argv[1]), 4), label='keeper')\n"
+                      "budget.release(budget.acquire('parallel', 4, 4), keep=1)\n"
+                      "print('KEPT', flush=True)\ntime.sleep(120)\n", encoding="utf-8")
+    keeper = subprocess.Popen([sys.executable, str(script), str(pool_dir)], stdout=subprocess.PIPE, text=True)
+    pool = workers.Pool(pool_dir, 4)
+    try:
+        assert keeper.stdout.readline().startswith("KEPT")
+        assert pool.free() == 3 and [(row.label, row.tokens) for row in pool.status().runs] == [("keeper", 1)]
+    finally:
+        keeper.kill()
+        keeper.wait()
+    budget = workers.Budget(pool, label="after", max_wait=SETTLE)  # a killed launcher's child ends a moment later
+    budget.release(budget.acquire("parallel", 4, 4))
+    assert budget.pool.status(budget.row.path).runs == ()
+
+
+@pytest.mark.integration
 def test_a_row_nobody_holds_is_stale_whatever_its_pid(pool_dir: Path) -> None:
     pool = workers.Pool(pool_dir, 2)
     stale = pool_dir / workers.ROWS / f"{os.getpid()}-deadbeef.json"
@@ -358,6 +378,123 @@ def test_the_stages_take_tokens_per_stage_and_nest_their_children(tmp_path: Path
     assert [(name, free) for name, free, _ in seen] == [("parallel", 2), ("serial", 5), ("interactive", 5)]
     assert {held for _, _, held in seen} == {budget.held_id()}
     assert budget.pool.free() == 6
+
+
+STAGES = [Stage("parallel", "a"), Stage("serial", "b"), Stage("interactive", "c")]
+
+
+def pooled_stages(tmp_path: Path, budget: workers.Budget, run, **options) -> stages.Outcome:
+    """The three stages on ``budget``, the parallel one asking for 4 workers."""
+    return stages.run_stages(["runner"], [], cwd=tmp_path, stage_list=STAGES, env_for=lambda stage: {},
+                             options_for=lambda stage: (), log_for=lambda stage: tmp_path / stage.name,
+                             workers=stages.Workers(4, "default"), run=run, budget=budget, **options)
+
+
+@pytest.mark.integration
+def test_a_run_waits_once_though_another_takes_every_token_its_parallel_stage_gives_back(tmp_path: Path,
+                                                                                         pool_dir: Path) -> None:
+    """The later stages run on the token the run kept while a run queued behind it holds all the others."""
+    budget = workers.Budget(workers.Pool(pool_dir, 4), label="stages", max_wait=SETTLE)
+    script = tmp_path / "next.py"
+    script.write_text("import sys, time\nfrom pathlib import Path\nfrom atc_testkit import workers\n"
+                      "budget = workers.Budget(workers.Pool(Path(sys.argv[1]), 4), label='next', max_wait=20)\n"
+                      "print('HELD', budget.acquire('parallel', 4, 3).count, flush=True)\ntime.sleep(120)\n",
+                      encoding="utf-8")
+    queued: list[subprocess.Popen] = []
+    seen: list[tuple[str, int, workers.Row]] = []
+
+    def fake(command, *, cwd, env, log, private=False) -> int:
+        if log.name == "parallel":
+            queued.append(subprocess.Popen([sys.executable, str(script), str(pool_dir)], stdout=subprocess.PIPE,
+                                           text=True))
+            assert queued[0].stdout.readline().startswith("WAIT host workers: parallel needs 3 ")
+        elif log.name == "serial":
+            assert queued[0].stdout.readline().startswith("HELD 3")
+        seen.append((log.name, budget.pool.free(), workers._read_row(budget.row.path)))
+        return 0
+
+    try:
+        assert pooled_stages(tmp_path, budget, fake).token is None
+        assert [(name, free, row.stage, row.tokens) for name, free, row in seen] == [
+            ("parallel", 0, "parallel", 4), ("serial", 0, "serial", 1), ("interactive", 0, "interactive", 1)]
+        assert budget.waited == 0 and budget.pool.free() == 1
+    finally:
+        for process in queued:
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.integration
+def test_the_row_of_a_run_on_its_kept_token_shows_that_token_and_its_stage(tmp_path: Path, pool_dir: Path) -> None:
+    budget = workers.Budget(workers.Pool(pool_dir, 6), label="stages", per_worker=GIB)
+    rows: dict[str, workers.Row] = {}
+
+    def fake(command, *, cwd, env, log, private=False) -> int:
+        rows[log.name] = workers._read_row(budget.row.path)
+        time.sleep(0.05)
+        return 0
+
+    assert pooled_stages(tmp_path, budget, fake).token is None
+    parallel, serial = rows["parallel"], rows["serial"]
+    assert (parallel.tokens, parallel.reserved) == (4, 4 * GIB) and parallel.limit.startswith("workers: 4 of 6")
+    assert (serial.tokens, serial.want, serial.reserved, serial.limit) == (1, 1, GIB, "")
+    assert serial.log == str(tmp_path / "serial")
+    # the kept token counts as newly granted: the memory of the stage it starts is not in use yet
+    assert parallel.granted_at < serial.granted_at < rows["interactive"].granted_at
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("reused", "free"), [
+    ({"serial", "interactive"}, [("run", "parallel", 2), ("REUSED", "serial", 6), ("REUSED", "interactive", 6)]),
+    ({"serial"}, [("run", "parallel", 2), ("REUSED", "serial", 5), ("run", "interactive", 5)]),
+    ({"interactive"}, [("run", "parallel", 2), ("run", "serial", 5), ("REUSED", "interactive", 6)]),
+    ({"parallel"}, [("REUSED", "parallel", 6), ("run", "serial", 5), ("run", "interactive", 5)]),
+])
+def test_a_run_keeps_a_token_only_for_a_later_stage_it_runs(tmp_path: Path, pool_dir: Path, reused: set[str],
+                                                            free: list[tuple[str, str, int]]) -> None:
+    budget = workers.Budget(workers.Pool(pool_dir, 6), label="stages")
+    seen: list[tuple[str, str, int]] = []
+    asked: list[str] = []
+
+    class Clock:
+        def stage(self, name, seconds, count, result, **options) -> None:
+            if result == "REUSED":
+                seen.append((result, name, budget.pool.free()))
+
+    def fake(command, *, cwd, env, log, private=False) -> int:
+        assert asked == ["parallel", "serial", "interactive"]
+        seen.append(("run", log.name, budget.pool.free()))
+        return 0
+
+    def paths_for(stage: Stage) -> list[str] | None:
+        asked.append(stage.name)
+        return None if stage.name in reused else []
+
+    assert pooled_stages(tmp_path, budget, fake, clock=Clock(), paths_for=paths_for).token is None
+    assert seen == free and budget.pool.free() == 6
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("last", ["parallel", "serial"])
+@pytest.mark.parametrize("ending", [1, stages.stall.Stalled, KeyboardInterrupt])
+def test_a_stage_that_fails_stalls_or_is_interrupted_leaves_no_token(tmp_path: Path, pool_dir: Path, last: str,
+                                                                     ending) -> None:
+    budget = workers.Budget(workers.Pool(pool_dir, 6), label="stages")
+
+    def fake(command, *, cwd, env, log, private=False) -> int:
+        if log.name != last:
+            return 0
+        if ending == 1:
+            return 1
+        raise ending.__new__(ending)
+
+    if ending is KeyboardInterrupt:
+        with pytest.raises(KeyboardInterrupt):
+            pooled_stages(tmp_path, budget, fake)
+    else:
+        outcome = pooled_stages(tmp_path, budget, fake)
+        assert outcome.stage.name == last and outcome.token in (stages.TESTS_FAILED, stages.STALL)
+    assert budget.pool.free() == 6 and budget.pool.status().runs == ()
 
 
 @pytest.mark.integration
@@ -557,6 +694,20 @@ def test_a_pooled_stage_records_its_peak_per_worker_from_four_workers(monkeypatc
         budget.release(budget.acquire("parallel", count, count))
     assert json.loads((pool_dir / workers.MEMORY / "calibrated.json").read_text(encoding="utf-8")) == \
         {"per_worker": [recorded * workers.MIB]}
+
+
+@pytest.mark.unit
+def test_a_partial_release_records_the_stage_on_the_whole_grant_and_an_unrecorded_one_nothing(
+        monkeypatch: pytest.MonkeyPatch, pool_dir: Path) -> None:
+    monkeypatch.setattr(workers, "take_peak", lambda: 6 * 150 * workers.MIB)
+    monkeypatch.setattr(workers, "PEAK_IS_TREE", True)
+    budget = workers.Budget(workers.Pool(pool_dir, 6), label="calibrate", memory_key="calibrated")
+    left = budget.release(budget.acquire("parallel", 6, 6), keep=5)
+    assert left.count == len(left.tokens) == 5 and budget.pool.free() == 1
+    assert budget.release(left, keep=5, record=False) == left
+    assert budget.release(left, record=False).tokens == () and budget.pool.free() == 6
+    assert json.loads((pool_dir / workers.MEMORY / "calibrated.json").read_text(encoding="utf-8")) == \
+        {"per_worker": [150 * workers.MIB]}
 
 
 @pytest.mark.unit

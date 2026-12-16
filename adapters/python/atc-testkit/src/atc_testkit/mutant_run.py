@@ -207,15 +207,21 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
     """``<scratch> <sha> <worktree> <mutants.json> --python <py> --tests <path>...``.
 
     The command holds the scratch's mutants lock from before the pristine check to its end, the baseline's host
-    worker tokens for the baseline and one token from then to its end (docs/TESTKIT.md § Host worker budget).
+    worker tokens for the baseline, and then what the mutants still to run can use (docs/TESTKIT.md § Host worker
+    budget).
     """
-    held: list[tuple[host_workers.Budget, host_workers.Grant]] = []
     with contextlib.ExitStack() as stack:
-        try:
-            return _run(build_parser().parse_args(argv), os.environ if environ is None else environ, held, stack)
-        finally:
-            for budget, grant in held:
-                budget.release(grant)
+        return _run(build_parser().parse_args(argv), os.environ if environ is None else environ, stack)
+
+
+@dataclass
+class _Tokens:
+    """The host worker tokens of one mutant run, which only ever shrink after the baseline."""
+    budget: host_workers.Budget
+    grant: host_workers.Grant
+
+    def keep(self, count: int) -> None:
+        self.grant = self.budget.release(self.grant, keep=count, record=False)
 
 
 def failed_tests(result: testrun.Result) -> list[str]:
@@ -349,15 +355,17 @@ def _baseline(runs: _Runs, stored: Mapping | None, arguments: list[str],
     return summary
 
 
-def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], granted: int, xdist: bool) -> int:
-    """Apply, run and restore each mutant, then check every touched file against its object; the exit code."""
+def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], plan: Sequence[tuple[dict, int]],
+           tokens: _Tokens) -> int:
+    """Apply, run and restore each mutant of ``plan``, giving back before each the tokens that neither it nor a later
+    one uses, then check every touched file against its object; the exit code."""
     session = runs.session
     args, place, tree, entries = session.args, session.place, session.tree, session.entries
     touched: set[str] = set()
     survivors: list[str] = []
     aborted = finished = 0
     try:
-        for mutant in entries:
+        for mutant, count in plan:
             originals: dict[Path, bytes] = {}
             try:
                 choice = choices.get(mutant["label"])
@@ -366,6 +374,7 @@ def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], granted: int, xdist
                     finished += 1
                     survivors.append(mutant["label"])
                     continue
+                tokens.keep(count)
                 if choice is not None and choice.note:
                     print(f"NOTE {mutant['label']}: {choice.note}; judged by its file-level tests", flush=True)
                 with (place / testrun.TOUCHED).open("a", encoding="utf-8") as listing:
@@ -376,9 +385,10 @@ def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], granted: int, xdist
                     raise Refusal("MUTANT_INVALID", f"{mutant['label']}: kill_rule {rule!r} is not "
                                                     f"{KILL_FAILURE} or {KILL_ASSERTION}")
                 tests = choice.tests if choice is not None else mutant.get("tests") or args.tests
-                count = mutant_workers(tests, choice, granted) if xdist else 1
+                own = testrun.worker_option(tests) is not None
+                options = ["-n", str(count), "--dist", "loadgroup"] if count > 1 and not own else ()
                 verdict, summary = runs.attempt(mutant["label"], tests, rule, f"{MUTANT_STAGE}{mutant['label']}",
-                                                options=["-n", str(count), "--dist", "loadgroup"] if count > 1 else ())
+                                                options=options)
                 print(f"{verdict:<8} {mutant['label']} -> {summary}", flush=True)
                 finished += 1
                 if verdict == SURVIVED:
@@ -411,7 +421,7 @@ def _judge(runs: _Runs, choices: Mapping[str, lines.Choice], granted: int, xdist
 
 
 def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
-         held: list[tuple[host_workers.Budget, host_workers.Grant]], stack: contextlib.ExitStack) -> int:
+         stack: contextlib.ExitStack) -> int:
     session = _prepare(args, environ, stack)
     tree_entries = mutant_baseline.commit_tree(session.worktree, session.commit)
     key = mutant_baseline.record_key(session.commit, session.tests, bool(args.lines), session.recording,
@@ -424,7 +434,8 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
     if stored is None:
         stored, recording = mutant_baseline.renew(session.root, session.place, session.tree, args.task, key,
                                                   session.commit, session.entries, recording, tree_entries)
-    # One grant, sized for the baseline's tests, serves the baseline and every mutant: a mutant's tests are among them.
+    # One grant, sized for the baseline's tests, serves the baseline and, shrinking, every mutant: a mutant's tests are
+    # among them.
     sizing = testrun.size_workers(session.tests, session.python, session.tree, session.place, session.child,
                                   session.private, environ, budget)
     try:
@@ -432,7 +443,8 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
     except KeyboardInterrupt:
         print(testrun.QUEUE_INTERRUPTED, flush=True)
         return testrun.INTERRUPTED_EXIT
-    held.append((budget, grant))
+    tokens = _Tokens(budget, grant)
+    stack.callback(tokens.keep, 0)
     if budget.active:
         environ[host_workers.HELD] = budget.held_id()
     runs = _Runs(session)
@@ -444,9 +456,13 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
         print(workers_line, flush=True)
         budget.annotate(limit=workers_line)
     summary = _baseline(runs, stored, arguments, recording)
+    if stored is None:
+        budget.record_stage(grant.count)
     if summary is None:
         return 1
     choices = _choices(session.entries, args.tests, session.tree, session.place, recording)
+    plan = judging_order(session.entries, choices, args.tests, grant.count, sizing.xdist)
+    tokens.keep(max(count for _, count in plan))
     if stored is None:
         classified = mutant_baseline.classified_inputs(session.tree, session.worktree, session.commit, tree_entries,
                                                        args.verifier_argv, session.child)
@@ -454,15 +470,30 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
             **key, "inputs": classified or key["inputs"], "sha": session.commit, "recorded": bool(choices),
             "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "summary": summary,
             "seconds": round(runs.seconds, 1), "workers": testrun.run_workers(arguments)})
-    return _judge(runs, choices, grant.count, sizing.xdist)
+    return _judge(runs, choices, plan, tokens)
+
+
+def judging_order(entries: Sequence[dict], choices: Mapping[str, lines.Choice], tests: Sequence[str], granted: int,
+                  xdist: bool) -> list[tuple[dict, int]]:
+    """Each mutant with the tokens it uses (``mutant_workers``): those no test runs first, with 0, then the most
+    first, so the tokens a mutant does not use are used by none after it; in the file's order among equals."""
+    def count(mutant: Mapping) -> int:
+        choice = choices.get(mutant["label"])
+        if choice is not None and choice.kind == lines.UNCOVERED:
+            return 0
+        own = choice.tests if choice is not None else mutant.get("tests") or tests
+        return mutant_workers(own, choice, granted) if xdist else 1
+
+    return sorted(((mutant, count(mutant)) for mutant in entries), key=lambda item: (item[1] > 0, -item[1]))
 
 
 def mutant_workers(tests: Sequence[str], choice: lines.Choice | None, granted: int) -> int:
-    """The workers a mutant runs on, within the command's grant: one per ``stages.ITEMS_PER_WORKER`` tests its line
-    record names, the whole grant for file-level tests; 1 runs in process, as does a mutant whose own tests carry
-    ``-n``, which then decides its workers."""
-    if testrun.worker_option(tests) is not None:
-        return 1
+    """The tokens a mutant uses, within the command's grant: one per ``stages.ITEMS_PER_WORKER`` tests its line record
+    names, the whole grant for file-level tests, the count of an ``-n`` among its own tests (the whole grant for one
+    that is no number). It runs on that many workers, 1 in process, unless its own ``-n`` decides them."""
+    option = testrun.worker_option(tests)
+    if option is not None:
+        return max(1, min(granted, int(option[2]) if option[2].isdigit() else granted))
     if choice is not None and choice.kind == lines.BY_LINES:
         named = sum(1 for test in tests if "::" in test and not test.startswith("-"))
         return max(1, min(granted, -(-named // stages.ITEMS_PER_WORKER)))

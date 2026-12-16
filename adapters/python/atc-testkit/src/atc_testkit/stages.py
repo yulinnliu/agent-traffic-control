@@ -565,42 +565,46 @@ def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, 
 
     ``workers`` is the caller's resolved count, an explicit integer, or ``None`` for ``resolve_workers()``; the
     parallel stage prints it before it starts and writes it into its log's header. ``toolchain`` builds each
-    command, the Python one by default. ``budget`` takes each stage's tokens from the host pool before it starts and
-    gives them back when it ends: the parallel stage's count, down to ``Workers.floor()``; one for every other
-    stage. ``WaitTimeout`` passes through. ``count`` (``collected_items``) collects a pooled parallel stage of the
-    Python toolchain first, so a default count asks for no more than ``Workers.capped`` allows. ``clock`` reports each
-    stage's elapsed time from its tokens held to its end (docs/TESTKIT.md § Stage times). ``paths_for`` gives a
-    stage's own paths in place of ``paths``; ``None`` skips the stage as passed, its tests reused
-    (docs/TESTKIT.md § Input evidence).
+    command, the Python one by default. ``budget`` takes tokens from the host pool before the first stage that runs:
+    the parallel stage's count, down to ``Workers.floor()``; one for every other stage. A stage that ends gives back
+    all but one token, which the next stage runs on; the last stage that runs, or one that fails, gives back all. So
+    a run never waits while it holds a token. ``WaitTimeout`` passes through. ``count`` (``collected_items``)
+    collects a pooled parallel stage of the Python toolchain first, so a default count asks for no more than
+    ``Workers.capped`` allows. ``clock`` reports each stage's elapsed time from its tokens held to its end
+    (docs/TESTKIT.md § Stage times). ``paths_for`` gives a stage's own paths in place of ``paths``, asked for every
+    stage before the first one starts; ``None`` skips the stage as passed, its tests reused (docs/TESTKIT.md § Input
+    evidence).
     """
     toolchain = toolchains.resolve() if toolchain is None else toolchain
     if not isinstance(workers, Workers):
         workers = resolve_workers(workers)
     budget = host_workers.Budget(None, label="") if budget is None else budget
+    plan = [(stage, paths if paths_for is None else paths_for(stage)) for stage in stage_list]
     collected = False
-    for stage in stage_list:
-        own = paths if paths_for is None else paths_for(stage)
-        if own is None:
-            collected = True
-            if clock is not None:
-                clock.stage(stage.name, 0.0, 0, elapsed.REUSED, summary="")
-            continue
-        log = log_for(stage)
-        parallel = stage.name == PARALLEL.name
-        wanted = workers
-        if (parallel and count is not None and budget.active and workers.source == SOURCE_DEFAULT
-                and toolchain.name == "python"):
-            command = toolchain.stage_command(runner, stage, None, [*options_for(stage), "--collect-only"], own)
-            wanted = workers.capped(count(command, cwd, env_for(stage)))
-        grant = budget.acquire(stage.name, wanted.count if parallel else 1, wanted.floor() if parallel else 1)
-        stalled = None
-        try:
+    grant = None
+    try:
+        for index, (stage, own) in enumerate(plan):
+            if own is None:
+                collected = True
+                if clock is not None:
+                    clock.stage(stage.name, 0.0, 0, elapsed.REUSED, summary="")
+                continue
+            log = log_for(stage)
+            parallel = stage.name == PARALLEL.name
+            wanted = workers
+            if (parallel and count is not None and budget.active and workers.source == SOURCE_DEFAULT
+                    and toolchain.name == "python"):
+                command = toolchain.stage_command(runner, stage, None, [*options_for(stage), "--collect-only"], own)
+                wanted = workers.capped(count(command, cwd, env_for(stage)))
+            if grant is None:
+                grant = budget.acquire(stage.name, wanted.count if parallel else 1,
+                                       wanted.floor() if parallel else 1)
             env = dict(env_for(stage))
             env[stall.STAGE_NAME] = stage.name
             if budget.active:
                 env[host_workers.HELD] = budget.held_id()
             granted = wanted.granted(grant)
-            budget.annotate(log=str(log))
+            budget.annotate(stage=stage.name, granted_at=time.time(), log=str(log))
             print(f"{stage.name}: log {log}", flush=True)
             if parallel:
                 shared = grant.shared_line(stage.name, wanted.count)
@@ -611,7 +615,7 @@ def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, 
                 print(granted.line(), slack_line(env), sep="\n", flush=True)
             options = [*options_for(stage), *stall_options(toolchain, stall.seconds(env))]
             command = toolchain.stage_command(runner, stage, stage_workers(stage, granted.count), options, own)
-            started = time.monotonic()
+            started, stalled = time.monotonic(), None
             try:
                 code = run(command, cwd=cwd, env=env, log=log, private=private_desktop(stage))
             except stall.Stalled as stop:
@@ -619,13 +623,20 @@ def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, 
             if clock is not None:
                 clock.stage(stage.name, time.monotonic() - started, granted.count if parallel else 1,
                             STALL if stalled else stage_result(code, toolchain.no_tests_exit), log=log)
-        finally:
+            if stalled is not None:
+                return Outcome(STALL, stage, stall.EXIT, log, stalled)
+            if code not in (0, toolchain.no_tests_exit):
+                return Outcome(TESTS_FAILED, stage, code, log)
+            collected = collected or code == 0
+            following = next((later for later, left in plan[index + 1:] if left is not None), None)
+            if following is None or following.name == PARALLEL.name:
+                budget.release(grant)
+                grant = None
+            else:
+                grant = budget.release(grant, keep=1)
+    finally:
+        if grant is not None:
             budget.release(grant)
-        if stalled is not None:
-            return Outcome(STALL, stage, stall.EXIT, log, stalled)
-        if code not in (0, toolchain.no_tests_exit):
-            return Outcome(TESTS_FAILED, stage, code, log)
-        collected = collected or code == 0
     if not collected:
         return Outcome(NO_TESTS_COLLECTED, code=toolchain.no_tests_exit)
     return Outcome()

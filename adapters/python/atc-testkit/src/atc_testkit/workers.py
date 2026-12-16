@@ -11,7 +11,7 @@ import atexit
 import errno
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 import sys
 import threading
@@ -528,7 +528,7 @@ class Budget:
         return memory_cap(available - ramping, self.per_worker), available - ramping
 
     def annotate(self, **values) -> None:
-        """Add ``log`` or ``limit`` to this run's ledger row, for ``atc doctor -v``."""
+        """Write ``values`` to this run's ledger row, for ``atc doctor -v`` and the other runs."""
         if self.row is not None:
             self.row.update(**values)
 
@@ -591,16 +591,24 @@ class Budget:
             if turnstile:
                 pool.give([0])
 
-    def release(self, grant: Grant) -> None:
-        if self.pool is not None and grant.tokens:
-            self.pool.give(grant.tokens)
+    def release(self, grant: Grant, keep: int = 0, record: bool = True) -> Grant:
+        """Give back all but ``keep`` of the grant's tokens, for good; the grant that is left. ``record`` is for a
+        stage that just ended on the whole grant (``record_stage``)."""
+        if self.pool is None or not grant.tokens:
+            return grant
+        kept = grant.tokens[:keep]
+        if len(kept) < len(grant.tokens):
+            self.pool.give(grant.tokens[len(kept):])
             if self.row is not None:
-                self.row.update(tokens=[], reserved=0, log="", limit="")
-            self._record(grant.count)
+                self.row.update(tokens=list(kept), want=len(kept), floor=len(kept),
+                                reserved=len(kept) * self.per_worker, log="", limit="")
+        if record:
+            self.record_stage(grant.count)
+        return replace(grant, count=len(kept), tokens=kept)
 
-    def _record(self, count: int) -> None:
-        """Record the per-worker memory of the stage that just ended, when it ran at least
-        ``RECORD_LEAST_WORKERS`` workers so the fixed cost of its main process stays small beside them."""
+    def record_stage(self, count: int) -> None:
+        """Record the per-worker memory of the stage that just ended on ``count`` workers, when there were at least
+        ``RECORD_LEAST_WORKERS`` so the fixed cost of its main process stays small beside them."""
         peak = take_peak()
         if self.memory_key is None or peak is None or count < RECORD_LEAST_WORKERS:
             return
