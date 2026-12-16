@@ -1,0 +1,22 @@
+task_id: ATC-0107
+title: 'Clearer module boundaries: integrate, import cycles, mutants, testkit docs'
+repository: yulinnliu/agent-traffic-control
+base_sha: 7466996dc712a074d8da0346f56f6b288da0920d
+scope: 'Restructure four places of ATC for readability and cheaper later changes, with no change to any command, option, output line, exit code, file format, refusal or order of checks. A design step comes first, committed as `docs/design/<ID>.md`; the implementation follows as later steps of this task, after review and the Owner''s word. The four places, as measured on `main` at 7466996: 1. `adapters/python/atc-testkit/src/atc_testkit/testrun.py` (1,371 lines): `_mutants` (202 lines) holds argument parsing, baseline reuse, the worker grant, the runs and the restore check; `run` has 143 lines. 2. Circular imports under `adapters/python/src/atc_cli/scripts/`, kept working by imports inside functions: `managed_worktree` -> `validate_workspace` -> `git_integrate` -> `managed_worktree`, and `task_records` <-> `close_out`. The design maps the real dependencies, confirms which cycles exist and gives the direction modules may import in. 3. `adapters/python/src/atc_cli/scripts/git_integrate.py`
+  (2,127 lines): the verifier process tree and log, evidence and candidate records, carry-over, resolution of the target, the integration itself and the rendering are one file, and `integrate` (190 lines) mixes the checks, the update of `main` and the ledger. The order of checks around the update of `main` and the recovery behaviour are the safety boundary and stay as they are. 4. `docs/TESTKIT.md` (about 13,400 words): usage and internals are mixed. The design decides which sections move to `docs/development/TESTKIT_INTERNALS.md`, and what a reader who runs a command still finds in `docs/TESTKIT.md`. No rule or stated behaviour is lost or reworded in meaning. The design gives: the target modules, with each one''s responsibility and public names; where each existing function goes; the allowed import direction and whether a check should hold it; the order of steps, each small enough to review and to integrate alone, with the tests that show its behaviour is unchanged; which tests patch or
+  import moved names and what happens to them; the citations of `docs/TESTKIT.md` sections that must be repointed; the effect on the published `atc_testkit` package and the vendored copies in the projects. It may conclude that one of the four is not worth changing, with the reason. It looks for the least new mechanism. Out of scope: `shell_words.py` and `write_targets.py`; `shared/governance/` and `shared/skills/` text, except a citation that a moved section breaks; any behaviour change or bug fix found on the way (report it instead); a release or version bump.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 7466996dc712a074d8da0346f56f6b288da0920d
+branch: claude+ATC-0107
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-16: 「開，設計用 Fable」, on the coordinator''s proposal to open one task for the four places above: Fable produces the design only, then, after review and the Owner''s consent, Opus implements in steps (mutants flow, import cycles, integrate module) and Sonnet moves the documentation.'
+- 'Owner 2026-12-16: 「保留，送審」: the design at 0e4c484 goes to review with its step 8, the move of about 750 words from docs/TESTKIT.md to docs/development/TESTKIT_INTERNALS.md, kept.'
+- 'Owner 2026-12-16: 「開始實作」: the design at 90423ea (review PASS), in four stages, each reviewed before the next: steps 1-2, 3-4 and 5-7 by Opus writers, step 8 by a Sonnet writer; one integration at the end of the task.'
