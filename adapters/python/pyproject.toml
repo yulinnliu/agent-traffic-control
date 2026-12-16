@@ -115,3 +115,8 @@ name = "atc_testkit imports no product code (docs/TESTKIT.md § Child processes)
 type = "forbidden"
 source_modules = ["atc_testkit"]
 forbidden_modules = ["atc_cli"]
+
+[[tool.importlinter.contracts]]
+name = "the mutant run builds on the scratch run, never the reverse"
+type = "layers"
+layers = ["atc_testkit.mutant_run", "atc_testkit.mutant_baseline", "atc_testkit.testrun"]

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from atc_testkit import lines, testrun
+from atc_testkit import lines, mutant_run
 from test_testkit_tmp import link_directory, unlink_directory
 
 SOURCE = (
@@ -263,7 +263,7 @@ def test_a_baseline_whose_recorder_did_not_start_judges_every_mutant_by_its_file
         tree: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     prepared = lines.prepare(tmp_path, tree, [mutant("import os")])
     (prepared.data / "1-a.tsv").write_text(f"t\t{lines.real(tree / 'src/mod.py')}\t1\n", encoding="utf-8")
-    assert testrun._choices([mutant("import os")], FILES, tree, tmp_path, prepared) == {}
+    assert mutant_run._choices([mutant("import os")], FILES, tree, tmp_path, prepared) == {}
     assert capsys.readouterr().out == lines.NOT_RECORDED + "\n"
     assert not (tmp_path / lines.COVERED).exists()
 

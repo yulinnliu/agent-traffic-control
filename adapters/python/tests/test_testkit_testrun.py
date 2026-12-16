@@ -13,17 +13,17 @@ from pathlib import Path
 import pytest
 
 import atc_testkit
-from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, python_toolchain, scratch, stages, stall,
-                         testrun, workers)
+from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, mutant_baseline, mutant_run,
+                         python_toolchain, scratch, stages, stall, testrun, workers)
 from atc_testkit.locations import Refusal
 
 TASK = "ATC-0044"
-# A child process runs one of testrun's entry points; a refusal is printed as ``TOKEN detail`` with its exit code.
+# A child process runs the scratch run or the mutant run; a refusal is printed as ``TOKEN detail`` with its exit code.
 ENTRY = ("import sys\n"
-         "from atc_testkit import testrun\n"
+         "from atc_testkit import mutant_run, testrun\n"
          "from atc_testkit.locations import Refusal\n"
          "try:\n"
-         "    code = getattr(testrun, sys.argv[1])(sys.argv[2:])\n"
+         "    code = {'run': testrun.run, 'mutants': mutant_run.run}[sys.argv[1]](sys.argv[2:])\n"
          "except Refusal as refusal:\n"
          "    print(f'{refusal.token} {refusal.detail}', file=sys.stderr)\n"
          "    code = refusal.code\n"
@@ -31,9 +31,9 @@ ENTRY = ("import sys\n"
 
 
 def mutants(argv: list[str]) -> int:
-    """``testrun.mutants`` in this process, a refusal printed as the child prints it."""
+    """``mutant_run.run`` in this process, a refusal printed as the child prints it."""
     try:
-        return testrun.mutants(argv)
+        return mutant_run.run(argv)
     except Refusal as refusal:
         print(f"{refusal.token} {refusal.detail}", file=sys.stderr)
         return refusal.code
@@ -54,7 +54,7 @@ def test_value(tmp_path):
 
 
 def run_command(entry: str, *args: str, cwd: Path | None = None, **env: str) -> subprocess.CompletedProcess[str]:
-    """``testrun.<entry>(args)`` in a child process with the caller's environment."""
+    """The ``entry`` of ``ENTRY`` in a child process with the caller's environment."""
     environment = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     environment.update(env, PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, "-c", ENTRY, entry, *args], cwd=cwd, env=environment,
@@ -240,7 +240,7 @@ def test_a_runs_commit_is_its_export_source_else_its_trees_head(tree: Path) -> N
 @pytest.mark.parametrize(("arguments", "count"), [
     ([], 1), (["-n", "0"], 1), (["-n", "6"], 6), (["-n6"], 6), (["--numprocesses=3", "x"], 3), (["-n", "auto"], 1)])
 def test_a_runs_recorded_workers_are_its_last_worker_option(arguments: list[str], count: int) -> None:
-    assert testrun._run_workers(arguments) == count
+    assert testrun.run_workers(arguments) == count
 
 
 def test_the_tree_names_its_data_roots(tree: Path, atc_tmp: Path) -> None:
@@ -324,7 +324,7 @@ def test_a_pythonpath_directory_absent_after_entering_is_refused(tree: Path, atc
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(testrun, "pythonpath_directories", lambda _tree: [str(tmp_path / "gone")])
     with pytest.raises(Refusal) as refused:
-        testrun.execute(str(tree), "s", sys.executable, ["tests"], dict(os.environ), task=TASK)
+        mutant_run.execute(str(tree), "s", sys.executable, ["tests"], dict(os.environ), task=TASK)
     assert refused.value.token == "PYTHONPATH_MISSING" and refused.value.code == 8
 
 
@@ -562,7 +562,7 @@ def test_a_mutants_own_tests_judge_it_and_join_the_baseline(export: Export, tmp_
     run = export.run(tmp_path, [{**KILLED, "tests": ["tests/test_other.py"]}])
     assert run.returncode == 1 and mutant_lines(run)[1].startswith("SURVIVED K one"), run.stdout + run.stderr
     (export.place / "tree/tests/test_other.py").write_text("def test_other():\n    assert 0\n", encoding="utf-8")
-    (export.place / testrun.BASELINE_RECORD).unlink()  # a hand edit of the export is outside the reuse key
+    (export.place / mutant_baseline.BASELINE_RECORD).unlink()  # a hand edit of the export is outside the reuse key
     run = export.run(tmp_path, [{**KILLED, "tests": ["tests/test_other.py"]}])
     assert run.returncode == 1 and mutant_lines(run)[0].startswith("BASELINE-RED")
 
@@ -653,18 +653,19 @@ def junit_report(tmp_path: Path, body: str) -> Path:
 
 @pytest.mark.unit
 @pytest.mark.parametrize(("body", "verdict"), [
-    ('<failure message="assert 2 == 1"/>', testrun.KILLED),
-    ('<failure message="AssertionError: x"/>', testrun.KILLED),
-    ('<failure message="Failed: DID NOT RAISE &lt;class \'ValueError\'&gt;"/>', testrun.KILLED),
-    ('<failure message="Failed: boom"/>', testrun.INCONCLUSIVE),
-    ('<failure message="ZeroDivisionError: division by zero"/>', testrun.INCONCLUSIVE),
-    ('<failure message="assert 0"/></testcase><testcase name="u"><error message="fixture"/>', testrun.INCONCLUSIVE),
+    ('<failure message="assert 2 == 1"/>', mutant_run.KILLED),
+    ('<failure message="AssertionError: x"/>', mutant_run.KILLED),
+    ('<failure message="Failed: DID NOT RAISE &lt;class \'ValueError\'&gt;"/>', mutant_run.KILLED),
+    ('<failure message="Failed: boom"/>', mutant_run.INCONCLUSIVE),
+    ('<failure message="ZeroDivisionError: division by zero"/>', mutant_run.INCONCLUSIVE),
+    ('<failure message="assert 0"/></testcase><testcase name="u"><error message="fixture"/>', mutant_run.INCONCLUSIVE),
 ])
 def test_the_assertion_rule_reads_the_junit_report(tmp_path: Path, body: str, verdict: str) -> None:
     failed = testrun.Result(1, ["FAILED tests/test_value.py::test_value - x"])
-    assert testrun._verdict(failed, junit_report(tmp_path, body))[0] == verdict
-    assert testrun._verdict(failed)[0] == testrun.KILLED
-    assert testrun._verdict(failed, tmp_path / "absent.xml") == (testrun.INCONCLUSIVE, "no junit report (FileNotFoundError)")
+    assert mutant_run._verdict(failed, junit_report(tmp_path, body))[0] == verdict
+    assert mutant_run._verdict(failed)[0] == mutant_run.KILLED
+    assert mutant_run._verdict(failed, tmp_path / "absent.xml") == (mutant_run.INCONCLUSIVE,
+                                                                    "no junit report (FileNotFoundError)")
 
 
 @pytest.mark.integration
@@ -672,7 +673,7 @@ def test_a_red_baseline_applies_no_mutant_names_its_failures_and_leaves_nothing_
         export: Export, tmp_path: Path) -> None:
     (export.place / "tree/tests/test_value.py").write_text(
         "import fixture_pkg\ndef test_value():\n    assert fixture_pkg.value() == 9\n", encoding="utf-8")
-    (export.place / testrun.BASELINE_RECORD).write_text("{}", encoding="utf-8")
+    (export.place / mutant_baseline.BASELINE_RECORD).write_text("{}", encoding="utf-8")
     run = export.run(tmp_path, [KILLED])
     lines = mutant_lines(run)
     assert run.returncode == 1 and "K one" not in run.stdout + run.stderr
@@ -680,13 +681,13 @@ def test_a_red_baseline_applies_no_mutant_names_its_failures_and_leaves_nothing_
     assert lines[1].endswith("; failed: tests/test_value.py::test_value"), lines
     assert [line.split()[1] for line in elapsed_lines(run.stdout)] == ["baseline"]
     assert elapsed_lines(run.stdout)[0].endswith(" FAIL")
-    assert not (export.place / testrun.BASELINE_RECORD).exists()
+    assert not (export.place / mutant_baseline.BASELINE_RECORD).exists()
 
 
 @pytest.mark.unit
 def test_the_failed_tests_of_a_run_are_its_failed_and_errored_node_ids() -> None:
     result = testrun.Result(1, ["x", "FAILED tests/a.py::t - assert 0", "ERROR tests/b.py::u", "FAILED"])
-    assert testrun.failed_tests(result) == ["tests/a.py::t", "tests/b.py::u"]
+    assert mutant_run.failed_tests(result) == ["tests/a.py::t", "tests/b.py::u"]
 
 
 @pytest.mark.integration
@@ -723,15 +724,15 @@ def test_a_second_run_on_a_held_scratch_is_refused_at_once(export: Export, tmp_p
     assert re.match(rf"MUTANTS_RUNNING another atc test --mutants runs on m \(pid {os.getpid()}, since \S+Z\)",
                     run.stderr), run.stderr
     assert "BASELINE" not in run.stdout and not (export.place / "lines").exists()
-    assert not (export.place / testrun.BASELINE_RECORD).exists()
+    assert not (export.place / mutant_baseline.BASELINE_RECORD).exists()
     assert scratch.mutants_running(export.place) is None
 
 
 @pytest.mark.unit
 def test_a_mutant_run_refuses_a_bad_stall_limit_before_any_check(tmp_path: Path) -> None:
     with pytest.raises(Refusal) as refused:
-        testrun.mutants(["m", "0" * 40, str(tmp_path / "absent"), str(tmp_path / "absent.json"), "--task", TASK,
-                         "--tests", "tests"], {stall.VARIABLE: "59"})
+        mutant_run.run(["m", "0" * 40, str(tmp_path / "absent"), str(tmp_path / "absent.json"), "--task", TASK,
+                        "--tests", "tests"], {stall.VARIABLE: "59"})
     assert (refused.value.token, refused.value.code) == (stall.INVALID, 9)
 
 
@@ -748,15 +749,15 @@ def test_a_mutant_run_exports_the_host_limit_to_its_pytest_runs(tree: Path, tmp_
     def stop(_worktree: str, _sha: str) -> None:
         raise Stop
 
-    monkeypatch.setattr(testrun, "verify_commit", stop)
+    monkeypatch.setattr(mutant_run, "verify_commit", stop)
     environ: dict[str, str] = {}
     with pytest.raises(Stop):
-        testrun.mutants(["m", "0" * 40, str(tree), str(tmp_path / "absent.json"), "--task", TASK,
-                         "--tests", "tests"], environ)
+        mutant_run.run(["m", "0" * 40, str(tree), str(tmp_path / "absent.json"), "--task", TASK,
+                        "--tests", "tests"], environ)
     assert environ == {stall.VARIABLE: "120"}
     place = tmp_path / "place"
     child = testrun.child_environment(tree, place, environ)
-    command = testrun._pytest_command(sys.executable, tree, place, child, False, ["tests"], xdist=False)
+    command = testrun.pytest_command(sys.executable, tree, place, child, False, ["tests"], xdist=False)
     assert "faulthandler_timeout=60" in command
 
 
@@ -764,9 +765,9 @@ def test_a_mutant_run_exports_the_host_limit_to_its_pytest_runs(tree: Path, tmp_
 def test_a_run_on_the_same_key_reuses_the_baseline_and_judges_alike(lines_export: Export, tmp_path: Path) -> None:
     first = lines_export.run(tmp_path, BY_LINES, "--lines")
     covered = (lines_export.place / "mutants-covered.json").read_text(encoding="utf-8")
-    stored = json.loads((lines_export.place / testrun.BASELINE_RECORD).read_text(encoding="utf-8"))
+    stored = json.loads((lines_export.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
     assert stored["recorded"] is True and stored["files"] == ["src/fixture_pkg/__init__.py"]
-    assert stored["sha"] == lines_export.sha and stored["testkit"] == testrun.package_digest()
+    assert stored["sha"] == lines_export.sha and stored["testkit"] == mutant_baseline.package_digest()
     assert stored["inputs"] == f"commit {lines_export.sha}" and stored["python"] == sys.executable
     second = lines_export.run(tmp_path, BY_LINES[:1], "--lines")
     shown = mutant_lines(second)
@@ -807,7 +808,7 @@ def test_a_mutant_with_more_tests_than_one_worker_takes_runs_on_workers_of_the_h
 ])
 def test_a_mutant_takes_one_worker_per_eight_named_tests_within_the_grant(tests: list[str], kind: str, granted: int,
                                                                           count: int) -> None:
-    assert testrun.mutant_workers(tests, lines.Choice(kind, tests), granted) == count
+    assert mutant_run.mutant_workers(tests, lines.Choice(kind, tests), granted) == count
 
 
 @pytest.mark.integration
@@ -819,7 +820,7 @@ def test_a_sharded_baseline_records_what_a_single_process_one_does(lines_export:
     single = lines_export.run(tmp_path, BY_LINES, "--lines", **{workers.HELD: "outer"})
     assert "workers: 1 (nested" in single.stdout and " workers 1 PASS" in elapsed_lines(single.stdout)[0], single.stdout
     alone = (lines_export.place / "mutants-covered.json").read_text(encoding="utf-8")
-    (lines_export.place / testrun.BASELINE_RECORD).unlink()
+    (lines_export.place / mutant_baseline.BASELINE_RECORD).unlink()
     sharded = lines_export.run(tmp_path, BY_LINES, "--lines")
     count = int(re.search(r"^workers: (\d+)", sharded.stdout, re.MULTILINE).group(1))
     assert count >= 2, sharded.stdout
@@ -866,11 +867,11 @@ def test_a_sharded_baseline_distributes_its_tests_by_loadgroup(export: Export, t
 def test_a_baseline_that_recorded_no_lines_is_kept_as_such_and_reused(export: Export, tmp_path: Path) -> None:
     first = export.run(tmp_path, [KILLED])
     assert first.returncode == 0, first.stdout + first.stderr
-    stored = json.loads((export.place / testrun.BASELINE_RECORD).read_text(encoding="utf-8"))
+    stored = json.loads((export.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
     assert stored["recorded"] is False and stored["lines"] is False
     second = export.run(tmp_path, [KILLED])
     assert mutant_lines(second)[0].startswith("BASELINE-OK reused "), second.stdout + second.stderr
-    assert testrun.NOT_REUSED not in second.stdout
+    assert mutant_baseline.NOT_REUSED not in second.stdout
 
 
 @pytest.mark.integration
@@ -892,19 +893,19 @@ def test_a_lent_record_that_does_not_read_back_is_cleared_before_the_baseline(li
 def test_a_baseline_is_reused_only_on_its_whole_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     key = {"inputs": "inputs a", "tests": ["tests"], "lines": False, "files": ["a.py", "b.py"], "recorder": "r",
            "testkit": "t", "python": "py", "private": True}
-    (tmp_path / testrun.BASELINE_RECORD).write_text(json.dumps({**key, "recorded": False}), encoding="utf-8")
-    assert testrun.reusable(tmp_path, {**key, "files": ["b.py"]}, None) is not None
+    (tmp_path / mutant_baseline.BASELINE_RECORD).write_text(json.dumps({**key, "recorded": False}), encoding="utf-8")
+    assert mutant_baseline.reusable(tmp_path, {**key, "files": ["b.py"]}, None) is not None
     changes = {"inputs": "inputs b", "tests": ["tests", "x"], "lines": True, "files": ["c.py"], "recorder": "r2",
                "testkit": "t2", "python": "py2", "private": False}
     for name, value in changes.items():
-        assert testrun.reusable(tmp_path, {**key, name: value}, None) is None
+        assert mutant_baseline.reusable(tmp_path, {**key, name: value}, None) is None
         assert capsys.readouterr().out == f"NOTE baseline: not reused: {name}\n"
-    (tmp_path / testrun.BASELINE_RECORD).write_text(json.dumps({**key, "recorded": True}), encoding="utf-8")
+    (tmp_path / mutant_baseline.BASELINE_RECORD).write_text(json.dumps({**key, "recorded": True}), encoding="utf-8")
     gone = lines.Prepared(tmp_path / "lines", {})
-    assert testrun.reusable(tmp_path, key, gone) is None
+    assert mutant_baseline.reusable(tmp_path, key, gone) is None
     assert capsys.readouterr().out == "NOTE baseline: not reused: the line records are gone\n"
-    (tmp_path / testrun.BASELINE_RECORD).unlink()
-    assert testrun.reusable(tmp_path, key, None) is None and capsys.readouterr().out == ""
+    (tmp_path / mutant_baseline.BASELINE_RECORD).unlink()
+    assert mutant_baseline.reusable(tmp_path, key, None) is None and capsys.readouterr().out == ""
 
 
 # A verifier that classifies every Markdown file of the commit ATC_INPUTS_OF names as outside its input set.
@@ -949,29 +950,31 @@ def test_a_baseline_is_keyed_by_the_inputs_of_its_commit(tmp_path: Path) -> None
     argv_file = str(markdown_verifier(tmp_path))
 
     def tree(commit: str) -> list | None:
-        return testrun.commit_tree(str(worktree), commit)
+        return mutant_baseline.commit_tree(str(worktree), commit)
 
     export = tmp_path / "s" / "tree"  # the stand-in verifier needs no files of the export, only Git reads there
     export.mkdir(parents=True)
 
     def classified(argv: str | None = argv_file) -> dict | None:
-        return testrun.classified_inputs(export, str(worktree), first, tree(first), argv, dict(os.environ))
+        return mutant_baseline.classified_inputs(export, str(worktree), first, tree(first), argv, dict(os.environ))
     stored = classified()
     assert stored is not None and stored["excluded"] == ["notes.md"]
-    assert testrun._same_inputs(stored, f"commit {docs}", tree(docs))
+    assert mutant_baseline._same_inputs(stored, f"commit {docs}", tree(docs))
     # a path the record does not list as excluded counts as an input, so an added Markdown file reruns the baseline
-    assert [testrun._same_inputs(stored, f"commit {c}", tree(c)) for c in (first, added, code)] == [True, False, False]
-    assert not testrun._same_inputs(stored, f"commit {first}", None)
-    assert not testrun._same_inputs({**stored, "excluded": "notes.md"}, f"commit {docs}", tree(docs))
-    assert testrun._same_inputs(f"commit {first}", f"commit {first}", None)
-    assert not testrun._same_inputs(f"commit {first}", f"commit {docs}", tree(docs))
+    assert [mutant_baseline._same_inputs(stored, f"commit {c}", tree(c))
+            for c in (first, added, code)] == [True, False, False]
+    assert not mutant_baseline._same_inputs(stored, f"commit {first}", None)
+    assert not mutant_baseline._same_inputs({**stored, "excluded": "notes.md"}, f"commit {docs}", tree(docs))
+    assert mutant_baseline._same_inputs(f"commit {first}", f"commit {first}", None)
+    assert not mutant_baseline._same_inputs(f"commit {first}", f"commit {docs}", tree(docs))
     assert tree("0" * 40) is None and classified(None) is None
     (tmp_path / "silent.json").write_text(json.dumps([sys.executable, "-c", "pass"]), encoding="utf-8")
     (tmp_path / "broken.json").write_text("{", encoding="utf-8")
     assert classified(str(tmp_path / "silent.json")) is None and classified(str(tmp_path / "broken.json")) is None
     place = tmp_path / "s"
-    assert testrun.scratch_relative(str(place / "tree/.venv/python.exe"), place) == "<scratch>/tree/.venv/python.exe"
-    assert testrun.scratch_relative(sys.executable, place) == sys.executable
+    assert (mutant_baseline.scratch_relative(str(place / "tree/.venv/python.exe"), place)
+            == "<scratch>/tree/.venv/python.exe")
+    assert mutant_baseline.scratch_relative(sys.executable, place) == sys.executable
 
 
 def lent_baseline(root: Path, name: str, task: str, key: dict, record: dict | None = None) -> Path:
@@ -987,7 +990,7 @@ def lent_baseline(root: Path, name: str, task: str, key: dict, record: dict | No
     (data / "1.tsv").write_text(f"tests/t.py::test\t{lines.real(place / 'tree/src/m.py')}\t3\n", encoding="utf-8")
     stored = record or {**key, "sha": "a" * 40, "recorded": True, "time": "2026-11-17T00:00:00Z", "summary": "1 passed",
                         "seconds": 1.0, "workers": 1}
-    (place / testrun.BASELINE_RECORD).write_text(json.dumps(stored), encoding="utf-8")
+    (place / mutant_baseline.BASELINE_RECORD).write_text(json.dumps(stored), encoding="utf-8")
     return place
 
 
@@ -1004,34 +1007,34 @@ def test_another_scratch_of_the_task_lends_a_matching_baseline_with_its_line_pat
     scratch.register(tmp_path, place, place / "tree", task=TASK)
 
     def adopt(wanted: dict) -> dict | None:
-        return testrun.adopt_baseline(tmp_path, place, TASK, wanted, "b" * 40, lines.prepare(place, place / "tree", []),
-                                      None)
+        return mutant_baseline.adopt_baseline(tmp_path, place, TASK, wanted, "b" * 40,
+                                              lines.prepare(place, place / "tree", []), None)
     for name, value in {"inputs": "inputs e", "tests": ["x"], "testkit": "t2", "python": "py"}.items():
-        assert adopt({**key, name: value}) is None and not (place / testrun.BASELINE_RECORD).exists()
+        assert adopt({**key, name: value}) is None and not (place / mutant_baseline.BASELINE_RECORD).exists()
     adopted = adopt(key)
     assert adopted is not None and adopted["sha"] == "b" * 40
     assert adopted["reused_from"] == {"scratch": "lender", "sha": "a" * 40}
-    assert json.loads((place / testrun.BASELINE_RECORD).read_text(encoding="utf-8")) == adopted
+    assert json.loads((place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8")) == adopted
     record = lines.read(place / lines.DIRECTORY / lines.DATA)
     assert record is not None and record.files == {lines.real(place / "tree/src/m.py")}
-    (place / testrun.BASELINE_RECORD).unlink()
+    (place / mutant_baseline.BASELINE_RECORD).unlink()
     # what an earlier lender's partial copy left in the recording is gone before the next lender's rows arrive
     recording = lines.prepare(place, place / "tree", [])
     (recording.data / "9-left.tsv").write_text(f"tests/t.py::other\t{lines.real(place / 'tree/src/n.py')}\t1\n",
                                                encoding="utf-8")
-    assert testrun._copy_lines(lender, place, recording)
+    assert mutant_baseline._copy_lines(lender, place, recording)
     assert sorted(path.name for path in recording.data.iterdir()) == ["1.tsv", f"{lines.LOADED}1", f"{lines.STARTED}1"]
     # a lender whose line records no longer read back, or whose record changed during the copy, lends nothing
     (lender / lines.DIRECTORY / lines.DATA / f"{lines.STARTED}1").unlink()
     assert adopt(key) is None
     (lender / lines.DIRECTORY / lines.DATA / f"{lines.STARTED}1").write_text("", encoding="utf-8")
-    copy = testrun._copy_lines
+    copy = mutant_baseline._copy_lines
 
     def copy_while_rerun(source: Path, own: Path, recording: lines.Prepared) -> bool:
-        (source / testrun.BASELINE_RECORD).write_text("{}", encoding="utf-8")
+        (source / mutant_baseline.BASELINE_RECORD).write_text("{}", encoding="utf-8")
         return copy(source, own, recording)
-    monkeypatch.setattr(testrun, "_copy_lines", copy_while_rerun)
-    assert adopt(key) is None and not (place / testrun.BASELINE_RECORD).exists()
+    monkeypatch.setattr(mutant_baseline, "_copy_lines", copy_while_rerun)
+    assert adopt(key) is None and not (place / mutant_baseline.BASELINE_RECORD).exists()
 
 
 @pytest.mark.integration
@@ -1050,7 +1053,7 @@ def test_a_commit_that_differs_only_outside_its_inputs_reuses_another_scratchs_b
     # the Markdown file the lender's commit lacks is no excluded path of its record, so it counts as an input
     first = added.run(tmp_path, BY_LINES, "--lines", "--verifier-argv", argv_file)
     assert mutant_lines(first)[0].startswith("BASELINE-OK ") and " reused" not in first.stdout, first.stdout
-    stored = json.loads((added.place / testrun.BASELINE_RECORD).read_text(encoding="utf-8"))
+    stored = json.loads((added.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
     assert stored["inputs"]["excluded"] == ["notes.md"] and stored["sha"] == added.sha, stored
     second = edited.run(tmp_path, BY_LINES, "--lines", "--verifier-argv", argv_file)
     shown = mutant_lines(second)
@@ -1059,7 +1062,7 @@ def test_a_commit_that_differs_only_outside_its_inputs_reuses_another_scratchs_b
     def judged(run_lines: list[str]) -> list[str]:
         return [re.sub(r" in \d+\.\d+s", "", line) for line in run_lines[1:]]
     assert judged(shown) == judged(mutant_lines(first)), second.stdout
-    adopted = json.loads((edited.place / testrun.BASELINE_RECORD).read_text(encoding="utf-8"))
+    adopted = json.loads((edited.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
     assert adopted["sha"] == edited.sha and adopted["reused_from"] == {"scratch": "m2", "sha": added.sha}
 
 
@@ -1069,14 +1072,15 @@ def test_the_testkit_key_is_a_digest_of_the_running_package_sources(tmp_path: Pa
     package = Path(testrun.__file__).resolve().parent
     copy = tmp_path / "atc_testkit"
     shutil.copytree(package, copy, ignore=shutil.ignore_patterns("__pycache__"))
-    assert re.fullmatch(r"[0-9a-f]{64}", testrun.package_digest()) and testrun.package_digest() != lines.RECORDER_DIGEST
-    assert testrun.sources_digest(copy) == testrun.package_digest()
+    assert re.fullmatch(r"[0-9a-f]{64}", mutant_baseline.package_digest())
+    assert mutant_baseline.package_digest() != lines.RECORDER_DIGEST
+    assert mutant_baseline.sources_digest(copy) == mutant_baseline.package_digest()
     source = copy / "lines.py"
     text = source.read_bytes().replace(b"\r", b"")
     source.write_bytes(text.replace(b"\n", b"\r\n"))
-    assert testrun.sources_digest(copy) == testrun.package_digest()
+    assert mutant_baseline.sources_digest(copy) == mutant_baseline.package_digest()
     source.write_bytes(text + b"#\n")
-    assert testrun.sources_digest(copy) != testrun.package_digest()
+    assert mutant_baseline.sources_digest(copy) != mutant_baseline.package_digest()
 
 
 @pytest.mark.parametrize("old", ["absent text", "\n"])
@@ -1115,8 +1119,8 @@ def test_a_same_size_write_in_the_files_last_second_reaches_the_run(export: Expo
     with monkeypatch.context() as held_writes:
         held_writes.setattr(Path, "write_bytes", in_the_same_second)
         held_writes.chdir(tmp_path)
-        code = testrun.mutants([export.place.name, export.sha, str(export.worktree), str(listing), "--task", TASK, "--python",
-                                sys.executable, "--tests", "tests"], bytecode_written)
+        code = mutant_run.run([export.place.name, export.sha, str(export.worktree), str(listing), "--task", TASK,
+                               "--python", sys.executable, "--tests", "tests"], bytecode_written)
     lines = mutant_lines(capsys.readouterr().out)
     assert code == 1, lines  # the survivor
     assert lines[1].startswith("KILLED") and "K one" in lines[1]
@@ -1135,30 +1139,29 @@ def test_a_file_that_differs_from_its_object_is_a_restore_mismatch(export: Expor
              "def test_drift():\n    source = pathlib.Path(fixture_pkg.__file__)\n"
              "    if '# drifted' not in source.read_text():\n        source.write_text(source.read_text() + '# drifted')\n")
     (export.place / "tree/tests/test_value.py").write_text(drift, encoding="utf-8")
-    applies = {"label": "K one", "edits": [{"path": "src/fixture_pkg/__init__.py", "old": "return 1",
-                                            "new": "return 1  # mutated"}], "tests": ["tests/test_value.py::test_drift"]}
-    run = export.run(tmp_path, [applies])
-    assert run.returncode == 1 and "RESTORE-MISMATCH src/fixture_pkg/__init__.py" in run.stdout, run.stdout
+    run = export.run(tmp_path, [KILLED])  # the baseline drifts the file, and the mutant is killed
+    assert "RESTORE-MISMATCH src/fixture_pkg/__init__.py" in run.stdout, run.stdout
+    assert "done: 1 mutants, 0 survived" in run.stdout and run.returncode == 1, run.stdout
 
 
 @pytest.mark.parametrize(("result", "verdict"), [
-    (testrun.Result(0, ["1 passed"]), testrun.SURVIVED),
-    (testrun.Result(1, ["FAILED tests/a.py::t", "ERROR tests/b.py::t"]), testrun.KILLED),
-    (testrun.Result(1, ["ERROR tests/a.py::t - PermissionError"]), testrun.INCONCLUSIVE),
-    (testrun.Result(1, ["no summary"]), testrun.INCONCLUSIVE),
-    (testrun.Result(2, ["FAILED looks like a failure"]), testrun.INCONCLUSIVE),
+    (testrun.Result(0, ["1 passed"]), mutant_run.SURVIVED),
+    (testrun.Result(1, ["FAILED tests/a.py::t", "ERROR tests/b.py::t"]), mutant_run.KILLED),
+    (testrun.Result(1, ["ERROR tests/a.py::t - PermissionError"]), mutant_run.INCONCLUSIVE),
+    (testrun.Result(1, ["no summary"]), mutant_run.INCONCLUSIVE),
+    (testrun.Result(2, ["FAILED looks like a failure"]), mutant_run.INCONCLUSIVE),
     # pytest-xdist ends a run at -x's first failure as an interrupt (exit 2)
     (testrun.Result(2, ["!!! xdist.dsession.Interrupted: stopping after 1 failures !!!", "FAILED tests/a.py::t"]),
-     testrun.KILLED),
-    (testrun.Result(2, ["!!! xdist.dsession.Interrupted: stopping after 1 failures !!!"]), testrun.INCONCLUSIVE),
-    (testrun.Result(2, ["!!! KeyboardInterrupt !!!", "FAILED tests/a.py::t"]), testrun.INCONCLUSIVE),
-    (testrun.Result(3, []), testrun.INCONCLUSIVE),
-    (testrun.Result(4, []), testrun.INCONCLUSIVE),
-    (testrun.Result(5, []), testrun.INCONCLUSIVE),
-    (testrun.Result(None, []), testrun.INCONCLUSIVE),
+     mutant_run.KILLED),
+    (testrun.Result(2, ["!!! xdist.dsession.Interrupted: stopping after 1 failures !!!"]), mutant_run.INCONCLUSIVE),
+    (testrun.Result(2, ["!!! KeyboardInterrupt !!!", "FAILED tests/a.py::t"]), mutant_run.INCONCLUSIVE),
+    (testrun.Result(3, []), mutant_run.INCONCLUSIVE),
+    (testrun.Result(4, []), mutant_run.INCONCLUSIVE),
+    (testrun.Result(5, []), mutant_run.INCONCLUSIVE),
+    (testrun.Result(None, []), mutant_run.INCONCLUSIVE),
 ])
 def test_only_a_failed_test_is_a_kill(result: testrun.Result, verdict: str) -> None:
-    assert testrun._verdict(result)[0] == verdict
+    assert mutant_run._verdict(result)[0] == verdict
 
 
 @pytest.mark.parametrize(("old", "new", "expected"), [
@@ -1197,13 +1200,13 @@ def test_an_exception_during_a_mutant_still_restores_and_reports(export: Export,
         for result in results:
             return result
         raise TimeoutError("CHILD_TREE_STILL_RUNNING")
-    monkeypatch.setattr(testrun, "execute", execute)
+    monkeypatch.setattr(mutant_run, "execute", execute)
     listing = tmp_path / "mutants.json"
     listing.write_text(json.dumps([KILLED]), encoding="utf-8")
     here = os.getcwd()
     try:  # the run enters its tree before the baseline, and the scratch's teardown deletes that tree
-        code = testrun.mutants([export.place.name, export.sha, str(export.worktree), str(listing), "--task", TASK,
-                                "--python", sys.executable, "--tests", "tests"])
+        code = mutant_run.run([export.place.name, export.sha, str(export.worktree), str(listing), "--task", TASK,
+                               "--python", sys.executable, "--tests", "tests"])
     finally:
         os.chdir(here)
     captured = capsys.readouterr()
@@ -1219,11 +1222,11 @@ def test_an_error_applying_a_mutant_still_reports(export: Export, tmp_path: Path
 
 
 def test_a_timeout_names_itself_as_the_reason() -> None:
-    assert "timed out" in testrun._verdict(testrun.Result(None, []))[1]
+    assert "timed out" in mutant_run._verdict(testrun.Result(None, []))[1]
 
 
 def test_a_timeout_returns_no_code(tmp_path: Path) -> None:
-    result = testrun._capture([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, os.environ, False, 1.0)
+    result = testrun.capture([sys.executable, "-c", "import time; time.sleep(60)"], tmp_path, os.environ, False, 1.0)
     assert result.code is None
 
 
@@ -1336,7 +1339,7 @@ PROBE = "atc0044_probe"
 def guard(tree: Path, *pythonpath: Path) -> testrun.Result:
     environ = {key: value for key, value in os.environ.items() if key != "PYTHONPATH"}
     environ["PYTHONPATH"] = os.pathsep.join(map(str, pythonpath))
-    return testrun._capture([sys.executable, "-c", testrun.IMPORT_GUARD, str(tree), str(testrun.PROJECT_DEPTH)],
+    return testrun.capture([sys.executable, "-c", testrun.IMPORT_GUARD, str(tree), str(testrun.PROJECT_DEPTH)],
                             tree, environ, False, None)
 
 

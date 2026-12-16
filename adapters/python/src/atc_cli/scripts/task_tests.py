@@ -15,7 +15,7 @@ import os
 import sys
 from pathlib import Path
 
-from atc_testkit import checkout, desktop, locations, scratch, testrun, toolchain as toolchains
+from atc_testkit import checkout, desktop, locations, mutant_run, scratch, testrun, toolchain as toolchains
 from atc_testkit.config import tool_table
 
 import cli_conventions
@@ -229,9 +229,9 @@ def selected_mutants(entries: list[dict], directory: Path, place: Path,
 
 def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ: dict[str, str]) -> int:
     try:
-        entries = testrun.read_mutants(args.mutants)
+        entries = mutant_run.read_mutants(args.mutants)
     except locations.Refusal as refusal:
-        raise Refusal(refusal.token, refusal.detail, f"write {testrun.MUTANTS_SHAPE}") from None
+        raise Refusal(refusal.token, refusal.detail, f"write {mutant_run.MUTANTS_SHAPE}") from None
     name, commit, directory = export(task, args.sha or task.tip(), environ)
     listing = Path(args.mutants).resolve()
     narrow = not tests
@@ -241,10 +241,10 @@ def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ:
             listing, tests = selected_mutants(entries, directory, place, environ)
         # The export's own verifier classifies its commit's input set.
         argv_file = verifier_argv_file(repository_top(directory, None))
-        return testrun.mutants([name, commit, str(task.source()), str(listing), "--task", task.id,
-                                *(["--lines"] if narrow else []),
-                                *(["--verifier-argv", str(argv_file)] if argv_file is not None else []),
-                                "--tests", *tests], environ)
+        return mutant_run.run([name, commit, str(task.source()), str(listing), "--task", task.id,
+                               *(["--lines"] if narrow else []),
+                               *(["--verifier-argv", str(argv_file)] if argv_file is not None else []),
+                               "--tests", *tests], environ)
 
 
 def clean(task_id: str, environ: dict[str, str]) -> int:

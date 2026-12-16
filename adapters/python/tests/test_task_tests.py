@@ -18,7 +18,7 @@ import yaml
 import git_history
 import git_integrate
 import task_tests
-from atc_testkit import checkout, elapsed, locations, scratch, testrun, workers
+from atc_testkit import checkout, elapsed, locations, mutant_run, scratch, testrun, workers
 
 pytestmark = pytest.mark.integration
 
@@ -126,7 +126,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> dict[str, list]:
         python.write_bytes(b"")  # the interpreter's place; no selector is declared, so nothing runs it
         return venv
     monkeypatch.setattr(testrun, "run", run)
-    monkeypatch.setattr(testrun, "mutants", mutants)
+    monkeypatch.setattr(mutant_run, "run", mutants)
     monkeypatch.setattr(git_integrate, "run_candidate", candidate)
     monkeypatch.setattr(checkout, "sync", sync)
     return seen
@@ -413,10 +413,10 @@ def test_the_testkit_runner_reads_the_file_with_the_same_check(tmp_path: Path) -
     listing = tmp_path / "m.json"
     listing.write_text('[{"label": "a", "edits": [{"path": "src/demo.py", "old": "x", "new": "y"}], '
                        '"tests": ["tests/t.py"], "kill_rule": "assertion"}]', encoding="utf-8")
-    assert testrun.read_mutants(listing)[0]["label"] == "a"
+    assert mutant_run.read_mutants(listing)[0]["label"] == "a"
     listing.write_text("{", encoding="utf-8")
     with pytest.raises(testrun.Refusal) as raised:
-        testrun.read_mutants(listing)
+        mutant_run.read_mutants(listing)
     assert raised.value.token == "MUTANTS_INVALID"
 
 
@@ -453,7 +453,7 @@ def test_a_held_scratch_refuses_before_the_mutant_selection_is_written(
 def test_a_real_mutants_run_takes_the_scratch_lock_it_already_holds(
         workspace: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
-    """run_mutants holds the scratch's lock and the real testrun.mutants takes it again in this process: the run
+    """run_mutants holds the scratch's lock and the real mutant_run.run takes it again in this process: the run
     goes on instead of refusing itself with MUTANTS_RUNNING. Only the environment build is a stand-in; the tests
     run on this interpreter."""
     def sync(directory, environ, run=None) -> Path:
