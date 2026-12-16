@@ -1,7 +1,7 @@
 """`atc integrate ID` for a task record and the Owner's run (`docs/TASKS.md` § Authority on `main`).
 
 Each test runs real Git in a sandbox repository that declares task records. Every run is the Owner's run
-(`git_integrate.OWNER_RUN_QUOTE`); the record grants nothing and only the range's records change.
+(`integration_target.OWNER_RUN_QUOTE`); the record grants nothing and only the range's records change.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import yaml
 import git_history
 import git_integrate as gi
 import git_preflight as gp
+import integration_target
 import push
 import task_records
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
@@ -26,7 +27,7 @@ pytestmark = pytest.mark.integration
 SHA = "0" * 40
 ID = "DEMO-0001"
 OWNER_WORDS = "Owner: integrate DEMO-0001 as reviewed"
-AUTHORITY = {"kind": "owner_words", "quote": gi.OWNER_RUN_QUOTE}
+AUTHORITY = {"kind": "owner_words", "quote": integration_target.OWNER_RUN_QUOTE}
 
 
 def agents() -> str:

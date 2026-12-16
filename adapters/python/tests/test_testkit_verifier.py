@@ -15,6 +15,7 @@ import pytest
 import atc_testkit
 import git_history
 import git_integrate as gi
+import integration_candidate
 from atc_testkit import elapsed, lint, python_toolchain, selection, stages, verifier
 from atc_testkit.project import Project, StaticCheck
 
@@ -872,8 +873,8 @@ def test_atc_verify_runs_the_verifier_on_the_candidate_without_the_slot_or_a_ref
     lines = captured.out.splitlines()
     assert len(lines) == 1 and lines[0].startswith("PASS candidate ") and " FF log " in lines[0], captured.out
     # The verifier's ELAPSED lines appear once, on stderr as it prints them (docs/TESTKIT.md § Stage times).
-    echoed = [line.removeprefix(gi.ECHO_PREFIX) for line in captured.err.splitlines()
-              if line.startswith(gi.ECHO_PREFIX)]
+    echoed = [line.removeprefix(integration_candidate.ECHO_PREFIX) for line in captured.err.splitlines()
+              if line.startswith(integration_candidate.ECHO_PREFIX)]
     shown = [line.split()[1] for line in echoed if line.startswith("ELAPSED ")]
     assert shown == ["checks", "parallel", "serial", "interactive"], captured.err
     tip = (integration_repo / ".git/atc-test-tip").read_text(encoding="utf-8")
@@ -888,7 +889,7 @@ def test_atc_verify_runs_the_verifier_on_the_candidate_without_the_slot_or_a_ref
 def parallel_result(capsys: pytest.CaptureFixture[str]) -> str:
     """The result of the parallel stage's ELAPSED line the candidate echoed on stderr: REUSED when records covered it."""
     return next(line.split()[-1] for line in capsys.readouterr().err.splitlines()
-                if line.startswith(f"{gi.ECHO_PREFIX}ELAPSED parallel "))
+                if line.startswith(f"{integration_candidate.ECHO_PREFIX}ELAPSED parallel "))
 
 
 def commit_on_topic(root: Path, files: dict[str, str]) -> str:

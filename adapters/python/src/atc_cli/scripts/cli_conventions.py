@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,36 @@ class Steps:
     def done(self, step: str, result: str) -> None:
         print(f"{self.TOKEN} {step} {self.name} {time.monotonic() - self.started:.1f}s {result}", file=sys.stderr,
               flush=True)
+
+
+def step_done(steps: Steps | None, step: str, result: str) -> None:
+    if steps is not None:
+        steps.done(step, result)
+
+
+class _Outcome:
+    """The result a step's line reports when the step ends without a refusal."""
+
+    def __init__(self, value: str = "OK") -> None:
+        self.value = value
+
+
+@contextmanager
+def timed_step(steps: Steps | None, name: str, start: str | None = None):
+    """Time one step on ``steps`` (none for `--check`): its `STEP` line when it ends, with the outcome's value or the
+    token of the refusal that ended it; with ``start``, a `START` line first (docs/WORKFLOW.md § 5. The Owner
+    integrates)."""
+    outcome = _Outcome()
+    if steps is None:
+        yield outcome
+        return
+    steps.begin(name if start is not None else None, start or "")
+    try:
+        yield outcome
+    except Exception as exc:
+        steps.done(name, getattr(exc, "token", None) or type(exc).__name__)
+        raise
+    steps.done(name, outcome.value)
 
 
 DISTRIBUTION = "agent-traffic-control"

@@ -12,6 +12,7 @@ import pytest
 
 import git_integrate as gi
 import git_preflight as gp
+import integration_candidate
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     commit, declare_verifier, integrate, main_tip, publish, refusal, repo, run_git, task_id, topic, verify,
 )
@@ -127,7 +128,7 @@ def test_only_read_only_git_bypasses_the_memo(repo: Path, monkeypatch: pytest.Mo
 def test_a_forgotten_candidate_drops_the_ref_answers(repo: Path, tmp_path: Path, asked: list) -> None:
     with gp.memo():
         gp.rev(repo, "main")
-        assert gi._remove_candidate(repo, tmp_path / "gone") is None
+        assert integration_candidate._remove_candidate(repo, tmp_path / "gone") is None
         gp.rev(repo, "main")
     assert [args for _repo, args, _gen in asked].count(("rev-parse", "--verify", "--quiet", "main^{commit}")) == 2
 
@@ -194,7 +195,7 @@ def test_a_move_after_preflight_is_ref_drift(repo: Path, monkeypatch: pytest.Mon
 def test_a_change_before_the_fast_forward_is_ref_drift(tasks_repo: Path, monkeypatch: pytest.MonkeyPatch,
                                                       capsys: pytest.CaptureFixture[str], change, detail: str) -> None:
     tip = on_branch(tasks_repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "work")})
-    real = gi._step
+    real = gi.cli_conventions.timed_step
 
     def step(steps, name, start=None):
         if name == "fast-forward":
@@ -203,7 +204,7 @@ def test_a_change_before_the_fast_forward_is_ref_drift(tasks_repo: Path, monkeyp
             change(tasks_repo)
         return real(steps, name, start)
 
-    monkeypatch.setattr(gi, "_step", step)
+    monkeypatch.setattr(gi.cli_conventions, "timed_step", step)
     assert run(tasks_repo, tip) == 3
     first, _ = refusal(capsys.readouterr().err)
     assert first == f"STOP REF_DRIFT: {detail}; main unchanged"

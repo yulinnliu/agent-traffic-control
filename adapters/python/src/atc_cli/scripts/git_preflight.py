@@ -297,6 +297,10 @@ def git_streamed(repo: Path, *args: str, out: TextIO, extra_env: dict[str, str] 
     return code, "".join(written)
 
 
+def git_ok(repo: Path, *args: str) -> str:
+    return git(repo, *args).stdout.strip()
+
+
 def rev(repo: Path, ref: str, fresh: bool = False) -> str | None:
     result = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False, fresh=fresh)
     return result.stdout.strip() if result.returncode == 0 else None

@@ -19,7 +19,7 @@ from atc_testkit.locations import Refusal
 SCRIPTS = Path(__file__).resolve().parents[1] / "src" / "atc_cli" / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
-import git_integrate  # noqa: E402
+import verifier_run  # noqa: E402
 
 
 def env_with(limit: str) -> dict[str, str]:
@@ -291,10 +291,10 @@ def test_a_static_check_that_stalls_refuses_the_same_way(tmp_path: Path) -> None
 @pytest.mark.unit
 def test_integrate_quotes_the_stall_and_its_log() -> None:
     stderr = "STALL\nparallel stage stalled: no output for 600s; log /w/pytest-parallel.log\nx\nhint: read it\n"
-    assert git_integrate.failure_reason("", stderr) == \
+    assert verifier_run.failure_reason("", stderr) == \
         "STALL parallel stage stalled: no output for 600s; log /w/pytest-parallel.log"
-    assert git_integrate.failure_reason("", "TESTS_FAILED\nlast line\n") == "last line"
-    assert git_integrate.failure_reason("out\n", "") == "out" and git_integrate.failure_reason("", "") == "no output"
+    assert verifier_run.failure_reason("", "TESTS_FAILED\nlast line\n") == "last line"
+    assert verifier_run.failure_reason("out\n", "") == "out" and verifier_run.failure_reason("", "") == "no output"
 
 
 @pytest.mark.unit

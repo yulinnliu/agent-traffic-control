@@ -13,6 +13,8 @@ from atc_testkit import workers
 
 import doctor
 import git_integrate as gi
+import integration_candidate
+import verifier_run
 
 pytestmark = pytest.mark.integration
 
@@ -26,11 +28,11 @@ def verifier(tmp_path: Path, body: str) -> list[str]:
 def test_the_queue_a_verifier_reports_extends_its_clock(tmp_path: Path) -> None:
     argv = verifier(tmp_path, "Path(os.environ['WAIT']).write_text('3.0')\ntime.sleep(2.5)\n")
     wait_file = tmp_path / "wait.txt"
-    code, *_ = gi._run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(wait_file)}, 1.5,
-                                tmp_path, wait_file)
+    code, *_ = verifier_run.run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(wait_file)}, 1.5,
+                                         tmp_path, wait_file)
     assert code == 0
-    code, *_ = gi._run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(tmp_path / "x")},
-                                1.5, tmp_path, None)
+    code, *_ = verifier_run.run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(tmp_path / "x")},
+                                         1.5, tmp_path, None)
     assert code is None
 
 
@@ -42,7 +44,8 @@ def test_a_verifier_that_waited_past_its_limit_is_not_a_failed_candidate(tmp_pat
                               "sys.stderr.write('WORKER_WAIT_TIMEOUT\\nwaited 61s for 2 host workers (parallel)\\n"
                               "behind: atc test run x pid 1 4 tokens for 3m\\nhint: atc doctor\\n')\nsys.exit(1)\n")
     with pytest.raises(gi.Refused) as refused:
-        gi._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path, tmp_path / "report.json")
+        integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path,
+                                                tmp_path / "report.json")
     assert refused.value.token == workers.WAIT_TIMEOUT
     assert refused.value.token not in gi.VERIFIER_FAILURES
     assert "behind: atc test run x pid 1" in refused.value.detail
@@ -63,8 +66,8 @@ def test_the_verifier_learns_its_inputs_only_from_its_caller(tmp_path: Path, mon
                               "('ATC_PROJECT', 'ATC_VERSION', 'ATC_TASK')))\nsys.exit(1)\n")
     inputs = gi.cli_conventions.testkit_inputs("demo" if tasks else "", tasks)
     with pytest.raises(gi.Refused) as refused:
-        gi._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path, tmp_path / "report.json",
-                             inputs)
+        integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path,
+                                                tmp_path / "report.json", inputs)
     project = "demo" if tasks else "<none>"
     assert refused.value.token == "VERIFICATION_FAILED"
     assert refused.value.detail.endswith(f"INPUTS {project} {inputs['ATC_VERSION']} {seen}")
@@ -85,15 +88,15 @@ def test_the_verifiers_lines_reach_the_echo_as_they_land_and_its_log_ends_with_i
     argv = verifier(tmp_path, f"print('ELAPSED checks 1.0s workers 1 PASS', flush=True)\n"
                               f"while not Path({str(flag)!r}).exists():\n    time.sleep(0.1)\n"
                               "sys.stdout.write('partial')\n")
-    log = gi.verifier_log(candidate)
+    log = verifier_run.verifier_log(candidate)
     seen: list[tuple[str, bool]] = []
 
     def echo(line: str) -> None:
         seen.append((line, log.read_text(encoding="utf-8").startswith("time: ")))
         flag.write_text("x")
 
-    warning, written = gi._verify_candidate(argv, candidate, sha, "b" * 40, "c" * 40, 60, tmp_path,
-                                            tmp_path / "report.json", None, echo)
+    warning, written = integration_candidate._verify_candidate(argv, candidate, sha, "b" * 40, "c" * 40, 60, tmp_path,
+                                                               tmp_path / "report.json", None, echo)
     assert seen == [("ELAPSED checks 1.0s workers 1 PASS", True), ("partial", True)]
     text = written.read_text(encoding="utf-8")
     assert "--- stdout ---\nELAPSED checks 1.0s workers 1 PASS\npartial\n--- stderr ---\n" in text

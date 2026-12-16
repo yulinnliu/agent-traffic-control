@@ -18,6 +18,7 @@ sys.path.insert(0, str(TESTKIT_SRC))
 
 import git_history
 import git_integrate as gi
+import integration_evidence
 import atc_testkit
 from atc_testkit import evidence as ev
 from atc_testkit.git import SelectionError
@@ -454,11 +455,11 @@ def test_report_carries_the_compared_fields(tmp_path: Path) -> None:
         "inputs": None,
         "checks": ["RUFF"],
     }
-    assert gi._valid_report(report)
+    assert integration_evidence._valid_report(report)
     ran = {"ran_on": "a" * 40, "digest": "d" * 64, "excluded": ["docs/x.md"]}
     ev.write_report({ev.REPORT_ENV: str(target)}, tmp_path, [A], STAGES, inputs=ran)
     report = json.loads(target.read_text(encoding="utf-8"))
-    assert report["inputs"] == ran and gi._valid_report(report)
+    assert report["inputs"] == ran and integration_evidence._valid_report(report)
 
 
 @pytest.mark.unit
@@ -470,5 +471,6 @@ def test_the_report_records_the_slack_the_environment_sets(tmp_path: Path) -> No
 
 @pytest.mark.unit
 def test_the_evidence_module_names_the_schemas_and_directory_atc_integrate_reads() -> None:
-    assert (ev.REPORT_SCHEMA, ev.RECORD_SCHEMA) == (gi.REPORT_SCHEMAS[-1], gi.EVIDENCE_SCHEMA)
-    assert ev.EVIDENCE_DIR == gi.EVIDENCE_DIR
+    assert (ev.REPORT_SCHEMA, ev.RECORD_SCHEMA) == (integration_evidence.REPORT_SCHEMAS[-1],
+                                                    integration_evidence.EVIDENCE_SCHEMA)
+    assert ev.EVIDENCE_DIR == integration_evidence.EVIDENCE_DIR

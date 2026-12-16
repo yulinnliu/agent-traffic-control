@@ -16,6 +16,11 @@ import atc_cli
 import git_history
 import git_integrate as gi
 import git_preflight as gp
+import integration_candidate
+import integration_evidence
+import integration_stop
+import integration_target
+import verifier_run
 
 SETTLE = 20.0  # seconds a process gets to reach a state on a loaded host
 
@@ -62,7 +67,7 @@ def repo(tmp_path: Path, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch,
 TASK_PREFIX = "ATC"
 # The record ID each topic branch carries, allocated by `topic`; `integrate` names it.
 TASK_IDS: dict[str, str] = {"topic": "ATC-0001"}  # the default branch of `topic`
-OWNER = gi.OWNER_RUN_QUOTE
+OWNER = integration_target.OWNER_RUN_QUOTE
 
 
 def task_id(branch: str) -> str:
@@ -185,7 +190,7 @@ def test_no_ff_merges_with_subject_and_parents(repo: Path, capsys: pytest.Captur
     ("feature/demo", "feature/demo"),
 ])
 def test_topic_name(branch: str, expected: str) -> None:
-    assert gi.topic_name(branch) == expected
+    assert integration_candidate.topic_name(branch) == expected
 
 
 @pytest.mark.parametrize("branch", ["topic/x-y", "task/x-y"])
@@ -324,7 +329,7 @@ def colliding_commits(repo: Path, length: int) -> tuple[str, str]:
 def test_an_ambiguous_prefix_stops_and_lists_the_matches(
         repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     # Git abbreviates no shorter than four characters, so the floor drops to four.
-    monkeypatch.setattr(gi, "MIN_PREFIX", 4)
+    monkeypatch.setattr(integration_target, "MIN_PREFIX", 4)
     topic(repo, {"a.txt": "a2\n"})
     first_id, second_id = colliding_commits(repo, 4)
     before = main_tip(repo)
@@ -583,14 +588,14 @@ def test_verifier_timeout_kills_descendant_processes(
     declare_verifier(repo, descendant_verifier(sleeper, reparent=reparent, wrapper_exits=False), timeout="1")
     tip = topic(repo, {"a.txt": "a2\n"})
     before = main_tip(repo)
-    terminate, killed = gi._ProcessTree.terminate, []
+    terminate, killed = verifier_run._ProcessTree.terminate, []
 
     def once_the_sleeper_runs(tree, process) -> None:
         wait_until(ready_file(sleeper).exists, "the sleeper never started")
         killed.append(time.monotonic())
         terminate(tree, process)
 
-    monkeypatch.setattr(gi._ProcessTree, "terminate", once_the_sleeper_runs)
+    monkeypatch.setattr(verifier_run._ProcessTree, "terminate", once_the_sleeper_runs)
     assert integrate(repo, "topic", tip) == 3
     elapsed = time.monotonic() - killed[0]
     assert "candidate verification timed out" in capsys.readouterr().err
@@ -660,12 +665,12 @@ def test_the_verifier_output_is_captured_under_systmp(
     repo: Path, atc_tmp: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     created = []
-    temporary_file = gi.tempfile.TemporaryFile
+    temporary_file = verifier_run.tempfile.TemporaryFile
 
     def recording(*args, **kwargs):
         created.append(kwargs.get("dir"))
         return temporary_file(*args, **kwargs)
-    monkeypatch.setattr(gi.tempfile, "TemporaryFile", recording)
+    monkeypatch.setattr(verifier_run.tempfile, "TemporaryFile", recording)
     verifier_view(repo, capsys)
     # stdout goes to the log beside the candidate as it runs; stderr to a temporary file.
     assert created == [atc_tmp / "systmp"]
@@ -734,14 +739,14 @@ def test_text_mode_warns_when_candidate_worktree_is_retained(
     repo: Path, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
-    real_git = gi.git
+    real_git = integration_candidate.git
 
     def refuse_worktree_remove(repo_arg, *args, **kwargs):
         if args[:2] == ("worktree", "remove"):
             return subprocess.CompletedProcess(args, 1, "", "simulated: directory in use")
         return real_git(repo_arg, *args, **kwargs)
 
-    monkeypatch.setattr(gi, "git", refuse_worktree_remove)
+    monkeypatch.setattr(integration_candidate, "git", refuse_worktree_remove)
     assert integrate(repo, "topic", tip) == 0
     captured = capsys.readouterr()
     assert main_tip(repo) == tip
@@ -754,7 +759,7 @@ def test_text_mode_warns_when_candidate_worktree_is_retained(
 def test_job_object_fallback_is_reported(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(gi, "_create_kill_on_close_job", lambda: None)
+    monkeypatch.setattr(verifier_run, "_create_kill_on_close_job", lambda: None)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
@@ -869,11 +874,65 @@ def test_post_integration_checkout_change_keeps_recovery_ref(
 
 
 
+CANDIDATES = "refs/atc/integration-candidates"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("refused", "code", "line", "kept"), [
+    (("merge", "--ff-only"), 3,
+     "STOP REF_DRIFT: checkout-aware fast-forward rejected candidate; main was not reset: simulated", True),
+    (("update-ref", CANDIDATES), 2,
+     "ERROR CANDIDATE_REF_FAILED could not retain candidate recovery ref: simulated", False),
+], ids=["fast-forward", "recovery-ref"])
+def test_a_refused_update_of_main_leaves_main_and_says_why(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    refused: tuple[str, str], code: int, line: str, kept: bool,
+) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    before = main_tip(repo)
+    real_git = gi.git
+
+    def refusing(repo_arg, *args, **kwargs):
+        if args[0] == refused[0] and args[1].startswith(refused[1]):
+            return subprocess.CompletedProcess(args, 1, "", "simulated")
+        return real_git(repo_arg, *args, **kwargs)
+
+    monkeypatch.setattr(gi, "git", refusing)
+    assert integrate(repo, "topic", tip) == code
+    assert refusal(capsys.readouterr().err)[0] == line
+    assert main_tip(repo) == before and run_git(repo, "status", "--porcelain") == ""
+    assert (run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{tip}") is kept
+    assert not (repo / ".git" / "atc" / "integrations.jsonl").exists()
+
+
+@pytest.mark.integration
+def test_a_fast_forward_that_moves_another_branch_requires_recovery_and_is_not_recorded(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    before = main_tip(repo)
+    real_git = gi.git
+
+    def switch_before_ff(repo_arg, *args, **kwargs):
+        if args[:2] == ("merge", "--ff-only"):
+            real_git(repo, "switch", "-q", "-c", "other")
+        return real_git(repo_arg, *args, **kwargs)
+
+    monkeypatch.setattr(gi, "git", switch_before_ff)
+    assert integrate(repo, "topic", tip, "--json") == 3
+    data = json.loads(capsys.readouterr().out)
+    assert (data["refusal"]["reason"], data["recovery_required"]) == ("RECOVERY_REQUIRED", True)
+    assert data["main_after"] == main_tip(repo) == before
+    assert run_git(repo, "rev-parse", "HEAD", "other").split() == [tip, tip]
+    assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{tip}"
+    assert not (repo / ".git" / "atc" / "integrations.jsonl").exists()
+
+
 def test_no_ff_parents_mismatch_fails_verification(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     publish(repo, "topic")
     commit(repo, "c.txt", "c\n")
-    real = gi.git
+    real = integration_candidate.git
     moved = []
 
     def advance_before_merge(repo_arg, *args, **kwargs):
@@ -881,7 +940,7 @@ def test_no_ff_parents_mismatch_fails_verification(repo: Path, monkeypatch: pyte
             moved.append(commit(repo, "d.txt", "d\n"))
         return real(repo_arg, *args, **kwargs)
 
-    monkeypatch.setattr(gi, "git", advance_before_merge)
+    monkeypatch.setattr(integration_candidate, "git", advance_before_merge)
     assert integrate(repo, "topic", tip) == 3
     assert "main drifted after candidate verification" in capsys.readouterr().err
     assert main_tip(repo) == moved[0]
@@ -926,7 +985,7 @@ def test_json_fields(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     }
 
     second = topic(repo, {"b.txt": "b2\n"}, branch="next")
-    publish(repo, "next")
+    publish(repo, "main", "next")
     base = commit(repo, "c.txt", "c\n")
     assert integrate(repo, "next", second, "--json") == 0
     data = json.loads(capsys.readouterr().out)
@@ -935,6 +994,8 @@ def test_json_fields(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert (data["main_after"], data["candidate_sha"], data["first_parent"], data["second_parent"]) == (main_tip(repo), main_tip(repo), base, second)
     assert data["verification"] == "PASS"
     assert data["message"] == "merge(next): integrate reviewed changes"
+    approved = {entry["sha"]: entry["push_approval"] for entry in data["push"]["commits"]}
+    assert approved == {base: False, second: True, main_tip(repo): True}
 
 
 def test_json_stop_carries_preflight(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1099,10 +1160,11 @@ def test_failed_verification_writes_no_record(repo: Path, capsys: pytest.Capture
     assert integrate_with(repo, "topic", tip, "--json") == 3
     data = json.loads(capsys.readouterr().out)
     assert (data["verification"], data["evidence"], data["evidence_reason"]) == ("NOT_RUN", None, None)
+    assert data["candidate_sha"] == tip
     assert main_tip(repo) == before
     assert records(repo) == []
     assert leftover_reports() == []
-    failed_path = gi.candidate_record_path(repo, "FF", before, tip)
+    failed_path = integration_evidence.candidate_record_path(repo, "FF", before, tip)
     assert failed_path.is_file()
     failed = json.loads(failed_path.read_text(encoding="utf-8"))
     assert (failed["result"], failed["clean"], failed["report"]) == ("FAIL", False, None)
@@ -1113,7 +1175,7 @@ def test_record_write_failure_keeps_the_integration(
 ) -> None:
     def refuse(*_args):
         raise OSError("read-only")
-    monkeypatch.setattr(gi, "_write_evidence", refuse)
+    monkeypatch.setattr(gi, "write_evidence", refuse)
     declare_verifier(repo, report_command(json.dumps(REPORT)))
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 0
@@ -1517,7 +1579,8 @@ def test_check_warns_of_whitespace_problems_and_keeps_its_verdict(repo: Path, ca
 
 def not_warnings(text: str) -> list[str]:
     """The stderr lines that are neither a warning nor progress: a step's line or a line the verifier printed."""
-    return [line for line in text.splitlines() if not line.startswith(("WARNING ", "STEP ", gi.ECHO_PREFIX))]
+    return [line for line in text.splitlines()
+            if not line.startswith(("WARNING ", "STEP ", integration_candidate.ECHO_PREFIX))]
 
 
 @pytest.mark.integration
@@ -1604,14 +1667,14 @@ def test_atc_verify_builds_the_merge_for_a_no_ff_and_moves_nothing(repo: Path, c
     before = commit(repo, "c.txt", "c\n")
     refs = run_git(repo, "for-each-ref")
     seen = []
-    real = gi._verify_candidate
+    real = integration_candidate._verify_candidate
 
     def record_candidate(argv, candidate_dir, candidate_sha, *rest):
         seen.append(run_git(candidate_dir, "rev-parse", "HEAD^1", "HEAD^2").split())
         return real(argv, candidate_dir, candidate_sha, *rest)
 
     gi_patch = pytest.MonkeyPatch()
-    gi_patch.setattr(gi, "_verify_candidate", record_candidate)
+    gi_patch.setattr(integration_candidate, "_verify_candidate", record_candidate)
     try:
         assert verify(repo, "worktree-claude+demo-topic", tip) == 0
     finally:
@@ -1655,12 +1718,12 @@ def test_the_candidate_has_an_owner_marker_while_it_exists(repo: Path, atc_tmp: 
                                                            monkeypatch: pytest.MonkeyPatch) -> None:
     from atc_testkit import owner
     seen: dict = {}
-    real = gi._verify_candidate
+    real = integration_candidate._verify_candidate
 
     def spy(argv, candidate_dir, *rest):
         seen.update(owner.read_marker(candidate_dir) or {}, state=owner.state(candidate_dir)[0])
         return real(argv, candidate_dir, *rest)
-    monkeypatch.setattr(gi, "_verify_candidate", spy)
+    monkeypatch.setattr(integration_candidate, "_verify_candidate", spy)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", tip) == 0
     assert (seen["state"], seen["command"], seen["pid"], seen["repo"]) == ("in use", "integrate", os.getpid(), str(repo))
@@ -1679,7 +1742,8 @@ def test_a_dirty_locked_candidate_is_removed_and_a_gone_one_loses_only_its_recor
     (dirty / "new.txt").write_text("new\n", encoding="utf-8")
     shutil.rmtree(gone)
     shutil.rmtree(kept)
-    assert gi._remove_candidate(repo, dirty) is None and gi._remove_candidate(repo, gone) is None
+    assert integration_candidate._remove_candidate(repo, dirty) is None
+    assert integration_candidate._remove_candidate(repo, gone) is None
     listed = run_git(repo, "worktree", "list", "--porcelain")
     assert not dirty.exists() and "candidates/dirty" not in listed and "candidates/gone" not in listed
     assert "candidates/kept" in listed
@@ -1696,8 +1760,8 @@ def test_a_failed_record_cleanup_is_the_cleanup_warning(repo: Path, atc_tmp: Pat
     def refuse(_common, _candidate):
         raise OSError("held open")
     monkeypatch.setattr(scratch, "forget_worktree", refuse)
-    assert gi._remove_candidate(repo, gone) == f"candidate worktree record retained for {gone}: held open"
-    assert "retained for" in gi._remove_candidate(repo.parent / "not-a-repo", gone)
+    assert integration_candidate._remove_candidate(repo, gone) == f"candidate worktree record retained for {gone}: held open"
+    assert "retained for" in integration_candidate._remove_candidate(repo.parent / "not-a-repo", gone)
 
 
 @pytest.mark.integration
@@ -1711,7 +1775,7 @@ def test_no_sha_and_no_pass_review_stops_with_no_pass_review(repo: Path, tmp_pat
     with pytest.raises(gi.Refused) as caught:
         gi.target_args("ATC-0001", None, repo.parent, check=True, environ=dict(os.environ))
     assert caught.value.token == "NO_PASS_REVIEW"
-    assert caught.value.next == gi.NEXT["NO_PASS_REVIEW"]
+    assert caught.value.next == integration_stop.NEXT["NO_PASS_REVIEW"]
     assert "--sha" in caught.value.next
     assert "NO_REVIEWED_SHA" not in str(caught.value.token)
     assert close_out.latest_pass_review("ATC-0001", dict(os.environ)) is None

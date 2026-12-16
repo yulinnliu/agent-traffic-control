@@ -1,7 +1,7 @@
 """The `## Integration verification` section of a repository's AGENTS.md.
 
 Governance `GIT_WORKFLOW.md` § Project verification section defines its lines;
-`validate_workspace.py` checks them and `git_integrate.py` reads its verifier
+`validate_workspace.py` checks them and `integration_target.py` reads its verifier
 argv file and timeout from them.
 """
 from __future__ import annotations

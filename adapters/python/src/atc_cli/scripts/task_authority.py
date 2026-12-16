@@ -1,6 +1,6 @@
 """The task and authority of one `atc integrate` run (`docs/TASKS.md` § Authority on `main`).
 
-`git_integrate.py` calls these after it has resolved the repository, the
+`integration_target.py` calls these after it has resolved the repository, the
 branch and the reviewed SHA; each check raises `Stop` with the token the run
 stops on. Every read goes through Git objects, never a working tree.
 """

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import git_integrate as gi
+import integration_evidence
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     commit, declare_verifier, evidence_dir, integrate, main_tip, publish, records, repo, run_git, task_at, topic,
 )
@@ -39,7 +40,7 @@ def counting_verifier(tmp_path: Path) -> tuple[str, Path, Path]:
     return json.dumps([sys.executable, "-c", script]), runs, failing
 
 
-# The fields of a candidate record `atc integrate` compares before it reuses it (git_integrate.reuse_check).
+# The fields of a candidate record `atc integrate` compares before it reuses it (integration_evidence.reuse_check).
 REUSE_FIELDS = ("schema", "kind", "result", "clean", "expected_main", "reviewed", "carried_over_from", "verdict",
                 "tree", "verify_argv", "timeout", "platform", "report")
 
@@ -67,7 +68,7 @@ def counted(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tupl
 
 
 def candidate_record(repo: Path, verdict: str, base: str, reviewed: str) -> dict:
-    return json.loads(gi.candidate_record_path(repo, verdict, base, reviewed).read_text(encoding="utf-8"))
+    return json.loads(integration_evidence.candidate_record_path(repo, verdict, base, reviewed).read_text(encoding="utf-8"))
 
 
 def test_integrate_reuses_a_passing_verify_of_the_same_candidate(
@@ -78,7 +79,7 @@ def test_integrate_reuses_a_passing_verify_of_the_same_candidate(
     assert verify(repo, tip, "--json") == 0
     out = json.loads(capsys.readouterr().out)
     record = candidate_record(repo, "FF", base, tip)
-    assert out["candidate_record"] == str(gi.candidate_record_path(repo, "FF", base, tip))
+    assert out["candidate_record"] == str(integration_evidence.candidate_record_path(repo, "FF", base, tip))
     assert (record["kind"], record["result"], record["clean"], record["candidate_sha"]) == ("verify", "PASS", True, tip)
     assert record["tree"] == run_git(repo, "rev-parse", f"{tip}^{{tree}}") and record["timeout"] == 300
     assert records(repo) == [] and run_count(runs) == 1
@@ -115,6 +116,7 @@ def test_a_merge_candidate_is_reused_when_its_tree_matches(
     assert run_git(repo, "rev-parse", f"{data['candidate_sha']}^{{tree}}") == record["tree"]
     evidence = json.loads(Path(data["evidence"]).read_text(encoding="utf-8"))
     assert (evidence.get("reused") or {}).get("candidate_sha") == record["candidate_sha"] != data["candidate_sha"]
+    assert evidence["verified_at"] == record["verified_at"]  # the verifier's own time, over a second before this run
 
 
 def test_a_built_merge_whose_tree_is_not_the_one_the_reuse_check_read_stops(
@@ -140,7 +142,7 @@ def test_a_built_merge_whose_tree_is_not_the_one_the_reuse_check_read_stops(
 
 
 def tamper(repo: Path, base: str, tip: str, change) -> None:
-    path = gi.candidate_record_path(repo, "FF", base, tip)
+    path = integration_evidence.candidate_record_path(repo, "FF", base, tip)
     record = json.loads(path.read_text(encoding="utf-8"))
     change(record)
     path.write_text(json.dumps(record), encoding="utf-8")
@@ -211,7 +213,7 @@ def test_an_unreadable_record_runs_the_verifier(repo: Path, counted: tuple[Path,
     runs, _failing = counted
     tip = topic(repo, {"a.txt": "a2\n"})
     assert verify(repo, tip) == 0
-    gi.candidate_record_path(repo, "FF", main_tip(repo), tip).write_text("{", encoding="utf-8")
+    integration_evidence.candidate_record_path(repo, "FF", main_tip(repo), tip).write_text("{", encoding="utf-8")
     capsys.readouterr()
     assert integrate(repo, "topic", tip, "--json") == 0
     assert run_count(runs) == 2 and json.loads(capsys.readouterr().out)["verification_reuse"] == "UNREADABLE"
@@ -270,15 +272,15 @@ def test_verify_without_a_report_or_for_records_only_writes_no_record(repo: Path
     base = main_tip(repo)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert verify(repo, tip) == 0
-    assert not gi.candidate_record_path(repo, "FF", base, tip).exists()
+    assert not integration_evidence.candidate_record_path(repo, "FF", base, tip).exists()
 
 
 def test_the_gate_never_reads_a_verify_record_and_old_ones_expire(repo: Path, counted: tuple[Path, Path]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
-    stale = evidence_dir(repo) / gi.CANDIDATE_RECORDS / "FF-old-old.json"
+    stale = evidence_dir(repo) / integration_evidence.CANDIDATE_RECORDS / "FF-old-old.json"
     stale.parent.mkdir(parents=True)
     stale.write_text("{}", encoding="utf-8")
-    old = time.time() - gi.EVIDENCE_RETENTION_SECONDS - 60
+    old = time.time() - integration_evidence.EVIDENCE_RETENTION_SECONDS - 60
     os.utime(stale, (old, old))
     assert verify(repo, tip) == 0
     assert not stale.exists()
