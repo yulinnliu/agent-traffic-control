@@ -400,7 +400,7 @@ the verifier.
 | What | Where | Why |
 | --- | --- | --- |
 | Workspace map, project checkouts, worktrees, project data | `workspace.yaml`, `projects/`, `worktrees/`, `state/<name>-data/` | bound to one workspace checkout (`LAYOUT.md`) |
-| Verification evidence records, integration slot lock | the repository's git common directory | bound to one repository |
+| Verification evidence records, the integration ledger, the ledger lines of candidates with a recovery ref, integration slot lock | the repository's git common directory | bound to one repository |
 | The latest pre-push gate logs | the checkout's ignored `.tmp/` directory | read next to the checkout after a refused push |
 | Installed `atc` command | uv's tool bin directory (`~/.local/bin`), and its environment `<uv tool dir>/agent-traffic-control` | installer convention; the Owner's `uv tool install` of a release tag (`WORKFLOW.md` § Installing a release) |
 | A product's runtime files | the product's own locations (`PROJECT_RUNTIME.md`) | product state, not ATC's |

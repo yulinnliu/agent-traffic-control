@@ -138,9 +138,12 @@ verdict lines and the `--json` object; `--check` prints no step line.
 The coordinator reads completion from Git at its next turn: the task's line
 in `<git common dir>/atc/integrations.jsonl` with the reviewed SHA as
 `reviewed`, or after a carry-over as `carried_over_from` with the rebased tip
-as `reviewed`, and `main` at or past its `candidate_sha`. A stop the Owner shows follows its
-`hint`; `VERIFICATION_FAILED` names the failing tests in the verifier's log,
-and the fix goes back to review.
+as `reviewed`, and `main` at or past its `candidate_sha`. An
+integration interrupted after `main` moved has no line yet: the same command,
+run again, writes it and prints `RECOVERED`, and so does the next integration
+of the repository. A stop the Owner shows follows its `hint`;
+`VERIFICATION_FAILED` names the failing tests in the verifier's log, and the
+fix goes back to review.
 
 ## 6. Coordinator: close
 
