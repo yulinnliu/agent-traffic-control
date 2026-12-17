@@ -62,7 +62,7 @@ from reading is sent as a FAIL with no test or mutant run after it.
    credentials from the shell that runs it. `LINT_FAILED` or a failed lint is
    a FAIL with nothing read or run after it. Tests and
    mutants never run in a live worktree. Prepare and delete a `.venv` in the
-   copy as "Writer: the step report" says. An exported tree can differ only
+   copy as "Scratches and .venv" says. An exported tree can differ only
    in line endings, so compare files with carriage returns ignored. Done when
    an import-location guard proves the copy, not an installed checkout, is
    what runs; without `atc-testkit`, when every command ran with the

@@ -57,6 +57,38 @@ the `atc-coordinator` skill's `references/briefs.md`.
   identify it. A task ID from another project's numbering is dropped and
   pointed out.
 
+## Scratches and .venv
+
+Where the project runs its tests through `atc-testkit`, run the task's
+related tests against the worktree with `atc test <task>`; `atc test -h`
+gives the other forms. Elsewhere the targeted test commands are the ones the
+project's `AGENTS.md` names, and a scratch copy of a commit is
+`atc checkout <project> <sha> --no-git --task <task>`: the export
+`<tmp>/<task>-<sha7>/tree`, where the project's install runs. Every run and
+every such export registers its scratch to the task
+(`atc test --list <task>` lists them), so `atc task close` removes it; a
+file or directory under `<tmp>` named for the task but not registered to it is
+listed for the Owner's consent and never deleted. A reviewer, a subagent
+included, writes its own output files (captured output, notes, logs) only
+inside a scratch registered to the task, never directly under `<tmp>`,
+where close-out does not collect them; the verdict file alone goes to
+`~/.atc/reports/`. `<tmp>` is `~/.atc/tmp`,
+or `ATC_TMP` when that is set. The run removes every
+`HAMI_*` variable so the host's project settings stay out of it, points each
+data-root variable the tree's `[tool.atc-testkit]` names, or
+`QUANT_DATA_ROOT` when it names none, at `<scratch>/qdr`, makes the scratch
+the temporary directory, and proves with its import-location guard that the
+imports come from the tree (`COPY_IMPORT_MISMATCH`, exit 8).
+
+A tree that runs source child processes needs a `.venv`:
+
+- Prepare it as the project's `AGENTS.md` says; never with Git Bash `ln -s`,
+  which copies the whole venv here.
+- `atc test <task> --clean` takes every `.venv` beside a `pyproject.toml`
+  in the task's scratches out as a link.
+- A worktree's `.venv` junction comes out as the link alone, with
+  `cmd //c rmdir` on its literal path, before the worktree's own cleanup.
+
 ## Writer: the design step
 
 A task that needs a design first starts with it: the writer's first step
@@ -111,36 +143,6 @@ After a PASS the reviewed SHA is frozen; fixes go in new commits. After a
 FAIL verdict the writer may amend or squash the fixes into the reviewed
 commits instead (governance `GIT_WORKFLOW.md` § After formal review) and
 reports the new tip.
-
-Where the project runs its tests through `atc-testkit`, run the task's
-related tests against the worktree with `atc test <task>`; `atc test -h`
-gives the other forms. Elsewhere the targeted test commands are the ones the
-project's `AGENTS.md` names, and a scratch copy of a commit is
-`atc checkout <project> <sha> --no-git --task <task>`: the export
-`<tmp>/<task>-<sha7>/tree`, where the project's install runs. Every run and
-every such export registers its scratch to the task
-(`atc test --list <task>` lists them), so `atc task close` removes it; a
-file or directory under `<tmp>` named for the task but not registered to it is
-listed for the Owner's consent and never deleted. A reviewer, a subagent
-included, writes its own output files (captured output, notes, logs) only
-inside a scratch registered to the task, never directly under `<tmp>`,
-where close-out does not collect them; the verdict file alone goes to
-`~/.atc/reports/`. `<tmp>` is `~/.atc/tmp`,
-or `ATC_TMP` when that is set. The run removes every
-`HAMI_*` variable so the host's project settings stay out of it, points each
-data-root variable the tree's `[tool.atc-testkit]` names, or
-`QUANT_DATA_ROOT` when it names none, at `<scratch>/qdr`, makes the scratch
-the temporary directory, and proves with its import-location guard that the
-imports come from the tree (`COPY_IMPORT_MISMATCH`, exit 8).
-
-A tree that runs source child processes needs a `.venv`:
-
-- Prepare it as the project's `AGENTS.md` says; never with Git Bash `ln -s`,
-  which copies the whole venv here.
-- `atc test <task> --clean` takes every `.venv` beside a `pyproject.toml`
-  in the task's scratches out as a link.
-- A worktree's `.venv` junction comes out as the link alone, with
-  `cmd //c rmdir` on its literal path, before the worktree's own cleanup.
 
 ## Writer: after a PASS
 

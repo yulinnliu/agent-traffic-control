@@ -44,8 +44,8 @@ Work rules:
     no environment prefix (governance GIT_WORKFLOW.md § Owner-run commands).
   - Ad-hoc probe files (scripts, plugins, measurement output) go in your
     session's own scratchpad, never in the worktree and never in a
-    directory made by hand under `<tmp>` (atc-review "Writer: the step
-    report").
+    directory made by hand under `<tmp>` (atc-review "Scratches and
+    .venv").
   - Finish as atc-review "Writer: the step report" step 5: one line, the
     report's path and the tip's full 40-character SHA. The report file is
     `~/.atc/reports/<ID>-<full 40-character SHA>.md`, never the notes
