@@ -2,7 +2,7 @@ task_id: ATC-0114
 title: Release atc 0.16.0 and atc-testkit 0.22.0
 repository: yulinnliu/agent-traffic-control
 base_sha: 7c6e580e757602ffd7cbbc840de7dd77c276e558
-scope: 'Release `atc` 0.16.0 and `atc-testkit` 0.22.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.16.0 --testkit 0.22.0` (with `--min-atc` only if the tasks since v0.15.0 require it), the release notes `docs/releases/v0.16.0.md` for ATC-0107 to ATC-0113 and this task, and `release check`. The Owner tags, installs and re-syncs after integration.'
+scope: 'Release `atc` 0.16.0 and `atc-testkit` 0.22.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.16.0 --testkit 0.22.0` (with `--min-atc` only if the tasks since v0.15.0 require it), the release notes `docs/releases/v0.16.0.md` for ATC-0107 to ATC-0113 and this task, and `release check`. Also: the two failures of the Linux CI run 49980937978 on `main` at 7c6e580, the test of a run that waits once for host workers (ATC-0110) and the test of a dependency digest of either line end (ATC-0109), with a search of the tests since v0.15.0 for the same patterns; the tests whose short limit also covers a child interpreter''s start, in `test_testkit_stall.py` and `test_hook_table.py`, found when the candidate run failed on one; and in `RELEASING.md` a step before the install precondition when the installed release must finish something first. The Owner tags, installs and re-syncs after integration.'
 tests: standard
 governance_source: yulinnliu/agent-traffic-control
 governance_revision: 7c6e580e757602ffd7cbbc840de7dd77c276e558
@@ -16,3 +16,5 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-17: 「開發版任務」, on the coordinator''s question that named the versions atc 0.16.0 / atc-testkit 0.22.0 (minor: moved testkit names, new behaviour).'
+- 'Scope before this update: Release `atc` 0.16.0 and `atc-testkit` 0.22.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.16.0 --testkit 0.22.0` (with `--min-atc` only if the tasks since v0.15.0 require it), the release notes `docs/releases/v0.16.0.md` for ATC-0107 to ATC-0113 and this task, and `release check`. The Owner tags, installs and re-syncs after integration.'
+- 'Scope before this update: Release `atc` 0.16.0 and `atc-testkit` 0.22.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.16.0 --testkit 0.22.0` (with `--min-atc` only if the tasks since v0.15.0 require it), the release notes `docs/releases/v0.16.0.md` for ATC-0107 to ATC-0113 and this task, and `release check`. Also the two failures of the Linux CI run 49980937978 on `main` at 7c6e580: the test of a run that waits once for host workers (ATC-0110) and the test of a dependency digest of either line end (ATC-0109), with a search of the tests since v0.15.0 for the same patterns. The Owner tags, installs and re-syncs after integration.'
