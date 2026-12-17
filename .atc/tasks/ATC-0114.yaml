@@ -1,0 +1,18 @@
+task_id: ATC-0114
+title: Release atc 0.16.0 and atc-testkit 0.22.0
+repository: yulinnliu/agent-traffic-control
+base_sha: 7c6e580e757602ffd7cbbc840de7dd77c276e558
+scope: 'Release `atc` 0.16.0 and `atc-testkit` 0.22.0 per `docs/development/RELEASING.md`: `atc-maintain release prepare 0.16.0 --testkit 0.22.0` (with `--min-atc` only if the tasks since v0.15.0 require it), the release notes `docs/releases/v0.16.0.md` for ATC-0107 to ATC-0113 and this task, and `release check`. The Owner tags, installs and re-syncs after integration.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 7c6e580e757602ffd7cbbc840de7dd77c276e558
+branch: claude+ATC-0114
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-17: 「開發版任務」, on the coordinator''s question that named the versions atc 0.16.0 / atc-testkit 0.22.0 (minor: moved testkit names, new behaviour).'
