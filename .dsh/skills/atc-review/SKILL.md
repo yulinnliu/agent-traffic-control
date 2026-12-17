@@ -13,7 +13,9 @@ the form of the verdict are only there. This file holds what both roles share
 and the writer's part.
 
 A coordinator reads one section of that file, "Reviewer: the verdict block",
-before it acts on a verdict. A writer works from this file alone.
+before it acts on a verdict. A writer works from this file alone, except in
+the design step: its writer reads there, in "Reviewer: the review", the two
+lenses a design is judged by, zoom out and implementation readiness.
 
 Two sessions share one task and never see each other: the **writer** commits
 on its topic branch, the **reviewer** reviews and never edits that branch,
