@@ -2,8 +2,9 @@
 
 It registers the markers, enforces the marker contract, groups tests that share a wider-scoped fixture for
 ``--dist loadgroup`` (docs/TESTKIT.md § Stages), moves the temporary directory (docs/ATC_HOME.md § Resolving the
-locations), ends child processes (docs/TESTKIT.md § Child processes) and, on the interactive desktop, refuses Tk
-windows of tests not marked ``interactive_desktop`` (docs/TESTKIT.md § Private desktop).
+locations), ends child processes (docs/TESTKIT.md § Child processes), on Windows sets how its process uses the
+processor (docs/TESTKIT.md § Processor use) and, on the interactive desktop, refuses Tk windows of tests not marked
+``interactive_desktop`` (docs/TESTKIT.md § Private desktop).
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from . import children, config as project_config, desktop_guard, inputs, locations
+from . import children, config as project_config, cores, desktop_guard, inputs, locations
 from .markers import MARKER_DESCRIPTIONS, load_unmarked_baseline, marker_contract_violations
 
 TEMP_ROOT_VARIABLE = "PYTEST_DEBUG_TEMPROOT"
@@ -48,6 +49,7 @@ def reap_seconds(config) -> float:
 
 
 def pytest_configure(config):
+    cores.claim()
     for name, description in MARKER_DESCRIPTIONS.items():
         config.addinivalue_line("markers", f"{name}: {description}")
     reap_seconds(config)

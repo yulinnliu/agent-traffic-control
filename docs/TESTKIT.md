@@ -21,8 +21,9 @@ execution commands, parallelism, platform initialization and diagnostics.
 - The project's root `conftest.py` registers the testkit's pytest plugin and
   nothing else of its own for the concerns below. The plugin registers the
   markers, enforces the marker contract, moves the temporary directory
-  (`ATC_HOME.md` § Resolving the locations) and ends child processes
-  (§ Child processes).
+  (`ATC_HOME.md` § Resolving the locations), ends child processes
+  (§ Child processes) and, on Windows, sets how its process uses the
+  processor (§ Processor use).
 - `[tool.atc-testkit]` in `pyproject.toml` holds the project's data under the
   keys listed in § What a project supplies. The selection policy and the
   static checks stay in the project's Python file.
@@ -910,6 +911,20 @@ A test starts a child process through the testkit's `start` or `run`.
 - The testkit reads the process list and command lines itself, through the
   standard library and the tools the operating system ships (`ps` outside
   Windows). It imports no product code and no third-party package for it.
+
+## Processor use
+
+On Windows every pytest process that loads the plugin, the xdist workers
+included, declares that its execution speed is not to be throttled, so
+Windows does not hold it to a hybrid processor's efficiency cores, and
+lowers its own priority from `Normal` to `BelowNormal`, so the desktop goes
+first. A pytest process at another priority keeps it: `Idle` and
+`BelowNormal` reach it from its caller, while a virtual environment's
+interpreter starts at `Normal` under a caller above that and is lowered. The
+processes a test starts inherit the lowered priority and not the
+declaration. No system setting and no other program changes. Where Windows
+lacks the call neither changes, and where it refuses the call only the
+priority does; the tests run either way. Other systems are unaffected.
 
 ## Private desktop
 

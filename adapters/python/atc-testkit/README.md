@@ -40,8 +40,10 @@ sets pytest `strict_markers` also fails collection on an unregistered marker.
 `pytest_plugins = ("atc_testkit.plugin",)`. It moves a run's temporary directory
 below the ATC home, enforces the marker contract, ends the child processes a test
 started through `children`, and fails a run that leaves one alive
-(`CHILD_PROCESSES_ALIVE`). On the interactive Windows desktop it refuses a Tk
-window for a test not marked `interactive_desktop`
+(`CHILD_PROCESSES_ALIVE`). On Windows it opts its process out of
+execution-speed throttling and lowers its priority from `Normal` to
+`BelowNormal` (`docs/TESTKIT.md` § Processor use). On the interactive Windows
+desktop it refuses a Tk window for a test not marked `interactive_desktop`
 (`INTERACTIVE_DESKTOP_WINDOW`; `docs/TESTKIT.md` § Private desktop).
 
 `selection` takes a repository-owned `SelectionPolicy`: dependencies, ordered test

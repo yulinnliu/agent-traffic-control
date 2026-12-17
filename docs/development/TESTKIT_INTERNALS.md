@@ -68,6 +68,15 @@ The recorder behind the mutant baseline's line records
 - Each process writes the seconds of its tests to `durations-<pid>`; a name
   two processes recorded keeps the longer time.
 
+## Processor use
+
+`atc_testkit/cores.py` makes both calls, from the plugin's
+`pytest_configure`. The declaration is
+`SetProcessInformation(ProcessPowerThrottling)` and is not inherited, so
+each pytest process makes it. A virtual environment's `python.exe` starts
+the interpreter as its child, so a declaration set on the launcher's handle
+would not reach it. The measurement is `docs/design/ATC-0112.md`.
+
 ## Host worker pool
 
 What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
