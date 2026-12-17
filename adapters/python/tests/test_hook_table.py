@@ -650,7 +650,7 @@ def test_g26_g27_the_deadline_denies_and_the_timeout_is_cached(workspace, home, 
     sleeper = tmp_path / "sleeper.py"
     sleeper.write_text(SLEEPER, encoding="utf-8")
     Counter(monkeypatch, sleeper)
-    monkeypatch.setattr(hook_state, "DEADLINE", 2.5)
+    monkeypatch.setattr(hook_state, "DEADLINE", 10.0)  # the child starts and writes its key within it
     monkeypatch.setattr(hook, "STARTED", time.monotonic())
     payload_file = tmp_path / "payload.json"
     payload_file.write_text(json.dumps(payload("git status")), encoding="utf-8")
@@ -659,7 +659,7 @@ def test_g26_g27_the_deadline_denies_and_the_timeout_is_cached(workspace, home, 
             "--atc-home", str(atc_home(home)), "--payload", str(payload_file)]
     started = time.monotonic()
     assert hook.main(argv) == 0
-    assert time.monotonic() - started < 6
+    assert time.monotonic() - started < 30
     reason = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecisionReason"]
     assert "COMPOSE_TIMEOUT" in reason
     record = json.loads(paths(workspace, home)["cache"].read_text(encoding="utf-8"))
@@ -685,7 +685,7 @@ def test_g27_a_timeout_under_the_current_key_denies_at_once(workspace, home, mon
     sleeper.write_text(KEYED_SLEEPER.format(scripts=str(hook_state.SCRIPTS)), encoding="utf-8")
     counter = Counter(monkeypatch, sleeper)
     with pytest.raises(hook_state.Failure):
-        table_now(workspace, home, seconds=3.0)
+        table_now(workspace, home, seconds=10.0)  # the child starts, imports and writes its key within it
     record = json.loads(paths(workspace, home)["cache"].read_text(encoding="utf-8"))
     assert record["failure"]["token"] == "COMPOSE_TIMEOUT" and record["sources"]
     started = time.monotonic()

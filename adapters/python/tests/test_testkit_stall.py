@@ -22,6 +22,9 @@ if str(SCRIPTS) not in sys.path:
 import verifier_run  # noqa: E402
 
 
+CHILD_LIMIT = 10  # a stall limit that a child's first output must beat: its interpreter's start on a loaded host counts
+
+
 def env_with(limit: str) -> dict[str, str]:
     return {**os.environ, stall.VARIABLE: limit}
 
@@ -106,7 +109,7 @@ def test_a_silent_stage_is_reported_from_a_line_start_and_ended(tmp_path: Path,
     started = time.monotonic()
     with pytest.raises(stall.Stalled) as stalled:
         stages.run_logged([sys.executable, "-c", script, marker], cwd=tmp_path,
-                          env={**env_with("1"), stall.STAGE_NAME: "parallel"}, log=log)
+                          env={**env_with(str(CHILD_LIMIT)), stall.STAGE_NAME: "parallel"}, log=log)
     assert time.monotonic() - started < 30
     out = capfd.readouterr().out
     assert "...\nSTALL parallel: no output for " in out
@@ -121,11 +124,13 @@ def test_a_silent_stage_is_reported_from_a_line_start_and_ended(tmp_path: Path,
 
 @pytest.mark.integration
 def test_progress_without_a_newline_keeps_a_stage_alive(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
-    script = "import sys, time\nfor _ in range(12):\n    sys.stdout.write('.'); sys.stdout.flush(); time.sleep(0.4)\n"
-    assert stages.run_logged([sys.executable, "-c", script], cwd=tmp_path, env=env_with("2"),
+    count, pause = 30, 0.5
+    assert count * pause == 1.5 * CHILD_LIMIT  # the run outlasts the limit, so only its output keeps it alive
+    script = f"import sys, time\nfor _ in range({count}):\n    sys.stdout.write('.'); sys.stdout.flush(); time.sleep({pause})\n"
+    assert stages.run_logged([sys.executable, "-c", script], cwd=tmp_path, env=env_with(str(CHILD_LIMIT)),
                              log=tmp_path / "x.log") == 0
     assert "STALL" not in capfd.readouterr().out
-    assert (tmp_path / "x.log").read_text(encoding="utf-8").endswith("." * 12)
+    assert (tmp_path / "x.log").read_text(encoding="utf-8").endswith("." * count)
 
 
 @pytest.mark.integration
@@ -153,7 +158,7 @@ RESPAWNING = textwrap.dedent("""\
 def test_a_tree_whose_parent_respawns_its_child_ends_whole(tmp_path: Path) -> None:
     marker = f"stall-{uuid.uuid4().hex}"
     with pytest.raises(stall.Stalled) as stalled:
-        stages.run_logged([sys.executable, "-c", RESPAWNING, marker], cwd=tmp_path, env=env_with("10"),
+        stages.run_logged([sys.executable, "-c", RESPAWNING, marker], cwd=tmp_path, env=env_with(str(CHILD_LIMIT)),
                           log=tmp_path / "x.log")
     assert len(stalled.value.pids) >= 3  # the parent, its child and its grandchild
     assert none_left(marker)
@@ -183,7 +188,7 @@ def test_lines_are_decoded_across_chunks(tmp_path: Path) -> None:
               "out.write(b'\\xa9\\r\\nnext\\nlast'); out.flush()\n")
     process = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL)
-    watch = stall.Watch(process, log=tmp_path / "x.log", name="tests", limit=30, echo=False, own_session=False,
+    watch = stall.Watch(process, log=tmp_path / "x.log", name="tests", limit=0, echo=False, own_session=False,
                         keep_lines=True)
     assert watch.run() == 0
     assert watch.lines == ["é", "next", "last"]

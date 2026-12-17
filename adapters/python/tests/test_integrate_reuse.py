@@ -183,8 +183,9 @@ def test_a_dependency_digest_of_either_line_end_is_reused_and_of_other_content_i
     """The checkout writes CRLF here: the report holds the digest without carriage returns, or an earlier testkit's
     digest of the raw bytes."""
     runs, _failing = counted
-    base = main_tip(repo)
-    tip = topic(repo, {".gitattributes": b"uv.lock text eol=crlf\n", "uv.lock": b"lock 1\n"})
+    # on main: `git cat-file --filters` takes the attributes from the repository's checkout, not from the candidate tree
+    base = commit(repo, ".gitattributes", "uv.lock text eol=crlf\n")
+    tip = topic(repo, {"uv.lock": b"lock 1\n"})
     assert verify(repo, tip) == 0
     digest = hashlib.sha256(reported).hexdigest()
     tamper(repo, base, tip, lambda r: r["report"]["dependency_inputs"].update({"uv.lock": digest}))

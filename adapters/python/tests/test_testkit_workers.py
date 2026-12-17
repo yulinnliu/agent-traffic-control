@@ -48,6 +48,13 @@ def start_holder(tmp_path: Path, pool: Path, size: int, count: int, seconds: flo
     return process
 
 
+def own_row(budget: workers.Budget) -> dict:
+    """The run's ledger row as its file holds it, read through the descriptor that holds its lock: on POSIX, closing
+    any other descriptor of the file drops that lock, and the next run prunes the row."""
+    os.lseek(budget.row.fd, 0, os.SEEK_SET)
+    return json.loads(os.read(budget.row.fd, workers.ROW_BYTES))
+
+
 @pytest.fixture()
 def pool_dir(tmp_path: Path) -> Path:
     return tmp_path / "run"
@@ -401,7 +408,7 @@ def test_a_run_waits_once_though_another_takes_every_token_its_parallel_stage_gi
                       "print('HELD', budget.acquire('parallel', 4, 3).count, flush=True)\ntime.sleep(120)\n",
                       encoding="utf-8")
     queued: list[subprocess.Popen] = []
-    seen: list[tuple[str, int, workers.Row]] = []
+    seen: list[tuple[str, int, dict]] = []
 
     def fake(command, *, cwd, env, log, private=False) -> int:
         if log.name == "parallel":
@@ -410,12 +417,12 @@ def test_a_run_waits_once_though_another_takes_every_token_its_parallel_stage_gi
             assert queued[0].stdout.readline().startswith("WAIT host workers: parallel needs 3 ")
         elif log.name == "serial":
             assert queued[0].stdout.readline().startswith("HELD 3")
-        seen.append((log.name, budget.pool.free(), workers._read_row(budget.row.path)))
+        seen.append((log.name, budget.pool.free(), own_row(budget)))
         return 0
 
     try:
         assert pooled_stages(tmp_path, budget, fake).token is None
-        assert [(name, free, row.stage, row.tokens) for name, free, row in seen] == [
+        assert [(name, free, row["stage"], len(row["tokens"])) for name, free, row in seen] == [
             ("parallel", 0, "parallel", 4), ("serial", 0, "serial", 1), ("interactive", 0, "interactive", 1)]
         assert budget.waited == 0 and budget.pool.free() == 1
     finally:
@@ -427,20 +434,21 @@ def test_a_run_waits_once_though_another_takes_every_token_its_parallel_stage_gi
 @pytest.mark.integration
 def test_the_row_of_a_run_on_its_kept_token_shows_that_token_and_its_stage(tmp_path: Path, pool_dir: Path) -> None:
     budget = workers.Budget(workers.Pool(pool_dir, 6), label="stages", per_worker=GIB)
-    rows: dict[str, workers.Row] = {}
+    rows: dict[str, dict] = {}
 
     def fake(command, *, cwd, env, log, private=False) -> int:
-        rows[log.name] = workers._read_row(budget.row.path)
+        rows[log.name] = own_row(budget)
         time.sleep(0.05)
         return 0
 
     assert pooled_stages(tmp_path, budget, fake).token is None
     parallel, serial = rows["parallel"], rows["serial"]
-    assert (parallel.tokens, parallel.reserved) == (4, 4 * GIB) and parallel.limit.startswith("workers: 4 of 6")
-    assert (serial.tokens, serial.want, serial.reserved, serial.limit) == (1, 1, GIB, "")
-    assert serial.log == str(tmp_path / "serial")
+    assert (len(parallel["tokens"]), parallel["reserved"]) == (4, 4 * GIB)
+    assert parallel["limit"].startswith("workers: 4 of 6")
+    assert (len(serial["tokens"]), serial["want"], serial["reserved"], serial["limit"]) == (1, 1, GIB, "")
+    assert serial["log"] == str(tmp_path / "serial")
     # the kept token counts as newly granted: the memory of the stage it starts is not in use yet
-    assert parallel.granted_at < serial.granted_at < rows["interactive"].granted_at
+    assert parallel["granted_at"] < serial["granted_at"] < rows["interactive"]["granted_at"]
 
 
 @pytest.mark.integration
@@ -784,8 +792,8 @@ def test_the_stages_collect_first_and_note_the_log_and_limit_on_the_row(tmp_path
 
     def fake(command, *, cwd, env, log, private=False) -> int:
         rows = [(row.log, row.limit) for row in budget.pool.rows()]
-        own = workers._read_row(budget.row.path)
-        seen.append((list(command), dict(env), [(own.log, own.limit), *rows]))
+        own = own_row(budget)
+        seen.append((list(command), dict(env), [(own["log"], own["limit"]), *rows]))
         return 0
 
     outcome = stages.run_stages(["runner"], [], cwd=tmp_path, stage_list=[Stage("parallel", "a")],
