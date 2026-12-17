@@ -88,7 +88,8 @@ the step report" says.
 
 ## 4. Reviewer
 
-The reviewer, as `atc-review` "Reviewer: the review" says:
+The reviewer, as `atc-review` `references/reviewer.md` "Reviewer: the
+review" says:
 
 ```text
 atc test <ID> --sha <sha>

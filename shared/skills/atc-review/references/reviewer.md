@@ -1,3 +1,8 @@
+# The reviewer's part
+
+The sections "Every block you write", "Scratches and .venv" and "Writer: ..."
+cited here are in the skill's `SKILL.md`.
+
 ## Reviewer: the review
 
 Classify the diff first; the class decides the steps, and each step ends on
@@ -101,7 +106,7 @@ from reading is sent as a FAIL with no test or mutant run after it.
    `atc test <task> --mutants <mutants.json> --sha <sha>` performs this step;
    elsewhere the
    project's `AGENTS.md` names how a mutant run is done. Its input file and
-   result lines are in [`references/mutants.md`](references/mutants.md).
+   result lines are in [`mutants.md`](mutants.md).
 5. **Search by behaviour.** Look for a guard by its refusal token or the
    behaviour it produces; a single keyword search misses guards. Also search
    the repo for the same mechanism already solved elsewhere (a sibling script,

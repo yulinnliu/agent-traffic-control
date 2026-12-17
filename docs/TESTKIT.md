@@ -1139,7 +1139,7 @@ in the export of `SHA`, over every file of the tree: steps 1 to 5 of the
 run above, which end with the lint stage, and no test.
 It takes no tests and no `--all`. Exit 0 when it passes or prints `LINT_NOT_CONFIGURED`, 1 on
 `LINT_FAILED`. A reviewer runs it before reading the diff (atc-review
-skill).
+skill, `references/reviewer.md`).
 
 ### `atc test ID --mutants FILE [--sha SHA] [-- TEST...]`
 

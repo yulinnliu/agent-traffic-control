@@ -17,8 +17,9 @@ The writer and the reviewer are different sessions. The reviewer has not
 seen the writer's conversation, and neither session is the coordinator.
 
 After a compaction, or whenever this text may be stale, invoke this skill and
-`atc-review` again and follow their current text on disk, not a remembered
-version.
+`atc-review` again, with "Reviewer: the verdict block" of that skill's
+`references/reviewer.md`, and follow their current text on disk, not a
+remembered version.
 
 The coordinator never runs the integration or the push of `main` in the
 Owner's place. The Owner runs each command against an exact SHA (governance

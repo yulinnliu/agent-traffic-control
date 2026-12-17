@@ -7,6 +7,14 @@ canonical: atc-review
 
 # Review
 
+**Reviewing a commit? Read [`references/reviewer.md`](references/reviewer.md)
+whole before you open the diff or run anything.** The steps of the review and
+the form of the verdict are only there. This file holds what both roles share
+and the writer's part.
+
+A coordinator reads one section of that file, "Reviewer: the verdict block",
+before it acts on a verdict. A writer works from this file alone.
+
 Two sessions share one task and never see each other: the **writer** commits
 on its topic branch, the **reviewer** reviews and never edits that branch,
 and the **holder** carries every message between them. The holder is the
@@ -102,7 +110,8 @@ same task and record.
   `~/.atc/reports`.
 - The Owner's decisions on the design go into the task record's `decisions`.
 - The design step adds no status and no role: the same writer and reviewer
-  carry it, with the step report and the review below.
+  carry it, with the step report below and the review of
+  `references/reviewer.md`.
 
 ## Writer: the step report
 
@@ -153,9 +162,9 @@ writer runs neither and is sent neither.
 
 - When the holder reports that `main` moved and the check's `hint` names a
   rebase, rebase the topic branch onto `main` and give the holder the
-  rebased tip; the Owner's command keeps naming the reviewed SHA ("Reviewer:
-  the verdict block"). `CARRY_OVER_REFUSED` sends that tip to the reviewer
-  for a fresh review.
+  rebased tip; the Owner's command keeps naming the reviewed SHA
+  (`references/reviewer.md` "Reviewer: the verdict block").
+  `CARRY_OVER_REFUSED` sends that tip to the reviewer for a fresh review.
 - When the verdict or the holder sends work back, the fix goes in new
   commits, or after a FAIL verdict as "Writer: the step report" allows, and
   in a new step report.
