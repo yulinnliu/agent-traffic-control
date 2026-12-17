@@ -18,3 +18,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 2026-12-17: 「開單，先量再做」. Step 1 measures; step 2 waits for the Owner''s decision on its numbers. If the gain is small or the desktop becomes sluggish, stop and ask the Owner.'
+- 'Owner 2026-12-17, on the numbers of step 1: 「兩項一起做」. Step 2 happens, and its scope grows: a pytest process that loads the plugin opts out of execution-speed throttling and lowers its own priority from Normal to BelowNormal, as docs/design/ATC-0112.md section 6 designs it. The design is reviewed before it is implemented.'
