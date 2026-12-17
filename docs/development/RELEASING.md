@@ -108,8 +108,10 @@ them, not how it was built.
   `docs/TESTKIT.md`.
 - **Tasks.** One line per task, what it changed for a user.
 - **Upgrade.** The Owner's steps on each host, in order, one command per
-  line. Step 1 is the install precondition: no `atc test`, verifier or other
-  `atc` command runs, and `atc doctor` reports `atc environment` READY.
+  line. First comes the install precondition: no `atc test`, verifier or other
+  `atc` command runs, and `atc doctor` reports `atc environment` READY. Only
+  what the installed release must finish itself, because the new one cannot,
+  is a step before it.
   While a process runs from the installed environment, `uv tool install
   --force` fails to replace it with os error 5 or `WinError 32` and can leave
   an `atc.exe` that cannot start, which fails every session's PreToolUse hook
