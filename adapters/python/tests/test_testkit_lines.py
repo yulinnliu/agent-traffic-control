@@ -131,6 +131,34 @@ def test_a_mutant_no_test_ran_is_not_covered_and_a_named_test_still_runs(tree: P
 
 
 @pytest.mark.unit
+def test_a_mutant_that_names_no_tests_widens_to_every_recorded_test_of_its_lines(tree: Path, tmp_path: Path) -> None:
+    edit = "    if link: return 1"
+    prepared = lines.prepare(tmp_path, tree, [mutant(edit)])
+    record = record_of(tree, tmp_path, [(A1, 12), (B1, 12), (A2, 7)], [A1, A2, B1])
+    narrow = lines.choose(mutant(edit), ["tests/test_a.py", "--deselect", A1], tree, prepared, record)
+    wide = lines.choose(mutant(edit), ["tests/test_a.py", "--deselect", A1], tree, prepared, record, widen=True)
+    assert narrow.tests == [A1, "--deselect", A1]
+    assert (wide.kind, wide.tests) == (lines.BY_LINES, [A1, B1, "--deselect", A1])  # B1 lies outside test_a.py
+    (tmp_path / "b" / lines.DIRECTORY / lines.DATA).mkdir(parents=True)
+    only_b = record_of(tree, tmp_path / "b", [(B1, 12)], [B1])
+    assert lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, only_b).kind == lines.UNCOVERED
+    alone = lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, only_b, widen=True)
+    assert (alone.kind, alone.tests) == (lines.BY_LINES, [B1])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("entry", "expected"), [
+    (mutant("x"), True),
+    (mutant("x", tests=[]), True),
+    (mutant("x", tests=["tests/test_a.py"]), False),
+    (mutant("x", tests=["tests/test_a.py"], selected=True), True),
+    (mutant("x", tests=["tests/test_a.py"], selected=False), False),
+])
+def test_a_mutant_names_no_tests_when_it_has_none_or_only_the_selections(entry: dict, expected: bool) -> None:
+    assert mutant_run.names_no_tests(entry) is expected
+
+
+@pytest.mark.unit
 def test_files_and_directories_narrow_and_other_items_stay(tree: Path, tmp_path: Path) -> None:
     prepared = lines.prepare(tmp_path, tree, [mutant("    if link: return 1")])
     record = record_of(tree, tmp_path, [(A1, 12), (B1, 12)], [A1, B1])

@@ -156,6 +156,10 @@ From the baseline's line records (§ Line recorder):
   ordered to reach a kill soonest under `-x`: the node IDs named among its own
   tests first, then the others fastest first, in collection order among equal
   times and with a test without a time last, then its other items in place.
+  For a mutant that names its own `tests` they are only those inside the
+  files and directories of its file-level tests; for one that names none
+  (`mutant_run.names_no_tests`) every recorded test that executed such a
+  line, wherever it lies.
 - The changed lines are the lines where `old` and `new` differ, each widened to
   its innermost statement, a compound statement by its header alone; a line of a
   compound statement in none of its children (an `else:` or `finally:`, which

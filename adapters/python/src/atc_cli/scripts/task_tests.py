@@ -216,6 +216,8 @@ def selected_mutants(entries: list[dict], directory: Path, place: Path,
         paths = sorted({edit["path"] for edit in entry["edits"]})
         edge = testrun.touched(directory, python, paths, environ)
         picked = [t if prefix == "." else f"{prefix}/{t}" for t in edge.tests]
+        # A mutant that names no tests may be judged by a recorded test outside its selection (docs/TESTKIT.md).
+        entry[mutant_run.SELECTED] = not entry.get("tests")
         entry["tests"] = list(dict.fromkeys([*picked, *entry.get("tests", ())]))
         if not entry["tests"]:
             raise Refusal("NO_TESTS", f"no test judges the mutant {entry['label']}: the selection picks none for "

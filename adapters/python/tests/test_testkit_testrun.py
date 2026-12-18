@@ -620,6 +620,33 @@ def test_with_lines_each_mutant_runs_only_the_tests_that_ran_its_lines_also_in_c
 
 
 @pytest.mark.integration
+def test_with_lines_a_mutant_that_names_no_tests_also_runs_a_recorded_test_outside_its_selection(
+        tree: Path, atc_tmp: Path, tmp_path: Path) -> None:
+    """The test reaches the edited module only through a helper, so the import edge leaves it out of the mutant's
+    selection; the baseline still ran it, and its line record adds it. A mutant that names its own tests does not
+    widen."""
+    (tree / "src/fixture_pkg/__init__.py").write_text(LINES_MODULE, encoding="utf-8")
+    (tree / "tests/test_value.py").unlink()
+    (tree / "tests/support_helper.py").write_text(
+        "import fixture_pkg\n\n\ndef value():\n    return fixture_pkg.value()\n", encoding="utf-8")
+    (tree / "tests/test_via_helper.py").write_text(
+        "from support_helper import value\n\n\ndef test_via_helper():\n    assert value() == 1\n", encoding="utf-8")
+    (tree / "checks").mkdir()  # outside "tests": pytest given a directory and a file in it collects only the file
+    (tree / "checks/test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+    export = make_export(tree, atc_tmp)
+    edit = [{"path": "src/fixture_pkg/__init__.py", "old": "return 1", "new": "return 2"}]
+    run = export.run(tmp_path, [
+        {"label": "W selected", "edits": edit, "tests": ["checks/test_other.py"], mutant_run.SELECTED: True},
+        {"label": "O own", "edits": edit, "tests": ["checks/test_other.py"]}], "--lines")
+    lines = mutant_lines(run)
+    assert lines[1] == "NOT_COVERED O own -> no baseline test runs src/fixture_pkg/__init__.py:2", run.stdout
+    assert lines[2].startswith("KILLED   W selected -> FAILED tests/test_via_helper.py::test_via_helper"), run.stdout
+    covered = json.loads((export.place / "mutants-covered.json").read_text(encoding="utf-8"))
+    assert [(entry["label"], entry["judged_by"], entry["tests"]) for entry in covered] == [
+        ("W selected", "lines", ["tests/test_via_helper.py::test_via_helper"]), ("O own", "not covered", [])]
+
+
+@pytest.mark.integration
 def test_with_lines_a_file_without_a_record_runs_its_file_level_tests(lines_export: Export, tmp_path: Path) -> None:
     mutant = {"label": "F toml", "edits": [{"path": "pyproject.toml", "old": 'version = "1"', "new": 'version = "2"'}]}
     run = lines_export.run(tmp_path, [mutant], "--lines")

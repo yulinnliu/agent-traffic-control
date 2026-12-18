@@ -237,8 +237,8 @@ def test_mutants_judge_the_branch_tip_by_default_each_by_its_selected_and_own_te
     tip = git(workspace.worktree, "rev-parse", "HEAD")
     assert argv[0] == f"{TASK}-{tip[:7]}" and argv[1] == tip
     assert Path(argv[3]).name == task_tests.SELECTED_MUTANTS and Path(argv[3]).parent.name == argv[0]
-    assert [(entry["label"], entry["tests"], entry.get("kill_rule")) for entry in entries] == [
-        ("a", ["tests/test_own.py"], "assertion"), ("b", ["tests/test_value.py"], None)]
+    assert [(entry["label"], entry["tests"], entry.get("kill_rule"), entry["selected"]) for entry in entries] == [
+        ("a", ["tests/test_own.py"], "assertion", False), ("b", ["tests/test_value.py"], None, True)]
     assert argv[argv.index("--tests") + 1:] == ["tests/test_own.py", "tests/test_value.py"]
     assert "--lines" in argv[:argv.index("--tests")]  # the baseline's line record narrows each selection
     assert json.loads(listing.read_text(encoding="utf-8"))[0]["tests"] == ["tests/test_own.py"]

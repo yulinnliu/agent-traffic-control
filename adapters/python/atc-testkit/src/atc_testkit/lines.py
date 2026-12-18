@@ -465,8 +465,10 @@ def _within(name: str, item: str) -> bool:
     return file == prefix or file.startswith(prefix + "/")
 
 
-def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared, record: Record) -> Choice:
-    """The tests that judge ``mutant``, whose file-level tests are ``tests``."""
+def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared, record: Record, *,
+           widen: bool = False) -> Choice:
+    """The tests that judge ``mutant``, whose file-level tests are ``tests``; with ``widen`` (a mutant that names no
+    tests of its own) every recorded test that ran its lines, also one outside the files and directories of ``tests``."""
     fallback = list(tests)
     wanted: dict[str, set[int]] = {}
     for edit in mutant["edits"]:
@@ -491,7 +493,8 @@ def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared
     flags = _narrowable(tree, tests)
     places = [item for item, flag in zip(tests, flags) if flag]
     kept = [item for item, flag in zip(tests, flags) if not flag]
-    narrowed = [name for name in record.order if name in running and any(_within(name, place) for place in places)]
+    narrowed = [name for name in record.order
+                if name in running and (widen or any(_within(name, place) for place in places))]
     if not narrowed and not any("::" in item for item in kept):
         return Choice(UNCOVERED, [], "", shown)
     return Choice(BY_LINES, ordered(narrowed, kept, record.seconds), "", shown)

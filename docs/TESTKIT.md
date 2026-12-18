@@ -1152,7 +1152,8 @@ default import edge without one (§ Commands, `atc test ID` step 2;
 § Default import edge), without the declared dependents
 (§ Declared dependents), followed by its own `tests`; a mutant that gets none
 stops the command with `NO_TESTS` before the baseline. That list goes to
-`<scratch>/mutants-selected.json` with each mutant's `tests` filled in, and
+`<scratch>/mutants-selected.json` with each mutant's `tests` filled in and
+`selected: true` on a mutant that named no `tests` of its own, and
 the baseline runs their union, never the task's related tests. Each run is pytest with `-x` and a
 900-second timeout. Before the baseline the command takes the host worker
 tokens `atc test ID` takes for those tests (§ Commands, `atc test ID` step
@@ -1234,7 +1235,11 @@ not hold the pool for the small ones.
   the baseline records, together with each test's seconds from its setup
   to its teardown. The tests of a mutant are then the tests that executed a line it changes, ordered to reach a kill soonest under `-x` (`docs/development/TESTKIT_INTERNALS.md` § Choosing a mutant's tests). A file or directory among its file-level tests narrows
   to those tests; a node ID, an option and a path right after an option stay
-  among them, unchanged. `<scratch>/mutants-covered.json` lists each mutant's lines,
+  among them, unchanged. A mutant that names no `tests` of its own (none in
+  its entry, or `selected: true`) also gets every recorded test that executed
+  a line it changes from outside those files and directories: a test that
+  reaches the edited module only through a helper, which the import edge
+  leaves out, still judges it when the baseline ran it. `<scratch>/mutants-covered.json` lists each mutant's lines,
   tests and how it is judged.
 - A mutant that no recorded test executes, with no node ID among its tests,
   prints `NOT_COVERED <label> -> no baseline test runs <path>:<lines>`

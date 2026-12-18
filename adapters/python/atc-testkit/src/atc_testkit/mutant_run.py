@@ -28,6 +28,8 @@ KILL_FAILURE, KILL_ASSERTION = "failure", "assertion"
 ASSERTION_FAILURE = re.compile(r"(?:AssertionError|assert |Failed: DID NOT RAISE)")
 JUNIT = "junit"
 MUTANTS_COMMAND = "mutants"
+# The key of a mutant in ``mutants-selected.json`` whose ``tests`` are all the selection's: it named none of its own.
+SELECTED = "selected"
 
 
 def execute(tree_argument: str, scratch_argument: str, python_argument: str, pytest_arguments: Sequence[str],
@@ -500,6 +502,12 @@ def mutant_workers(tests: Sequence[str], choice: lines.Choice | None, granted: i
     return max(1, granted)
 
 
+def names_no_tests(entry: Mapping) -> bool:
+    """Whether a mutant names no ``tests`` of its own: none in its entry, or only those the selection filled in
+    (``SELECTED``)."""
+    return entry.get(SELECTED) is True or not entry.get("tests")
+
+
 def _choices(entries: Sequence[Mapping], tests: Sequence[str], tree: Path, place: Path,
              recording: lines.Prepared | None) -> dict[str, lines.Choice]:
     """Each mutant's tests by the baseline's line record, written to ``<scratch>/mutants-covered.json``; none
@@ -510,7 +518,8 @@ def _choices(entries: Sequence[Mapping], tests: Sequence[str], tree: Path, place
     if record is None:
         print(lines.NOT_RECORDED, flush=True)
         return {}
-    choices = {entry["label"]: lines.choose(entry, entry.get("tests") or tests, tree, recording, record)
+    choices = {entry["label"]: lines.choose(entry, entry.get("tests") or tests, tree, recording, record,
+                                            widen=names_no_tests(entry))
                for entry in entries}
     (place / lines.COVERED).write_text(json.dumps(
         [{"label": label, "judged_by": choice.kind, "lines": choice.lines, "tests": choice.tests,
