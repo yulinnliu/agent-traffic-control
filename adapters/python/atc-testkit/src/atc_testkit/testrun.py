@@ -8,6 +8,7 @@ import glob
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
@@ -340,6 +341,29 @@ def worker_option(arguments: Sequence[str]) -> tuple[int, int, str] | None:
         elif at + 1 < len(arguments):
             found = (at, at + 1, arguments[at + 1])
     return found
+
+
+def distinct_tests(arguments: Sequence[str]) -> list[str]:
+    """``arguments`` with each test path once: a path or node ID equal to or below an earlier one, or below a later
+    one, is left out, since pytest given a directory and a path in it collects only the narrower. An option, and the
+    item right after an option without ``=`` (its value), stays in place and covers nothing."""
+    def positional(index: int) -> bool:
+        item = arguments[index]
+        return not item.startswith("-") and not (
+            index > 0 and arguments[index - 1].startswith("-") and "=" not in arguments[index - 1])
+
+    def normal(item: str) -> str:
+        file, sep, rest = item.partition("::")
+        return posixpath.normpath(file.replace("\\", "/")) + sep + rest
+
+    paths = {index: normal(arguments[index]) for index in range(len(arguments)) if positional(index)}
+
+    def covered(index: int) -> bool:
+        path = paths[index]
+        return any((other == path and at < index) or path.startswith((f"{other}/", f"{other}::"))
+                   or (other == "." and path != ".") for at, other in paths.items() if at != index)
+
+    return [item for index, item in enumerate(arguments) if index not in paths or not covered(index)]
 
 
 DEFAULT_VALUES = ("auto", "logical")

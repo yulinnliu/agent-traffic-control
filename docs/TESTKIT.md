@@ -1155,7 +1155,10 @@ stops the command with `NO_TESTS` before the baseline. That list goes to
 `<scratch>/mutants-selected.json` with each mutant's `tests` filled in and
 `selected: true` on a mutant that named no `tests` of its own, and
 the baseline runs their union, never the task's related tests. Each run is pytest with `-x` and a
-900-second timeout. Before the baseline the command takes the host worker
+900-second timeout, its tests naming each path once: a path or node ID equal
+to or below another among them is left out, since pytest given a directory
+and a path in it collects only the narrower; an option and the item right
+after an option without `=` stay in place. Before the baseline the command takes the host worker
 tokens `atc test ID` takes for those tests (§ Commands, `atc test ID` step
 6: the default count, at most one worker per 8 collected tests and at
 least 2, or an `-n K` among them as a flag), also when it reuses the

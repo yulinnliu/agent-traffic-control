@@ -243,6 +243,33 @@ def test_a_runs_recorded_workers_are_its_last_worker_option(arguments: list[str]
     assert testrun.run_workers(arguments) == count
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(("arguments", "expected"), [
+    (["tests", "tests/test_a.py"], ["tests"]),
+    (["tests/test_a.py", "tests"], ["tests"]),  # a later directory covers an earlier file
+    (["tests", "tests/sub"], ["tests"]),
+    (["tests/test_a.py", "tests/test_a.py::t"], ["tests/test_a.py"]),
+    (["tests/test_a.py::C", "tests/test_a.py::C::t"], ["tests/test_a.py::C"]),
+    (["tests/test_a.py::t", "tests/test_a.py::t"], ["tests/test_a.py::t"]),
+    (["tests/test_a.py::t", "tests/test_a.py::t2"], ["tests/test_a.py::t", "tests/test_a.py::t2"]),
+    (["tests", "tests_more/test_x.py"], ["tests", "tests_more/test_x.py"]),
+    ([".", "tests", "src/x.py"], ["."]),
+    (["./tests/", "tests\\test_a.py"], ["./tests/"]),
+    (["-k", "tests", "tests/test_a.py"], ["-k", "tests", "tests/test_a.py"]),  # an option's value covers nothing
+    (["tests", "--deselect", "tests/test_a.py::t"], ["tests", "--deselect", "tests/test_a.py::t"]),
+    (["--deselect=tests", "tests/test_a.py", "-x"], ["--deselect=tests", "tests/test_a.py", "-x"]),
+    (["-n", "2", "tests", "tests/test_a.py", "-p", "tests"], ["-n", "2", "tests", "-p", "tests"]),
+    # a repeated option is no duplicate path, and `.` covers no option
+    (["tests", "--deselect", "tests/a.py::t", "--deselect", "tests/b.py::u"],
+     ["tests", "--deselect", "tests/a.py::t", "--deselect", "tests/b.py::u"]),
+    (["-p", "a", "-p", "b"], ["-p", "a", "-p", "b"]),
+    ([".", "-x"], [".", "-x"]),
+])
+def test_each_test_path_runs_once_and_a_path_below_another_is_left_out(arguments: list[str],
+                                                                       expected: list[str]) -> None:
+    assert testrun.distinct_tests(arguments) == expected
+
+
 def test_the_tree_names_its_data_roots(tree: Path, atc_tmp: Path) -> None:
     (tree / "pyproject.toml").write_text('[tool.atc-testkit]\ndata_root_variables = ["OTHER_ROOT"]\n', encoding="utf-8")
     run = run_tests(str(tree), "s", sys.executable, "-s", "-n", "0", "tests", QUANT_DATA_ROOT="ambient")
@@ -567,6 +594,15 @@ def test_a_mutants_own_tests_judge_it_and_join_the_baseline(export: Export, tmp_
     assert run.returncode == 1 and mutant_lines(run)[0].startswith("BASELINE-RED")
 
 
+@pytest.mark.integration
+def test_a_mutants_directory_and_a_file_in_it_run_the_whole_directory(export: Export, tmp_path: Path) -> None:
+    """pytest given ``tests`` and ``tests/test_other.py`` collects only the file, which would let the mutant
+    survive; each path runs once, so the directory's test_value kills it."""
+    (export.place / "tree/tests/test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+    run = export.run(tmp_path, [{**KILLED, "tests": ["tests/test_other.py", "tests"]}])
+    assert mutant_lines(run)[1].startswith("KILLED   K one -> FAILED tests/test_value.py::test_value"), run.stdout
+
+
 LINES_MODULE = ("def value():\n    return 1\n\n\n"
                 "def unused():\n    return 5\n\n\n"
                 "def child_only():\n    return 7\n")
@@ -631,14 +667,17 @@ def test_with_lines_a_mutant_that_names_no_tests_also_runs_a_recorded_test_outsi
         "import fixture_pkg\n\n\ndef value():\n    return fixture_pkg.value()\n", encoding="utf-8")
     (tree / "tests/test_via_helper.py").write_text(
         "from support_helper import value\n\n\ndef test_via_helper():\n    assert value() == 1\n", encoding="utf-8")
-    (tree / "checks").mkdir()  # outside "tests": pytest given a directory and a file in it collects only the file
-    (tree / "checks/test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
+    (tree / "tests/test_other.py").write_text("def test_other():\n    pass\n", encoding="utf-8")
     export = make_export(tree, atc_tmp)
     edit = [{"path": "src/fixture_pkg/__init__.py", "old": "return 1", "new": "return 2"}]
     run = export.run(tmp_path, [
-        {"label": "W selected", "edits": edit, "tests": ["checks/test_other.py"], mutant_run.SELECTED: True},
-        {"label": "O own", "edits": edit, "tests": ["checks/test_other.py"]}], "--lines")
+        {"label": "W selected", "edits": edit, "tests": ["tests/test_other.py"], mutant_run.SELECTED: True},
+        {"label": "O own", "edits": edit, "tests": ["tests/test_other.py"]}], "--lines")
     lines = mutant_lines(run)
+    # The baseline's "tests" and "tests/test_other.py" run as "tests": pytest given both would collect only the file.
+    assert lines[0].startswith("BASELINE-OK 2 passed"), run.stdout
+    record = json.loads((export.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
+    assert record["tests"] == ["tests"]  # the union the workers are sized for and the reuse is keyed by
     assert lines[1] == "NOT_COVERED O own -> no baseline test runs src/fixture_pkg/__init__.py:2", run.stdout
     assert lines[2].startswith("KILLED   W selected -> FAILED tests/test_via_helper.py::test_via_helper"), run.stdout
     covered = json.loads((export.place / "mutants-covered.json").read_text(encoding="utf-8"))

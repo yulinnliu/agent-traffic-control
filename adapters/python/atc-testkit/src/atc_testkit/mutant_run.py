@@ -294,7 +294,7 @@ def _prepare(args: argparse.Namespace, environ: MutableMapping[str, str], stack:
                                                     *(edit["path"] for entry in entries for edit in entry["edits"])])
     if private:
         print(testrun.EXCLUSION_NOTE, flush=True)
-    tests = list(dict.fromkeys([*args.tests, *(test for entry in entries for test in entry.get("tests", ()))]))
+    tests = testrun.distinct_tests([*args.tests, *(test for entry in entries for test in entry.get("tests", ()))])
     recording = lines.pristine(place, tree, entries) if args.lines else None
     testrun.isolate(tree, place, python, environ)
     child = testrun.child_environment(tree, place, environ)
@@ -325,6 +325,7 @@ class _Runs:
             junit = reports / f"{self.attempts:03d}-{testrun.LABEL_CHARACTERS.sub('_', label)[:40]}.xml"
             junit.unlink(missing_ok=True)
         self.attempts += 1
+        tests = testrun.distinct_tests(tests)
         started = time.monotonic()
         result = execute(str(session.tree), str(session.place), session.python,
                          ["-x", *options, *lines.arguments(tests, session.place, f"{self.attempts:03d}")],
