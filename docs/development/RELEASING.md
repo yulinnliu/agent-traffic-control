@@ -127,13 +127,25 @@ them, not how it was built.
 
 The Owner's setup, before the first release that uploads:
 
-1. On PyPI, under Publishing, add a pending Trusted Publisher for each of
-   the projects `agent-traffic-control` and `atc-testkit`: owner
-   `yulinnliu`, repository `agent-traffic-control`, workflow `publish.yml`,
-   environment `pypi`. A pending publisher reserves no name; the first
-   upload creates the project.
-2. On GitHub, under Settings, Environments, create `pypi` with the Owner
+1. On GitHub, under Settings, Environments, create `pypi` with the Owner
    as its required reviewer.
+2. On PyPI, under Publishing, add a pending Trusted Publisher for the
+   project `atc-testkit`: owner `yulinnliu`, repository
+   `agent-traffic-control`, workflow `publish.yml`, environment `pypi`. A
+   pending publisher reserves no name; the first upload creates the
+   project.
+3. In the first release, approve `publish-testkit` only. Its upload creates
+   `atc-testkit`, whose publisher is then no longer pending.
+4. Add the pending Trusted Publisher for `agent-traffic-control` with the
+   same four values, then approve `publish-atc`. PyPI refuses a second
+   pending publisher whose owner, repository, workflow and environment equal
+   one still pending for another project name ("A pending trusted publisher
+   matching this configuration has already been registered for a different
+   project name"), so this step waits for step 3.
+
+Both projects exist on PyPI since the release of 2026-12-20 (`atc-testkit`
+0.23.0, `agent-traffic-control` 0.17.0); a later release needs none of
+these steps.
 
 ## After integration
 
