@@ -125,7 +125,7 @@ them, not how it was built.
 
 ## PyPI, once
 
-The Owner's setup, before the first release that uploads:
+The Owner's setup for the first release that uploads:
 
 1. On GitHub, under Settings, Environments, create `pypi` with the Owner
    as its required reviewer.
