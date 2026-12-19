@@ -12,7 +12,8 @@ import git_history
 import release_check as release
 
 PINNED = {
-    "adapters/python/pyproject.toml": '[project]\nname = "agent-traffic-control"\nversion = "0.8.0"\n',
+    "adapters/python/pyproject.toml": '[project]\nname = "agent-traffic-control"\nversion = "0.8.0"\n'
+                                      'dependencies = [\n    "PyYAML==6.0.2",\n    "atc-testkit==0.15.0",\n]\n',
     "adapters/python/uv.lock": 'version = 1\n\n[[package]]\nname = "agent-traffic-control"\nversion = "0.8.0"\n',
     "README.md": "## Status\n\nVersion 0.8.0, the version the Python adapter carries.\n",
     "README.zh-TW.md": "## 狀態\n\n目前版本是 0.8.0，也就是 Python adapter 的版號。\n",
@@ -166,6 +167,19 @@ def test_prepare_bumps_every_pin_and_scaffolds_the_notes(repo: Path, capsys: pyt
 
 
 @pytest.mark.integration
+def test_the_testkit_dependency_is_a_testkit_pin(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The `atc-testkit==` dependency of atc is held to the testkit's version, and prepare rewrites it."""
+    pyproject = repo / "adapters/python/pyproject.toml"
+    edit(repo, "adapters/python/pyproject.toml", '"atc-testkit==0.15.0"', '"atc-testkit==0.14.0"')
+    assert tokens(repo) == ["RELEASE_VERSION_MISMATCH"]
+    edit(repo, "adapters/python/pyproject.toml", '"atc-testkit==0.14.0"', '"atc-testkit==0.15.0"')
+    assert release.main(["prepare", "0.9.0", "--testkit", "0.16.0"], root=repo) == 0
+    assert "UPDATED adapters/python/pyproject.toml 0.15.0 -> 0.16.0" in capsys.readouterr().out
+    text = pyproject.read_text(encoding="utf-8")
+    assert 'version = "0.9.0"' in text and '"atc-testkit==0.16.0"' in text and "0.15.0" not in text
+
+
+@pytest.mark.integration
 def test_a_task_missing_from_the_notes_fails(repo: Path) -> None:
     release.main(["prepare", "0.9.0"], root=repo)
     edit(repo, "docs/releases/v0.9.0.md", "- ATC-0003: ", "- ATC-0003 was: ")
@@ -209,6 +223,7 @@ def test_the_testkit_section_is_required_only_when_the_testkit_version_changes(r
     edit(repo, "adapters/python/atc-testkit/src/atc_testkit/__init__.py", "0.15.0", "0.16.0")
     edit(repo, "adapters/python/atc-testkit/README.md", "`atc-testkit` 0.15.0", "`atc-testkit` 0.16.0")
     edit(repo, "adapters/python/atc-testkit/README.md", "`atc-testkit==0.15.0`", "`atc-testkit==0.16.0`")
+    edit(repo, "adapters/python/pyproject.toml", '"atc-testkit==0.15.0"', '"atc-testkit==0.16.0"')
     edit(repo, "docs/releases/v0.9.0.md", "atc-testkit 0.15.0", "atc-testkit 0.16.0")
     assert problems(repo) == ["RELEASE_SECTION_MISSING docs/releases/v0.9.0.md: ## atc-testkit 0.16.0"]
 

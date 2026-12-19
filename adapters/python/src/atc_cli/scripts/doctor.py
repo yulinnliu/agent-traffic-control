@@ -295,8 +295,13 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     if source is not None:
         return Check("installed atc", "READY", f"atc {version}, a development install from {source}; not compared "
                                                "with main"), None
-    release = release_pin.installed(record)
+    release = release_pin.installed(record, lambda: release_pin.history(root))
     if release is None:
+        resolved = release_pin.direct_url() if record is release_pin.READ else record
+        if resolved is None and release_pin.RELEASE_VERSION.fullmatch(version):
+            return Check("installed atc", "WARN", f"ATC_SKEW_UNKNOWN: atc {version} from the package index has no tag "
+                                                  f"v{version} in {release_pin.history(root)}; run atc sync, which "
+                                                  "fetches"), None
         return Check("installed atc", "WARN", f"atc {version} records no installed commit, so no project pin is "
                                               f"compared; the Owner installs a release tag: "
                                               f"{release_pin.install_command('<source>', '<tag>')}"), None
@@ -308,8 +313,7 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
                                               "run atc sync, which fetches, or check the install's source"), None
     tags = sync_project.merged_release_tags(repo, "refs/heads/main")
     latest = tags[0] if tags else None
-    install = (release_pin.install_command(release.url, latest[0], release.subdirectory)
-               if latest and release.url else "uv tool install of the latest release tag on main")
+    install = (latest and release.install(latest[0])) or "uv tool install of the latest release tag on main"
     if _git(repo, "merge-base", "--is-ancestor", release.commit, main).returncode:
         return Check("installed atc", "ERROR", f"ATC_NOT_ON_MAIN: {named} is not in the history of main; "
                                                f"the Owner runs {install}"), "ATC_NOT_ON_MAIN"
@@ -409,8 +413,8 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
         status, detail = managed_worktree.readiness(root, environ, os.path.expanduser("~"))
         checks.append(Check("atc-worktree", status, detail))
 
-    installed = release_pin.installed()
     history = release_pin.history(root)
+    installed = release_pin.installed(repo=lambda: history)
     for name, entry in projects.items():
         project_path = (root / entry["repo"]).resolve()
         if project_path.is_dir():

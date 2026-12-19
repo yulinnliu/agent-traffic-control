@@ -166,7 +166,7 @@ jobs:
           test -n "$testkit"
           printf 'atc=%s\ntestkit=%s\n' "$atc" "$testkit" >> "$GITHUB_OUTPUT"
           printf 'ATC_VERSION=%s\nTESTKIT_VERSION=%s\n' "$atc" "$testkit" >> "$GITHUB_ENV"
-      - name: build the conformance archive, the atc-testkit wheel and its record, and their sums
+      - name: build the conformance archive, the atc-testkit wheel and its record, the atc wheel, and their sums
         shell: bash
         run: |
           set -eu
@@ -177,7 +177,12 @@ jobs:
           ( cd adapters/python && uv run --locked python scripts/build_testkit_release.py --output-dir "$dist" )
           wheel="atc_testkit-$TESTKIT_VERSION-py3-none-any.whl"
           test -f "$dist/$wheel" || { echo "the wheel is not $wheel" >&2; ls "$dist" >&2; exit 1; }
-          ( cd "$dist" && sha256sum "$conformance" "$wheel" atc-testkit.json > SHA256SUMS && cat SHA256SUMS )
+          ( cd adapters/python && SOURCE_DATE_EPOCH=315532800 uv build --wheel --out-dir "$dist" )
+          atc_wheel="agent_traffic_control-$ATC_VERSION-py3-none-any.whl"
+          test -f "$dist/$atc_wheel" || { echo "the wheel is not $atc_wheel" >&2; ls "$dist" >&2; exit 1; }
+          unzip -p "$dist/$atc_wheel" '*.dist-info/METADATA' | grep -qx "Requires-Dist: atc-testkit==$TESTKIT_VERSION" \
+            || { echo "$atc_wheel does not require atc-testkit==$TESTKIT_VERSION" >&2; exit 1; }
+          ( cd "$dist" && sha256sum "$conformance" "$wheel" "$atc_wheel" atc-testkit.json > SHA256SUMS && cat SHA256SUMS )
       - name: take the release notes of the tagged commit
         shell: bash
         run: |

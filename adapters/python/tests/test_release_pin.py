@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import atc_cli
+import cli_conventions
 import doctor
 import git_history
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
@@ -310,6 +311,84 @@ def test_g66_only_commits_changing_what_atc_runs_count_behind_main(ws: Ws) -> No
 def test_g69_a_commit_the_history_lacks_is_unknown(ws: Ws) -> None:
     check, state = doctor.skew_check(ws.root, record("f" * 40))
     assert (check.status, state) == ("WARN", None) and check.detail.startswith("ATC_SKEW_UNKNOWN")
+
+
+# An install from the package index (docs/WORKFLOW.md § Installing a release): no record, a release version
+
+
+def index_install(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    """The running `atc` as `uv tool install agent-traffic-control==<version>` leaves it: no `direct_url.json`."""
+    monkeypatch.setattr(release_pin, "direct_url", lambda: None)
+    monkeypatch.setattr(cli_conventions, "package_version", lambda: version)
+
+
+def test_an_install_from_the_index_is_the_release_its_version_tags(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
+    index_install(monkeypatch, "0.6.0")
+    release = release_pin.installed(repo=lambda: ws.root)
+    assert release == release_pin.Release(ws.new, "v0.6.0", "", index=True)
+    refusal = ws.check("integrate", "DEMO-0001", release=release)
+    assert refusal.token == "RELEASE_MISMATCH" and refusal.detail.startswith("demo pins v0.5.0")
+    ws.pin(ws.new)
+    assert ws.check("integrate", "DEMO-0001", release=release) is None
+
+    def unread() -> Path:
+        raise AssertionError("a Git install resolves no content repository")
+    assert release_pin.installed(record(ws.new), unread) == ws.release
+
+
+@pytest.mark.parametrize(("version", "repository"), [("0.9.9", True), ("0.6.0", False), ("unknown", True),
+                                                     ("0.6.0.dev1", True)])
+def test_an_index_install_without_its_tag_or_repository_is_not_guarded(ws: Ws, monkeypatch: pytest.MonkeyPatch,
+                                                                        version: str, repository: bool) -> None:
+    index_install(monkeypatch, version)
+    if not release_pin.RELEASE_VERSION.fullmatch(version):
+        git(ws.root, "tag", f"v{version}")  # the tag resolves, so only the version's form can refuse it
+    assert release_pin.installed(repo=(lambda: ws.root) if repository else None) is None
+
+
+def test_an_index_release_names_the_index_in_its_install_command(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
+    index_install(monkeypatch, "0.6.0")
+    assert release_pin.reinstall_command() == 'uv tool install --force "agent-traffic-control==0.6.0"'
+    other = put(ws.root, {"README.md": "next\n"})
+    git(ws.root, "tag", "v0.7.0")
+    ws.pin(other)
+    refusal = ws.check("integrate", "DEMO-0001", release=release_pin.installed(repo=lambda: ws.root))
+    assert refusal.hint == ('the project is ahead of the installed release; the Owner runs '
+                            'uv tool install --force "agent-traffic-control==0.7.0"')
+
+
+def test_the_dispatcher_stops_an_index_install_on_a_project_pinned_elsewhere(
+        ws: Ws, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import git_integrate
+    ran: list = []
+    monkeypatch.setattr(git_integrate, "main", lambda rest, root: ran.append(rest) or 0)
+    index_install(monkeypatch, "0.6.0")
+    assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"STOP RELEASE_MISMATCH: demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed "
+                          f"atc is v0.6.0 ({ws.new[:12]})")
+    assert ran == []
+    ws.pin(ws.new)
+    assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 0
+    assert ran == [["DEMO-0001"]]
+
+
+def test_doctor_lists_each_pin_against_an_index_install(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
+    index_install(monkeypatch, "0.6.0")
+    checks = {check.name: check for check in doctor.diagnose(ws.root, dict(os.environ))}
+    assert checks["projects.demo.pin"] == doctor.Check("projects.demo.pin", "ERROR", (
+        f"demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed atc is v0.6.0 ({ws.new[:12]}); task "
+        "commands refuse; fix: atc sync demo moves it to the installed release"))
+
+
+def test_doctor_reports_an_index_install_and_its_missing_tag(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
+    index_install(monkeypatch, "0.6.0")
+    assert doctor.skew_check(ws.root) == (doctor.Check(
+        "installed atc", "READY", f"atc 0.6.0 at v0.6.0 ({ws.new[:12]}), main's latest release"), None)
+    index_install(monkeypatch, "0.9.9")
+    assert doctor.skew_check(ws.root) == (doctor.Check(
+        "installed atc", "WARN", f"ATC_SKEW_UNKNOWN: atc 0.9.9 from the package index has no tag v0.9.9 in "
+                                 f"{release_pin.history(ws.root)}; run atc sync, which fetches"), None)
 
 
 DRIFT = [doctor.Check("workspace root", "READY", "/w"),

@@ -169,7 +169,7 @@ agent.
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install --force "git+file:///<absolute path of atc>@vX.Y.Z#subdirectory=adapters/python"
+uv tool install agent-traffic-control
 cd atc
 atc init                                    # workspace.yaml, projects/ worktrees/ state/
 atc guard --install                         # the hook, once per machine
@@ -177,9 +177,10 @@ atc add my-project --url <url>              # clone, register, create its ATC fi
 atc doctor                                  # host and workspace checks
 ```
 
-`vX.Y.Z` is the latest release tag. The project's `AGENTS.md` needs an
-`## Integration verification` section naming the argv file of the check
-`atc integrate` runs; without it `atc add` and `atc integrate` stop with
+PyPI holds each release, built from its tag; `atc doctor` says when the
+clone's `main` is ahead of the installed release. The project's `AGENTS.md`
+needs an `## Integration verification` section naming the argv file of the
+check `atc integrate` runs; without it `atc add` and `atc integrate` stop with
 `VERIFICATION_SECTION_MISSING` (governance `GIT_WORKFLOW.md` § Project
 verification section). To install only the skills, as a plugin or a copy,
 without `atc` or the hook, see

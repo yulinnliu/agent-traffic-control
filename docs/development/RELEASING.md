@@ -25,8 +25,9 @@ It changes the working tree and commits nothing:
 - **Version pins.** Every place a version is written takes the new one:
   `adapters/python/pyproject.toml` and the `agent-traffic-control` entry of
   `uv.lock`, the Status sections of `README.md` and `README.zh-TW.md`
-  (`atc`), and `atc_testkit/__init__.py` and the two pins in the testkit's
-  `README.md` (`atc-testkit`). Without `--testkit` the testkit keeps its
+  (`atc`), and `atc_testkit/__init__.py`, the two pins in the testkit's
+  `README.md` and the `atc-testkit==` dependency in
+  `adapters/python/pyproject.toml` (`atc-testkit`). Without `--testkit` the testkit keeps its
   version. `min_atc` in `atc-manifest.yaml` changes only with `--min-atc`.
 - **Tasks.** It lists the tasks integrated since the last tag, the highest
   `vX.Y.Z` tag reachable from `HEAD`, from the integration ledger
@@ -122,6 +123,18 @@ them, not how it was built.
 - **Projects.** Only this version's delta for projects, and a link to
   `docs/TESTKIT.md` § Upgrading a project's testkit for the steps.
 
+## PyPI, once
+
+The Owner's setup, before the first release that uploads:
+
+1. On PyPI, under Publishing, add a pending Trusted Publisher for each of
+   the projects `agent-traffic-control` and `atc-testkit`: owner
+   `yulinnliu`, repository `agent-traffic-control`, workflow `publish.yml`,
+   environment `pypi`. A pending publisher reserves no name; the first
+   upload creates the project.
+2. On GitHub, under Settings, Environments, create `pypi` with the Owner
+   as its required reviewer.
+
 ## After integration
 
 The Owner's steps, from their own terminal, once the release task is
@@ -135,7 +148,8 @@ integrated:
    ```
 
 2. Tag the release commit and push the tag. The tag's run of `validate.yml`
-   refuses a tag that is not on `origin/main`, builds the assets and drafts
+   refuses a tag that is not on `origin/main`, builds the assets, the two
+   wheels among them, and drafts
    the GitHub Release with the notes as its body:
 
    ```text
@@ -154,7 +168,12 @@ integrated:
    atc doctor
    ```
 
-5. Publish the drafted GitHub Release.
+5. Publish the drafted GitHub Release. That starts
+   `.github/workflows/publish.yml`, which uploads the Release's wheels to
+   PyPI: approve its `pypi` deployments on the run's page, `atc-testkit`
+   first when its version is new, then `agent-traffic-control`. A PyPI
+   upload cannot be replaced or repeated: a wrong one is yanked on PyPI and
+   fixed by the next version.
 
 Each project follows the release through its own task: `atc sync <project>`
 moves its pin, and upgrading its vendored testkit is

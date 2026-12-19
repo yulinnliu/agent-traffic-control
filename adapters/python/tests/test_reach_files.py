@@ -1,7 +1,9 @@
-"""The files that reach outside the workspace: the plugin manifests, the issue form and the workflows' triggers."""
+"""The files that reach outside the workspace: the plugin manifests, the issue form, the workflows' triggers and the
+PyPI upload's permissions."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -62,3 +64,18 @@ def test_a_pull_request_run_validates_and_never_releases():
     assert document["permissions"] == {"contents": "read"}
     assert "github.ref_type == 'tag'" in document["jobs"]["release-build"]["if"]
     assert document["jobs"]["release-draft"]["needs"] == "release-build"
+
+
+def test_only_the_publish_jobs_hold_the_upload_permission():
+    document, triggers = workflow("publish.yml")
+    assert triggers == {"release": {"types": ["published"]}}
+    assert document["permissions"] == {}
+    jobs = document["jobs"]
+    uploads = sorted(name for name, job in jobs.items() if job.get("permissions", {}).get("id-token") == "write")
+    assert uploads == ["publish-atc", "publish-testkit"]
+    for name in uploads:
+        assert jobs[name]["environment"] == "pypi"
+    steps = [step for job in jobs.values() for step in job["steps"] if "uses" in step]
+    assert steps
+    for step in steps:
+        assert re.fullmatch(r"[0-9a-f]{40}", step["uses"].partition("@")[2]), step["uses"]

@@ -146,8 +146,12 @@ def _release_pin(command: str, rest: list[str], root: Path) -> int | None:
     scripts_on_path()
     import cli_conventions
     import release_pin
+    if not release_pin.guarded(command, rest):
+        # An install from the package index reads its release in the content repository: only for a guarded call.
+        return None
     environ = dict(os.environ)
-    refusal = release_pin.check(command, rest, root, release_pin.installed(), os.getcwd(), environ)
+    refusal = release_pin.check(command, rest, root, release_pin.installed(repo=lambda: release_pin.history(root)),
+                                os.getcwd(), environ)
     return None if refusal is None else cli_conventions.refuse(refusal, wants_json(rest))
 
 

@@ -81,6 +81,20 @@ def test_the_wheel_runs_version_doctor_and_hook(installed: Path, tmp_path: Path)
     assert hook.returncode == 0 and hook.stdout.startswith("usage: atc hook"), hook.stderr
 
 
+def test_the_atc_wheel_requires_the_testkit_it_ships_with(installed: Path) -> None:
+    """An install from PyPI takes the testkit the release was tested with, and the PyPI page is PYPI.md."""
+    import zipfile
+
+    import atc_testkit
+    [wheel] = (installed.parents[2] / "dist").glob("agent_traffic_control-*.whl")
+    with zipfile.ZipFile(wheel) as archive:
+        [name] = [member for member in archive.namelist() if member.endswith(".dist-info/METADATA")]
+        lines = archive.read(name).decode("utf-8").splitlines()
+    assert f"Requires-Dist: atc-testkit=={atc_testkit.__version__}" in lines
+    assert len([line for line in lines if line.startswith("Project-URL: ")]) == 4
+    assert "Description-Content-Type: text/markdown" in lines
+
+
 def test_the_wheel_validates_policies_against_its_packaged_schemas(installed: Path, tmp_path: Path) -> None:
     """`atc guard --install` composes the hook table from the schemas the wheel carries, in the wheel's composing
     child, into a home of its own: the workspace's own policy installs its baseline, a policy missing a required

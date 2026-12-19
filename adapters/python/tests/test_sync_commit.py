@@ -113,7 +113,7 @@ def test_sync_targets_the_installed_release(tmp_path: Path, tmp_path_factory: py
     commit_root(root, "newer")
     run_git(root, "tag", "v0.0.2")
     release = release_pin.Release(released, RELEASE, "file:///C:/hosts/governance")
-    monkeypatch.setattr(sync_project, "installed_release", lambda: release)
+    monkeypatch.setattr(sync_project, "installed_release", lambda root: release)
     demo = SimpleNamespace(name="demo", repo=str(project))
     assert release_pin.mismatch(demo, release, root).token == "RELEASE_MISMATCH"
     assert sync_project.main(["demo", "--check", "--verbose"], root=root) == 1
@@ -132,13 +132,13 @@ def test_a_release_that_changes_no_synced_file_moves_the_lock(tmp_path: Path, tm
     import release_pin
     from types import SimpleNamespace
     root, project = committed_workspace(tmp_path, tmp_path_factory)
-    monkeypatch.setattr(sync_project, "installed_release", lambda: None)
+    monkeypatch.setattr(sync_project, "installed_release", lambda root: None)
     assert sync_project.main(["demo"], root=root) == 0
     previous = git_out(root, "rev-parse", f"{RELEASE}^{{commit}}")
     released = commit_root(root, "tool-only")
     run_git(root, "tag", "v0.0.2")
     release = release_pin.Release(released, "v0.0.2", "file:///C:/hosts/governance")
-    monkeypatch.setattr(sync_project, "installed_release", lambda: release)
+    monkeypatch.setattr(sync_project, "installed_release", lambda root: release)
     demo = SimpleNamespace(name="demo", repo=str(project))
     assert release_pin.pin(demo) == previous
     assert release_pin.mismatch(demo, release, root).token == "RELEASE_MISMATCH"
@@ -168,14 +168,14 @@ def test_the_checkout_as_it_stands_moves_the_lock_only_with_a_file(tmp_path: Pat
     assert (lock.action, lock.detail) == ("skip", "ATC lock is current")
 
 
-def test_the_installed_release_is_the_one_atc_records(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_installed_release_is_the_one_atc_records(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import release_pin
     monkeypatch.setattr(release_pin, "direct_url", lambda: {
         "url": "file:///C:/hosts/governance", "vcs_info": {"vcs": "git", "commit_id": "c" * 40,
                                                           "requested_revision": "v0.0.2"}})
-    assert sync_project.installed_release() == release_pin.Release("c" * 40, "v0.0.2", "file:///C:/hosts/governance")
+    assert sync_project.installed_release(tmp_path) == release_pin.Release("c" * 40, "v0.0.2", "file:///C:/hosts/governance")
     monkeypatch.setattr(release_pin, "direct_url", lambda: {"url": "file:///C:/w", "dir_info": {"editable": True}})
-    assert sync_project.installed_release() is None
+    assert sync_project.installed_release(tmp_path) is None
 
 
 def test_sync_with_no_installed_release_targets_the_latest_tag(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
@@ -184,7 +184,7 @@ def test_sync_with_no_installed_release_targets_the_latest_tag(tmp_path: Path, t
     write(root / "shared/governance/CORE.md", "# CORE.md\n\nnewer\n")
     newer = commit_root(root, "newer")
     run_git(root, "tag", "v0.0.2")
-    monkeypatch.setattr(sync_project, "installed_release", lambda: None)
+    monkeypatch.setattr(sync_project, "installed_release", lambda root: None)
     assert sync_project.main(["demo"], root=root) == 0
     assert (project / ".atc/atc.lock").read_text(encoding="utf-8").endswith(f'revision = "{newer}"\n')
     assert "v0.0.2" in git_out(project, "log", "-1", "--format=%s")
@@ -198,12 +198,34 @@ def test_an_installed_release_off_main_stops_before_any_project(tmp_path: Path, 
     side = commit_root(root, "topic")
     run_git(root, "checkout", "-q", "main")
     monkeypatch.setattr(sync_project, "installed_release",
-                        lambda: release_pin.Release(side, "v0.0.2", "file:///C:/hosts/governance"))
+                        lambda root: release_pin.Release(side, "v0.0.2", "file:///C:/hosts/governance"))
     assert sync_project.main(["demo"], root=root) == 1
     err = capsys.readouterr().err
     assert err.startswith(f"STOP RELEASE_NOT_ON_MAIN: the installed release v0.0.2 ({side[:12]}) is not in the history")
     assert "hint: the Owner installs a release tagged on main with uv tool install" in err
     assert not (project / ".atc").exists()
+
+
+def test_sync_targets_the_release_an_index_install_names(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """An install from PyPI records nothing; its version's tag in the content repository is the target."""
+    import cli_conventions
+    import release_pin
+    root, _ = committed_workspace(tmp_path, tmp_path_factory)
+    released = commit_root(root, "released")
+    run_git(root, "tag", "v0.0.2")
+    commit_root(root, "after")
+    monkeypatch.setattr(release_pin, "direct_url", lambda: None)
+    monkeypatch.setattr(cli_conventions, "package_version", lambda: "0.0.2")
+    assert sync_project.resolve_target(root, None) == (released, "v0.0.2", False)
+    run_git(root, "checkout", "-q", "-b", "topic")
+    side = commit_root(root, "topic")
+    run_git(root, "tag", "v0.0.3")
+    run_git(root, "checkout", "-q", "main")
+    monkeypatch.setattr(cli_conventions, "package_version", lambda: "0.0.3")
+    with pytest.raises(sync_project.SyncStop) as stopped:
+        sync_project.resolve_target(root, None)
+    assert stopped.value.code == "RELEASE_NOT_ON_MAIN" and f"v0.0.3 ({side[:12]})" in stopped.value.detail
 
 
 def test_a_project_ahead_of_the_latest_release_is_left_alone(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:

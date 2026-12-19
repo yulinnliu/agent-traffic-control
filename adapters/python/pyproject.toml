@@ -5,17 +5,35 @@ build-backend = "hatchling.build"
 [project]
 name = "agent-traffic-control"
 version = "0.16.0"
-description = "Python reference implementation of the Agent Traffic Control contract tools"
+description = "Agent Traffic Control (atc): a human-in-the-loop workflow for multi-agent coding, with guardrails before each command and a quality gate before main"
+readme = "PYPI.md"
+license = "MIT"
+authors = [{ name = "YuLin Liu" }]
 requires-python = ">=3.12,<3.13"
+keywords = ["agents", "claude-code", "codex", "git", "worktree", "code-review"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Version Control :: Git",
+]
 dependencies = [
     "PyYAML==6.0.2",
-    "atc-testkit",
+    "atc-testkit==0.22.0",
     "jsonschema==4.23.0",
 ]
 
 [project.scripts]
 atc = "atc_cli:main"
 atc-maintain = "atc_cli.maintain:main"
+
+[project.urls]
+Homepage = "https://yulinnliu.github.io/agent-traffic-control/"
+Repository = "https://github.com/yulinnliu/agent-traffic-control"
+Issues = "https://github.com/yulinnliu/agent-traffic-control/issues"
+Changelog = "https://github.com/yulinnliu/agent-traffic-control/releases"
 
 [dependency-groups]
 dev = [
@@ -76,11 +94,13 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 # The plugin manifests against the skills they list, and the files GitHub reads from outside.
 "tests/test_reach_files.py" = [
     ".claude-plugin", ".claude/skills", "shared/skills", ".github/ISSUE_TEMPLATE", ".github/workflows/validate.yml",
+    ".github/workflows/publish.yml",
 ]
 "tests/test_packaged_schemas.py" = ["shared/policies/schemas", "adapters/python/src/atc_cli/schemas"]
-# Builds and installs the wheels in a subprocess: any packaged module or the policy it composes.
+# Builds and installs the wheels in a subprocess: any packaged module, the policy it composes or the page it carries.
 "tests/test_wheel_install.py" = [
     "adapters/python/src/atc_cli", "adapters/python/atc-testkit/src/atc_testkit", "policies/hard-deny.yaml",
+    "adapters/python/PYPI.md",
 ]
 
 [tool.pytest.ini_options]

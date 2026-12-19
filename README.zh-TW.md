@@ -142,7 +142,7 @@ atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install --force "git+file:///<atc 的絕對路徑>@vX.Y.Z#subdirectory=adapters/python"
+uv tool install agent-traffic-control
 cd atc
 atc init                                    # 建立 workspace.yaml 和 projects/ worktrees/ state/
 atc guard --install                         # 安裝 hook，每台機器一次
@@ -150,7 +150,8 @@ atc add my-project --url <url>              # clone、登記、建立 ATC 檔案
 atc doctor                                  # 主機與 workspace 檢查
 ```
 
-`vX.Y.Z` 是最新的 release tag。專案的 `AGENTS.md` 要有
+PyPI 上每個版本都是由對應的 release tag 建置的；clone 下來的 `main` 比已安裝的
+release 新時，`atc doctor` 會說明。專案的 `AGENTS.md` 要有
 `## Integration verification` 章節，寫明 `atc integrate` 用來檢查的 argv 檔；
 沒有的話，`atc add` 和 `atc integrate` 會以 `VERIFICATION_SECTION_MISSING`
 停下（見 governance `GIT_WORKFLOW.md` § Project verification section）。只想

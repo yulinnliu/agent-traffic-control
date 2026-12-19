@@ -43,6 +43,7 @@ PINS = (
         "testkit"),
     Pin("adapters/python/atc-testkit/README.md", re.compile(r"`atc-testkit` (\d+\.\d+\.\d+);"), "testkit"),
     Pin("adapters/python/atc-testkit/README.md", re.compile(r"`atc-testkit==(\d+\.\d+\.\d+)`"), "testkit"),
+    Pin("adapters/python/pyproject.toml", re.compile(r'"atc-testkit==(\d+\.\d+\.\d+)"'), "testkit"),
 )
 TESTKIT_SOURCE, TESTKIT_PIN = PINS[4].path, PINS[4].pattern
 

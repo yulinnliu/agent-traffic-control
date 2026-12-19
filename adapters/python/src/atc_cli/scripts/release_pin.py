@@ -2,8 +2,9 @@
 the host runs (docs/WORKFLOW.md § Installing a release).
 
 The installed release is the commit `uv tool install` recorded in the distribution's `direct_url.json` (PEP 610)
-when it installed `atc` from a tag. An editable development install (`uv run atc` in a topic worktree) and an
-install without a recorded commit have no installed release to compare. The workspace root is never compared: it
+when it installed `atc` from a tag, or, for an install from the package index, which records nothing, the commit of
+the tag `v<version>` its version names in the repository holding the release history. An editable development
+install (`uv run atc` in a topic worktree) and any other install have no installed release to compare. The workspace root is never compared: it
 pins no revision, its `main` is the governance itself. Guarded are the commands that run the task flow under the
 project's contract, their `--check` rehearsals included: `task create`, `update`, `resume` and `close`, `test ID`
 (but `--clean`, `--list` and `--private`), `policy render`, `integrate` and `push`. Everything else stays usable:
@@ -16,7 +17,9 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -32,19 +35,30 @@ TASK_GUARDED = ("create", "update", "resume", "close")
 TEST_EXEMPT = ("--clean", "--list", "--private")
 # `direct_url()` reads the running distribution's record when no record is named.
 READ = object()
+RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
 @dataclass(frozen=True)
 class Release:
-    """The commit `uv tool install` installed, the revision it was asked for (a tag, usually) and the source."""
+    """The commit `uv tool install` installed, the revision it was asked for (a tag, usually) and the source: a Git
+    URL, or the package index for an install by name and version."""
     commit: str
     tag: str | None
     url: str
     subdirectory: str = SUBDIRECTORY
+    index: bool = False
 
     @property
     def name(self) -> str:
         return self.tag or self.commit[:12]
+
+    def install(self, tag: str) -> str | None:
+        """The Owner's command that installs the release ``tag`` from where this one came, None without a source."""
+        if self.url:
+            return install_command(self.url, tag, self.subdirectory)
+        if self.index:
+            return index_install_command(tag.removeprefix("v"))
+        return None
 
 
 def direct_url() -> dict | None:
@@ -61,9 +75,12 @@ def direct_url() -> dict | None:
     return record if isinstance(record, dict) else None
 
 
-def installed(record: object = READ) -> Release | None:
-    """The release `atc` was installed from: the commit and requested revision of a VCS install, else None."""
+def installed(record: object = READ, repo: Callable[[], Path] | None = None) -> Release | None:
+    """The release `atc` was installed from: the commit and requested revision of a VCS install; for an install that
+    records nothing, the tag `v<version>` of its release version in the repository ``repo()`` returns; else None."""
     record = direct_url() if record is READ else record
+    if record is None:
+        return index_release(repo)
     vcs = record.get("vcs_info") if isinstance(record, dict) else None
     commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
     if not isinstance(commit, str) or not commit:
@@ -73,6 +90,17 @@ def installed(record: object = READ) -> Release | None:
     subdirectory = record.get("subdirectory")
     return Release(commit, tag, str(record.get("url", "")),
                    subdirectory if isinstance(subdirectory, str) and subdirectory else SUBDIRECTORY)
+
+
+def index_release(repo: Callable[[], Path] | None) -> Release | None:
+    """The release an install from the package index runs: its version's tag in ``repo()``, else None."""
+    version = cli_conventions.package_version()
+    if repo is None or not RELEASE_VERSION.fullmatch(version):
+        return None
+    tag = f"v{version}"
+    found = _git(repo(), "rev-parse", "--verify", "-q", f"refs/tags/{tag}^{{commit}}")
+    commit = found.stdout.strip() if found.returncode == 0 else ""
+    return Release(commit, tag, "", index=True) if commit else None
 
 
 def editable(record: object = READ) -> Path | None:
@@ -91,11 +119,20 @@ def install_command(source: str, revision: str, subdirectory: str = SUBDIRECTORY
     return f'uv tool install --force "git+{source}@{revision}#subdirectory={subdirectory}"'
 
 
+def index_install_command(version: str) -> str:
+    """The Owner's command that installs ``version`` of `atc` from the package index."""
+    return f'uv tool install --force "{DISTRIBUTION}=={version}"'
+
+
 def reinstall_command(record: object = READ) -> str:
     """How the Owner reinstalls this `atc`: the release it was installed from, or the worktree's environment."""
+    record = direct_url() if record is READ else record
     release = installed(record)
     if release is not None and release.url:
         return install_command(release.url, release.tag or release.commit, release.subdirectory)
+    version = cli_conventions.package_version()
+    if record is None and RELEASE_VERSION.fullmatch(version):
+        return index_install_command(version)
     source = editable(record)
     if source is not None:
         return f'uv sync --locked --directory "{source}"'
@@ -200,8 +237,7 @@ def mismatch(project, release: Release, root: Path) -> cli_conventions.Refusal |
     tag = release_of(root, pinned)
     detail = f"{project.name} pins {tag or 'no release'} ({pinned[:12]}) in .atc/atc.lock; {installed_line}"
     if ahead(root, release.commit, pinned):
-        install = (install_command(release.url, tag, release.subdirectory) if tag and release.url
-                   else f"uv tool install of the release tag at {pinned[:12]}")
+        install = (tag and release.install(tag)) or f"uv tool install of the release tag at {pinned[:12]}"
         return cli_conventions.Refusal("RELEASE_MISMATCH", detail,
                                        f"the project is ahead of the installed release; the Owner runs {install}")
     return cli_conventions.Refusal("RELEASE_MISMATCH", detail,

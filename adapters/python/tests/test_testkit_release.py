@@ -131,3 +131,15 @@ def test_one_constant_sets_the_version():
     project = tomllib.loads((builder.PACKAGE / 'pyproject.toml').read_text(encoding='utf-8'))
     assert 'version' not in project['project'] and project['project']['dynamic'] == ['version']
     assert project['tool']['setuptools']['dynamic']['version'] == {'attr': 'atc_testkit.__version__'}
+
+
+@pytest.mark.unit
+def test_the_testkit_build_backend_is_the_locked_setuptools():
+    """setuptools writes its own version into the wheel, so a rebuild equals the uploaded wheel only with one backend:
+    the release build's and the test suite's, which the lock holds."""
+    import tomllib
+    import build_testkit_release as builder
+    project = tomllib.loads((builder.PACKAGE / 'pyproject.toml').read_text(encoding='utf-8'))
+    lock = tomllib.loads((builder.PACKAGE.parent / 'uv.lock').read_text(encoding='utf-8'))
+    [locked] = [package['version'] for package in lock['package'] if package['name'] == 'setuptools']
+    assert project['build-system']['requires'] == [f'setuptools=={locked}']

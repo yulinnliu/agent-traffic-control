@@ -41,7 +41,8 @@ and the reinstall command.
 ## Release pin
 
 An `atc` installed from a release tag, whose `direct_url.json` (PEP 610)
-records the installed commit, stops a task-flow command
+records the installed commit, or from PyPI, whose version names the tag
+`v<version>` in the content repository, stops a task-flow command
 (`task create|update|resume|close`, `test ID` without `--clean`, `--list` or
 `--private`, `policy render`, `integrate`, `push`, with or without `--check`) on a registered
 project whose `.atc/atc.lock` does not pin that release's commit, with

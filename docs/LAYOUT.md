@@ -51,8 +51,8 @@ Operational description of the tree; governance semantics live under
   (`docs/ENFORCEMENT.md` § PreToolUse hook).
 - `CONTRIBUTING.md` — what an outside contributor sends and what happens to
   it.
-- `.github/` — the workflows (`validate.yml`, `pages.yml`), the issue form and
-  the pull request template.
+- `.github/` — the workflows (`validate.yml`, `pages.yml`, `publish.yml`), the
+  issue form and the pull request template.
 - `.claude-plugin/` — `marketplace.json` and `plugin.json`, which make this
   repository a Claude Code plugin marketplace whose one plugin,
   `hami-skills`, is the `hami-` managed copies under `.claude/skills/`
@@ -165,10 +165,10 @@ elsewhere it renders the `workspace` items.
   than `1`, or lacks a non-empty `source` or `revision` is a collision for
   sync and a failure for validation. `atc sync` renders and locks the
   sync target: the SHA on `main` the Owner names with `--revision`
-  (governance `CORE.md` § Effective authority and revocation); else, when
-  `atc` records the commit it was installed from (`direct_url.json`), that
-  installed release's commit, which
-  must be in the history of ATC `main` (`STOP RELEASE_NOT_ON_MAIN`), so a
+  (governance `CORE.md` § Effective authority and revocation); else the
+  installed release's commit, which `direct_url.json` records for a tag
+  install and the tag `v<version>` names for an install from PyPI; that
+  commit must be in the history of ATC `main` (`STOP RELEASE_NOT_ON_MAIN`), so a
   project never moves ahead of the tool; else the highest
   `vMAJOR.MINOR.PATCH` tag in the history of ATC `main`. `main`, its history
   and the tags are those of the content repository (§ The manifest). Sync

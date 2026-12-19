@@ -333,6 +333,20 @@ Every other host installs the same tag from GitHub:
 uv tool install --force "git+https://github.com/<owner>/<repo>@<tag>#subdirectory=adapters/python"
 ```
 
+Or the same release from PyPI, where the distribution is
+`agent-traffic-control` and each version is the build of the tag
+`v<version>`:
+
+```text
+uv tool install --force "agent-traffic-control==<version>"
+```
+
+An install from PyPI records no commit. `atc` takes its release from its
+own version, as the tag `v<version>` in the content repository
+(`docs/LAYOUT.md` § The manifest), and compares, syncs and reports as for
+a tag install. Until that repository holds the tag, `atc doctor` reports
+`ATC_SKEW_UNKNOWN` and no pin is compared; `atc sync` fetches it.
+
 Once per host, after the first install, the Owner also runs:
 
 ```text
@@ -380,9 +394,9 @@ takes the Owner's `uv tool install` of the release it pins. These are
 rehearsals included, since a rehearsal answers whether the command would
 pass. `doctor`, `guard` and `task list` read and stay usable; `sync` is the
 fix; `init`, `add` and `remove` manage the map. The workspace root is never
-compared: its `main` is the governance itself. An `atc` that records no
-installed commit (`uv run atc` in a topic worktree, an editable or local
-install) has no installed release, so nothing is compared. `atc doctor`
+compared: its `main` is the governance itself. An `atc` that is neither a
+tag install nor an install from PyPI (`uv run atc` in a topic worktree, an
+editable or local install) has no installed release, so nothing is compared. `atc doctor`
 lists each project's pin against the installed release.
 
 The canonical checkout stays the workspace that `atc` and every session
