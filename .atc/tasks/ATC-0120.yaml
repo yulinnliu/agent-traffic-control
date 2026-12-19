@@ -17,3 +17,7 @@ authority:
 decisions:
 - 'The Owner, 2026-12-19: 「開 task 查」 (open a task to find the cause of the hang).'
 - 'The Owner, 2026-12-20: 「併入 ATC-0120」 (fold into ATC-0120): docs/development/RELEASING.md § PyPI, once states that PyPI refuses a second pending trusted publisher with the same owner, repository, workflow and environment for another project name, so the first release adds the pending publisher for atc-testkit, approves publish-testkit, then adds the one for agent-traffic-control and approves publish-atc. Documentation only.'
+- 'The Owner, 2026-12-20, D1: 「testkit 自動解除」 — (a) the testkit opts every process of a run''s Job out of execution-speed throttling (design § 3).'
+- 'The Owner, 2026-12-20, D2: 「只有最終驗證」 — (a) the host-wide verifier turn covers atc integrate without --check and atc test ID --candidate, of every registered project and the root (design § 4).'
+- 'The Owner, 2026-12-20, D3: 「等到自己的逾時」 — (a) the wait for the turn is outside the verifier clock, up to the waiting run''s own verifier timeout, then VERIFIER_TURN_TIMEOUT (design § 4.3).'
+- 'The Owner, 2026-12-20, D4: strict, as recorded.'
