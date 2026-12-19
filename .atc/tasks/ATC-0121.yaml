@@ -1,0 +1,18 @@
+task_id: ATC-0121
+title: The verifier-turn and worker-wait timeouts in the exit-3 list and the reviewer's step 4
+repository: yulinnliu/agent-traffic-control
+base_sha: fb2374a943d8c347032fa6a1dc04166c19614323
+scope: Governance `GIT_WORKFLOW.md` § Command results names, among the causes of exit 3, neither `WORKER_WAIT_TIMEOUT` nor `VERIFIER_TURN_TIMEOUT` (the host-wide verifier turn, `docs/TESTKIT.md` and `docs/WORKFLOW.md` already describe it); add both as the code states them. The `atc-review` skill's `references/reviewer.md` step 4 treats `WORKER_WAIT_TIMEOUT` and the `WAIT host workers` line as a wait, not a blocker; give `VERIFIER_TURN_TIMEOUT` and the `WAIT verifier turn` line the same treatment. Wording follows the code at `main`; no behaviour changes.
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: fb2374a943d8c347032fa6a1dc04166c19614323
+branch: claude+ATC-0121
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-20: 「開 task 補文件」 — open this task for the two documentation fixes found in the ATC-0120 review, the governance one included.'
