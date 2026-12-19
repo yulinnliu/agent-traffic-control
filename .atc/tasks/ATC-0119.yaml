@@ -1,0 +1,19 @@
+task_id: ATC-0119
+title: A composing timeout in atc hook is retried, never cached as the table's answer
+repository: yulinnliu/agent-traffic-control
+base_sha: 2be685d5a51b4b48eabf8bb8b1311026010037e9
+scope: '`atc hook` (0.16.0) can block every session on the host indefinitely after one slow compose. What happened on 12-19 around 14:36: - `atc hook` wrote `~/.atc/enforcement/table-65bc4eac0388169b.json` with `table: null` and `failure: {token: COMPOSE_TIMEOUT, detail: "composing took longer than 4.7 s"}`. - Every later call found that file and returned the refusal in 0.12 s. The file''s key (the map, the composer and each source''s SHA) had not changed, so the hook never composed again. - Every tool call of every Claude session on the host was refused until the Owner renamed the file. The next compose took 0.52 s. - At the time, three reviewers'' mutant runs were running, plus two long-running hami-quant processes. - The renamed file is kept as evidence at `~/.atc/enforcement/table-65bc4eac0388169b.json.failed-1436`. The fix: - A transient failure such as `COMPOSE_TIMEOUT` no longer becomes the cached answer for an unchanged key. The next call composes again, within the hook''s time limit.
+  - A failure that depends only on the inputs may stay cached if the design shows that is right; the design names which failures are which. - Keep the fail-closed behaviour of a call that cannot compose. - Cover it with a test that reproduces the stuck state. - Search for the same caching pattern in the other places that cache results (the hook state, the baseline file, the compose lock), and fix it in the same task if found. - Choose the least new mechanism. Out of scope: the release that ships the fix, which goes with the next release task.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 2be685d5a51b4b48eabf8bb8b1311026010037e9
+branch: claude+ATC-0119
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-19: renamed the cached table to unblock the host, then 「開 task」 in the ATC-Coordinator session.'
