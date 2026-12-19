@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "agent-traffic-control"
-version = "0.16.0"
+version = "0.17.0"
 description = "Agent Traffic Control (atc): a human-in-the-loop workflow for multi-agent coding, with guardrails before each command and a quality gate before main"
 readme = "PYPI.md"
 license = "MIT"
@@ -21,7 +21,7 @@ classifiers = [
 ]
 dependencies = [
     "PyYAML==6.0.2",
-    "atc-testkit==0.22.0",
+    "atc-testkit==0.23.0",
     "jsonschema==4.23.0",
 ]
 
