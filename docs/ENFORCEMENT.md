@@ -382,9 +382,11 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 | `USAGE` | an entry with both `--workspace` and `--table` | no |
 
 A failure cached by key follows from the key's inputs alone, so it denies at
-once until an input changes. A failure the load of the host, a killed
-process or a failing `git` can cause is never cached: the next call
-composes again within the deadline and denies again if it fails again. Any other
+once until an input changes. A timeout, a killed composing process or a
+failing `git cat-file` is never cached: the next call composes again within
+the deadline and denies again if it fails again. A `main` that `git
+rev-parse` fails to read is cached with no SHA in its key, which every call
+recomputes, so the next call that reads `main` composes again. Any other
 error of the engine prints a deny naming the error and `atc doctor`. The
 Claude Code entry also sets
 `"onFailure": "block"` (Claude Code 2.1.295 or later) and `"timeout": 10`,
