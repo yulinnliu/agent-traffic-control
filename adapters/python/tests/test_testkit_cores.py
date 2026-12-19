@@ -69,11 +69,14 @@ def test_a_pytest_process_and_its_workers_opt_out(tmp_path: Path, atc_tmp: Path)
 @pytest.mark.integration
 @pytest.mark.parametrize("priority", [IDLE, ABOVE_NORMAL])
 def test_a_priority_other_than_normal_stays(priority: int) -> None:
-    """The child raises or lowers itself: a class above ``Normal`` does not pass a virtual environment's launcher."""
+    """The child raises or lowers itself: a class above ``Normal`` does not pass a virtual environment's launcher.
+    Inside a run's Job the sweeper may have opted the child out before it reads its state (§ Processor use)."""
     run = subprocess.run([sys.executable, "-c", CLAIM_AT, str(priority)], capture_output=True, text=True,
                          stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
     assert run.returncode == 0, run.stderr
-    assert json.loads(run.stdout) == [[priority, [0, 0]], True, [priority, OPTED_OUT]]
+    (before, before_state), claimed, after = json.loads(run.stdout)
+    assert before == priority and before_state in ([0, 0], OPTED_OUT)
+    assert (claimed, after) == (True, [priority, OPTED_OUT])
 
 
 @windows
