@@ -22,6 +22,7 @@ from atc_testkit import children, locations, stages, workers as host_workers
 import checkout_guard
 import cli_conventions
 import sync_project
+import verifier_turn
 import validate_workspace as validator
 
 try:
@@ -137,6 +138,15 @@ def worker_pool_checks(environ: dict[str, str], pool: dict | None = None) -> lis
     checks = [Check("worker pool", "ERROR" if pool["state"] == "error" else "READY", pool["detail"])]
     checks += [Check("worker pool run", "READY", found["line"]) for found in pool.get("runs", ())]
     checks += [Check("worker pool waiter", "READY", found["line"]) for found in pool.get("waiters", ())]
+    return checks
+
+
+def verifier_turn_checks(environ: dict[str, str], turn: dict | None = None) -> list[Check]:
+    """The host's verifier turn as doctor's lines: the turn, then one line per run waiting for it. They never change
+    doctor's exit code."""
+    turn = verifier_turn.status(environ) if turn is None else turn
+    checks = [Check("verifier turn", "WARN" if turn["state"] == "error" else "READY", turn["detail"])]
+    checks += [Check("verifier turn waiter", "READY", found["line"]) for found in turn.get("waiters", ())]
     return checks
 
 
@@ -379,6 +389,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
         )
     )
     checks += worker_pool_checks(environ)
+    checks += verifier_turn_checks(environ)
     checks += environment_checks()
     checks += memory_checks(environ, memory(environ))
 
@@ -491,6 +502,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
                                       **({"follows": "installed atc"} if c.status == "NOTE" else {})}
                                      for c in checks],
                           "worker_pool": worker_pool(dict(os.environ)),
+                          "verifier_turn": verifier_turn.status(dict(os.environ)),
                           "memory": memory(dict(os.environ)),
                           "leftovers": leftover_lists(root, dict(os.environ))}, indent=2))
         return code

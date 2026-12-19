@@ -108,7 +108,7 @@ An argument error prints the usage line and the error, and exits 2.
 | 0 | OK | Done; a check found nothing; or a verdict was printed (`integrate --check` CHECK FF or CHECK NO_FF) |
 | 1 | STOP | A valid call was refused by the state it found, before it changed anything; or a check or validation found problems or drift |
 | 2 | ERROR | A usage error, invalid input, or a Git or runtime fault |
-| 3 | PARTIAL | Stopped after the action began: `integrate` after its candidate exists, `task close` after an item was deleted |
+| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, `task close` after an item was deleted |
 | 8 | GUARD | An `atc-testkit` guard refused (`docs/TESTKIT.md`) |
 | 9 | REFUSED | `atc-testkit` refused before its run |
 | 124 | TIMEOUT | The run hit its time limit, its wait for host test workers passed its limit (`WORKER_WAIT_TIMEOUT`, `docs/TESTKIT.md` § Host worker budget), or a stage stalled (`STALL`, `docs/TESTKIT.md` § Running and logging) |

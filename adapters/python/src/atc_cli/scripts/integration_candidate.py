@@ -18,6 +18,7 @@ from atc_testkit import elapsed, locations, owner, scratch, stages, workers as h
 import cli_conventions
 import git_preflight as gp
 import task_records
+import verifier_turn
 from git_preflight import GitError, git, git_ok, rev
 from integration_evidence import (
     EVIDENCE_SCHEMA, PASS, REUSED, candidate_record_path, host_platform, read_report, store,
@@ -126,10 +127,15 @@ def _verify_candidate(
     wait_file = Path(name)
     env[host_workers.WAIT_FILE] = str(wait_file)
     env[host_workers.MAX_WAIT] = f"{timeout:g}"
+    inputs = testkit_inputs or {}
     try:
-        live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
-        returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file,
-                                                           live, echo)
+        # one verifier at a time on the host; the wait is outside the verifier's clock (docs/WORKFLOW.md § 5)
+        with verifier_turn.turn(os.environ, project=inputs.get(elapsed.PROJECT_VARIABLE, ""),
+                                task=inputs.get(elapsed.TASK_VARIABLE, ""), candidate=candidate_sha,
+                                log=verifier_log(candidate_dir), timeout=timeout, say=echo or _say):
+            live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
+            returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file,
+                                                               live, echo)
         gp.memo_invalidate()  # the verifier is another process and may change the candidate or its refs
         queued = host_workers.wait_total(wait_file)
     finally:
@@ -309,6 +315,10 @@ def build_and_verify(
             built.cleanup_warning = _remove_candidate(repo, candidate_dir)
         else:
             owner.marker(candidate_dir).unlink(missing_ok=True)
+
+
+def _say(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
 
 
 def _echo(line: str) -> None:

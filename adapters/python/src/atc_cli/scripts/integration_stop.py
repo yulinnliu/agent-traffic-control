@@ -23,6 +23,9 @@ NEXT = {
     "VERIFICATION_FAILED": _CORRECT,
     "VERIFICATION_TIMEOUT": _CORRECT,
     "WORKER_WAIT_TIMEOUT": "run again when the host's test workers are free; atc doctor lists the runs holding them",
+    "VERIFIER_TURN_TIMEOUT": (
+        "run again when the host's other verifier has ended; atc doctor -v names the run holding the verifier turn"
+    ),
     "CANDIDATE_CHANGED": _CORRECT,
     "RECOVERY_REQUIRED": (
         "reconcile main and its checkout with the retained candidate ref the detail names "

@@ -60,6 +60,8 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
   run/                          the host worker pool (`TESTKIT.md` § Host worker budget); never deleted
     workers.lock                the pool's tokens, one locked byte each
     workers/                    one row per process using the pool, locked for its life
+    verifier.lock               the host's verifier turn, one locked byte
+    verifier-turn/              one row per verifier run holding or waiting for the turn, locked for its life
     memory/                     per-project worker memory of recent runs, `<project>.json`
     timings.jsonl               one record per timed stage (`TESTKIT.md` § Stage times)
   reports/                      step reports and verdicts of open tasks; `atc task close` deletes a task's (`TASKS.md` § Close-out)
@@ -246,7 +248,8 @@ every `atc test` run removes them (§ Deleting).
 
 `~/.atc/run` is outside `<tmp>`, and no ATC command deletes it: a new
 `workers.lock` beside a process still holding the old one would split the
-pool. A stale row in `run/workers/` is removed by the next run that reads it.
+pool. A stale row in `run/workers/` is removed by the next run that reads it,
+and one in `run/verifier-turn/` by the next verifier run that waits.
 `run/memory/` is a measurement the next runs rebuild; deleting it by hand
 only returns the projects to the default worker memory until they run.
 `run/timings.jsonl` only grows; no ATC command reads it to decide anything,

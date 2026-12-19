@@ -136,6 +136,19 @@ names the verifier's log, and the verifier's lines follow as `  verify: `
 lines while it runs (`TESTKIT.md` § Running and logging). Stdout keeps the
 verdict lines and the `--json` object; `--check` prints no step line.
 
+The `verify` step first takes the host's verifier turn: one verifier runs
+on the host at a time, of any project. The run takes it after its candidate
+exists and gives it back when the verifier's process tree has ended. A run
+that finds the turn held prints, as a `  verify: ` line,
+`WAIT verifier turn: held by <project> <task> pid <pid> for <time>; <n> waiting`
+when it starts waiting and every 30 seconds after, and takes the turn when it
+is free; waiters take it in no set order. The wait is outside the verifier's
+timeout, which starts once the turn is held. A run that has waited its
+verifier timeout stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main`
+unchanged) without judging the candidate, and writes no record. A reused
+verification takes no turn, and neither does a verifier run whose own process
+or an ancestor holds it (`TESTKIT.md` § Host worker budget).
+
 The coordinator reads completion from Git at its next turn: the task's line
 in `<git common dir>/atc/integrations.jsonl` with the reviewed SHA as
 `reviewed`, or after a carry-over as `carried_over_from` with the rebased tip

@@ -280,6 +280,16 @@ set) use no pool.
 - `atc doctor -v` lists the pool's free tokens, the runs holding tokens and the
   runs waiting (`--json`: the `worker_pool` field); it removes nothing. A run
   shows the tokens it holds now.
+- The host's verifier turn (`atc test ID --candidate`, docs/WORKFLOW.md § 5)
+  shares the pool's directory: `verifier.lock`, one locked byte, and a row
+  per run holding or waiting for it in `verifier-turn/`. The verifier that
+  holds the turn still takes its tokens. The turn's wait, like the tokens',
+  is outside the verifier's clock. A verifier run is nested, and takes no
+  turn, when the turn's holder row belongs to its own process or one of its
+  ancestors. `atc doctor -v` shows the turn's holder and each waiter
+  (`--json`: the `verifier_turn` field); a stale row is removed by the next
+  run that waits, never by `doctor`, and a turn `doctor` cannot read gives a
+  `WARN` line that leaves the exit code alone.
 - The pool's rows, the process trees that end with their holder and the recorded
   memory cost are `docs/development/TESTKIT_INTERNALS.md` § Host worker pool.
 - On Windows `atc doctor -v` reports the physical memory available and the
@@ -1307,6 +1317,19 @@ build, from the reviewed SHA (the newest PASS review report, or `--sha`),
 moving no ref. It writes the candidate record that `atc integrate` reuses
 (`shared/conformance/verification-evidence/README.md` § Candidate record). The
 last line is `PASS candidate <sha> FF|NO_FF`, or the verifier's refusal token.
+
+One verifier runs on the host at a time, of any project. The run takes the
+host's verifier turn after its candidate exists and before the verifier
+starts, and gives it back when the verifier's process tree has ended. A run
+that finds the turn held prints
+`WAIT verifier turn: held by <project> <task> pid <pid> for <time>; <n> waiting`
+when it starts waiting and every 30 seconds after, and takes the turn when it
+is free; waiters take it in no set order. The wait is outside the verifier's
+timeout, which starts once the turn is held. A run that has waited its
+verifier timeout stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main`
+unchanged) without judging the candidate, and writes no record. A verifier
+run whose own process or an ancestor holds the turn, a test's verifier for
+example, takes none (§ Host worker budget).
 
 ### `atc test ID --clean`, `atc test --list [ID]`
 
