@@ -106,12 +106,16 @@ def turn(environ: Mapping[str, str], *, project: str, task: str, candidate: str,
     try:
         (directory / ROWS).mkdir(parents=True, exist_ok=True)
         shared = host_workers._shared(directory / LOCK_FILE)
-        if _nested(_holder(rows(directory, prune=False))):
-            yield 0.0
-            return
-        row = _TurnRow(directory / ROWS, {"project": project, "task": task, "candidate": candidate, "log": str(log)})
+        # checked once: a nested run's ancestor already holds the turn, since a run that waits starts no verifier
+        nested = _nested(_holder(rows(directory, prune=False)))
+        if not nested:
+            row = _TurnRow(directory / ROWS, {"project": project, "task": task, "candidate": candidate,
+                                              "log": str(log)})
     except OSError as error:
         raise host_workers.unavailable(directory, error) from error
+    if nested:
+        yield 0.0
+        return
     try:
         began, reported = clock(), None
         while not _take(shared):
@@ -120,9 +124,6 @@ def turn(environ: Mapping[str, str], *, project: str, task: str, candidate: str,
                 row.update(waiting_since=time.time())
             found = rows(directory, prune=True)
             holder = _holder(found)
-            if _nested(holder):
-                yield 0.0
-                return
             if now - began >= timeout:
                 held = holder.name() if holder else "another run"
                 raise stop(TIMEOUT, f"candidate verification for {candidate} waited {now - began:.0f}s for the "

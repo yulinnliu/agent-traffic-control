@@ -670,6 +670,7 @@ def test_doctor_distinguishes_not_initialized_from_error(tmp_path: Path, tmp_pat
     assert by_name["projects.demo.repo"] == "READY"
     assert by_name["projects.demo.worktrees"] == "NOT_INITIALIZED"
     assert by_name["projects.demo.state"] == "NOT_INITIALIZED"
+    assert by_name["verifier turn"] == "READY"  # docs/TESTKIT.md § Host worker budget: `atc doctor -v` shows the turn
 
 
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:

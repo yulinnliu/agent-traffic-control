@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,7 @@ def test_a_run_whose_own_process_or_ancestor_holds_the_turn_takes_none(tmp_path:
         with verifier_turn.turn(environ, project="root", task="ATC-0002", candidate="b" * 40,
                                 log=tmp_path / "w.log", timeout=0.5, say=say.append) as waited:
             assert waited == 0.0
+            assert len(list((pool / verifier_turn.ROWS).glob("*.json"))) == 1  # the nested run wrote no row
         assert len(verifier_turn.rows(pool, prune=False)) == 1
         child, go = start(tmp_path, pool, timeout=0.5)
         try:
@@ -174,6 +176,8 @@ def test_doctor_shows_the_holder_and_each_waiter_and_removes_nothing(tmp_path: P
         assert field["waiters"][0]["pid"] not in (pid, os.getpid())
         assert set(field["waiters"][0]) == {"project", "task", "candidate", "pid", "waiting_seconds", "line"}
         assert set(field["holder"]) == {"project", "task", "candidate", "pid", "held_seconds", "line"}
+        waiting = [row for row in verifier_turn.rows(pool, prune=False) if row.task == "DEMO-0002"]
+        assert waiting[0].waiting_since is not None and waiting[0].held_since is None
         checks = doctor.verifier_turn_checks(environ)
         assert [(check.name, check.status) for check in checks] == [("verifier turn", "READY"),
                                                                      ("verifier turn waiter", "READY")]
@@ -209,3 +213,96 @@ def test_doctor_json_carries_the_turn(monkeypatch: pytest.MonkeyPatch, pool: Pat
     monkeypatch.setattr(doctor, "leftover_lists", lambda _root, _environ: {})
     doctor.main(["--json"])
     assert json.loads(capsys.readouterr().out)["verifier_turn"]["state"] == "free"
+
+
+def files(pool: Path) -> list[Path]:
+    return sorted((pool / verifier_turn.ROWS).glob("*.json"))
+
+
+@pytest.mark.parametrize("raising", [False, True])
+def test_the_turn_is_given_back_when_its_block_ends_and_the_process_lives_on(tmp_path: Path, pool: Path,
+                                                                             raising: bool) -> None:
+    environ = {workers.POOL_DIRECTORY: str(pool)}
+    with pytest.raises(RuntimeError) if raising else __import__("contextlib").nullcontext():
+        with verifier_turn.turn(environ, project="root", task="ATC-0001", candidate="a" * 40,
+                                log=tmp_path / "v.log", timeout=60, say=print):
+            if raising:
+                raise RuntimeError("the verifier failed")
+    assert files(pool) == []
+    child, go = start(tmp_path, pool, timeout=1)
+    go.write_text("x")
+    assert held(child)[0] == ["HELD 0.0"]
+    assert child.wait(timeout=30) == 0
+
+
+def killed(tmp_path: Path, pool: Path, task: str) -> Path:
+    """The row a run killed while it held or waited for the turn leaves behind."""
+    before = set(files(pool))
+    process, _go = start(tmp_path, pool, task=task)
+    line = process.stdout.readline()
+    assert line.startswith(("HELD", "WAIT")), line
+    process.kill()
+    process.wait()
+    (left,) = set(files(pool)) - before
+    deadline = time.monotonic() + 30  # the interpreter a virtual environment's launcher started ends just after it
+    while workers._row_alive(left, prune=False) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert left.exists() and not workers._row_alive(left, prune=False)
+    return left
+
+
+def test_a_run_that_takes_the_turn_at_once_prunes_a_dead_runs_row_and_doctor_does_not(tmp_path: Path,
+                                                                                      pool: Path) -> None:
+    stale = killed(tmp_path, pool, "DEMO-0001")
+    environ = {workers.POOL_DIRECTORY: str(pool)}
+    assert verifier_turn.status(environ)["state"] == "free"
+    assert files(pool) == [stale]
+    with verifier_turn.turn(environ, project="root", task="ATC-0001", candidate="a" * 40, log=tmp_path / "v.log",
+                            timeout=60, say=print) as waited:
+        assert waited < 1
+        assert stale not in files(pool) and len(files(pool)) == 1
+
+
+def test_a_waiting_run_prunes_a_dead_runs_row(tmp_path: Path, pool: Path) -> None:
+    holder, go = start(tmp_path, pool)
+    try:
+        _, pid = held(holder)
+        stale = killed(tmp_path, pool, "DEMO-0002")
+        with pytest.raises(gi.Refused):
+            with verifier_turn.turn({workers.POOL_DIRECTORY: str(pool)}, project="root", task="ATC-0001",
+                                    candidate="a" * 40, log=tmp_path / "v.log", timeout=1, say=print):
+                pass
+        assert stale not in files(pool)
+        assert [row.pid for row in verifier_turn.rows(pool, prune=False)] == [pid]
+    finally:
+        go.write_text("x")
+        assert holder.wait(timeout=30) == 0
+
+
+def test_the_wait_line_comes_at_the_start_and_every_30_seconds(tmp_path: Path, pool: Path) -> None:
+    holder, go = start(tmp_path, pool)
+    now, lines = [0.0], []
+    try:
+        held(holder)
+        with pytest.raises(gi.Refused):
+            with verifier_turn.turn({workers.POOL_DIRECTORY: str(pool)}, project="root", task="ATC-0001",
+                                    candidate="a" * 40, log=tmp_path / "v.log", timeout=65, say=lines.append,
+                                    clock=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds)):
+                pass
+    finally:
+        go.write_text("x")
+        assert holder.wait(timeout=30) == 0
+    assert len(lines) == 3 and all(line.startswith("WAIT verifier turn: held by demo DEMO-0001") for line in lines)
+
+
+def test_a_second_take_in_the_process_that_holds_the_lock_fails(pool: Path) -> None:
+    """A POSIX lock never conflicts with its own process: the process tracks its own hold."""
+    pool.mkdir(parents=True)
+    shared = workers._shared(pool / verifier_turn.LOCK_FILE)
+    assert verifier_turn._take(shared)
+    try:
+        assert not verifier_turn._take(shared)
+    finally:
+        verifier_turn._give(shared)
+    assert verifier_turn._take(shared)
+    verifier_turn._give(shared)
