@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -26,13 +27,30 @@ def verifier(tmp_path: Path, body: str) -> list[str]:
 
 
 def test_the_queue_a_verifier_reports_extends_its_clock(tmp_path: Path) -> None:
-    argv = verifier(tmp_path, "Path(os.environ['WAIT']).write_text('3.0')\ntime.sleep(2.5)\n")
-    wait_file = tmp_path / "wait.txt"
-    code, *_ = verifier_run.run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(wait_file)}, 1.5,
-                                         tmp_path, wait_file)
+    """The queue is reported and the verifier released from this process, so how long the child takes to start under
+    load decides nothing: it exits once released, well inside the extended clock."""
+    argv = verifier(tmp_path, "while not Path(os.environ['GO']).exists():\n    time.sleep(0.05)\n")
+    environ = dict(__import__("os").environ)
+    clock = 3.0
+    wait_file, go = tmp_path / "wait.txt", tmp_path / "go"
+    begun = time.monotonic()
+
+    def report_then_release() -> None:
+        time.sleep(0.5)
+        wait_file.write_text(str(clock))
+        time.sleep(max(0.0, begun + clock + 0.5 - time.monotonic()))
+        go.write_text("x")
+
+    reporter = threading.Thread(target=report_then_release)
+    reporter.start()
+    try:
+        code, *_ = verifier_run.run_verifier(argv, tmp_path, {**environ, "GO": str(go)}, clock, tmp_path, wait_file)
+    finally:
+        reporter.join()
     assert code == 0
-    code, *_ = verifier_run.run_verifier(argv, tmp_path, {**dict(__import__("os").environ), "WAIT": str(tmp_path / "x")},
-                                         1.5, tmp_path, None)
+    assert time.monotonic() - begun > clock
+    code, *_ = verifier_run.run_verifier(argv, tmp_path, {**environ, "GO": str(tmp_path / "never")}, 1.0, tmp_path,
+                                         None)
     assert code is None
 
 
