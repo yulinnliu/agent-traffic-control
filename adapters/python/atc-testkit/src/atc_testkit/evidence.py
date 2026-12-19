@@ -40,6 +40,7 @@ class Decision:
     reason: str | None = None
     record: Mapping | None = None
     path: Path | None = None
+    chain: tuple[Mapping, ...] = ()  # the records whose selections cover the push together, earliest first
 
 
 def _posix(path: str) -> str:
@@ -197,15 +198,77 @@ def _matching_record(directory: Path, tree: list[inputs.Entry]) -> Path | None:
     return max(found)[1] if found else None
 
 
-def _decide(git: Callable[..., str], root: Path, pushed: str, pytest_paths: Iterable[str] | None,
-            stages: Iterable[Stage], argv_file: Path, dependency_files: Iterable[str],
-            time_slack: float) -> Decision:
+@dataclass(frozen=True)
+class _Gate:
+    """What the gate compares a record with, apart from its inputs and selection."""
+    root: Path
+    stages: tuple[Stage, ...]
+    argv_file: Path
+    dependency_files: tuple[str, ...]
+    time_slack: float
+
+
+def _unmet(record: Mapping, tree: list[inputs.Entry], gate: _Gate) -> str | None:
+    """The first row before the selection row that a well-formed record fails on ``tree``, or ``None``."""
+    report = record["report"]
+    checks = (
+        ("INPUTS_MISMATCH", lambda: _inputs_match(record, tree)),
+        ("NOT_CLEAN", lambda: record["clean"] is True),
+        ("PLATFORM_MISMATCH", lambda: record["platform"] == platform_record()),
+        ("DEPENDENCY_MISMATCH",
+         lambda: report["dependency_inputs"] == dependency_digests(gate.root, gate.dependency_files)),
+        ("ARGV_MISMATCH", lambda: record["verify_argv"] == _argv_file(gate.argv_file)),
+        ("SELECTOR_MISMATCH", lambda: report["selector"] == selector_record()),
+        ("STAGES_MISMATCH", lambda: report["stages"] == [stage.record() for stage in gate.stages]),
+        ("TIME_SLACK_MISMATCH", lambda: report["time_slack"] == gate.time_slack),
+    )
+    for reason, holds in checks:
+        if not holds():
+            return reason
+    return None
+
+
+def _commit_name(value: object) -> bool:
+    return isinstance(value, str) and len(value) in (40, 64) and all(c in "0123456789abcdef" for c in value)
+
+
+def _chain(git: Callable[..., str], directory: Path, last: Mapping, bases: frozenset[str],
+           gate: _Gate) -> list[Mapping] | None:
+    """The records of the integrations from one of ``bases`` to ``last``, earliest first, or ``None``.
+
+    Each earlier record is the one named for the commit the later one's ``expected_main`` names, names
+    that commit as its ``candidate_sha`` and holds every row but the selection's on that commit's tree.
+    """
+    links = [last]
+    while links[0].get("expected_main") not in bases:
+        before = links[0].get("expected_main")
+        if not _commit_name(before) or any(link.get("candidate_sha") == before for link in links):
+            return None
+        try:
+            record = _read_record(directory / f"{before}.json")
+        except (OSError, ValueError):
+            return None
+        if (not isinstance(record, dict) or not _well_formed(record) or record.get("candidate_sha") != before
+                or _unmet(record, inputs.entries(git, before), gate) is not None):
+            return None
+        links.insert(0, record)
+    return links
+
+
+def _together(links: Iterable[Mapping]) -> dict:
+    """The selection a chain's verifiers executed together."""
+    selections = [link["report"]["selection"] for link in links]
+    return {"full": any(selection["full"] for selection in selections),
+            "paths": [path for selection in selections for path in selection["paths"]]}
+
+
+def _decide(git: Callable[..., str], pushed: str, pytest_paths: Iterable[str] | None, bases: frozenset[str],
+            gate: _Gate) -> Decision:
     common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     directory = common.joinpath(*EVIDENCE_DIR)
     tree = inputs.entries(git, pushed)
-    path = directory / f"{pushed}.json"
-    if not path.is_file():
-        path = _matching_record(directory, tree) or path
+    named = directory / f"{pushed}.json"
+    path = named if named.is_file() else _matching_record(directory, tree) or named
     try:
         record = _read_record(path)
     except FileNotFoundError:
@@ -216,39 +279,35 @@ def _decide(git: Callable[..., str], root: Path, pushed: str, pytest_paths: Iter
         return Decision(False, "UNREADABLE", path=path)
     if not _well_formed(record):
         return Decision(False, "SCHEMA_MISMATCH", path=path)
-    report = record["report"]
-    checks = (
-        ("INPUTS_MISMATCH", lambda: _inputs_match(record, tree)),
-        ("NOT_CLEAN", lambda: record["clean"] is True),
-        ("PLATFORM_MISMATCH", lambda: record["platform"] == platform_record()),
-        ("DEPENDENCY_MISMATCH",
-         lambda: report["dependency_inputs"] == dependency_digests(root, dependency_files)),
-        ("ARGV_MISMATCH", lambda: record["verify_argv"] == _argv_file(argv_file)),
-        ("SELECTOR_MISMATCH", lambda: report["selector"] == selector_record()),
-        ("STAGES_MISMATCH", lambda: report["stages"] == [stage.record() for stage in stages]),
-        ("TIME_SLACK_MISMATCH", lambda: report["time_slack"] == time_slack),
-        ("SELECTION_NOT_COVERED", lambda: covers(report["selection"], selection_record(pytest_paths))),
-    )
-    for reason, holds in checks:
-        if not holds():
-            return Decision(False, reason, record, path)
-    return Decision(True, None, record, path)
+    reason = _unmet(record, tree, gate)
+    if reason is not None:
+        return Decision(False, reason, record, path)
+    own = selection_record(pytest_paths)
+    if covers(record["report"]["selection"], own):
+        return Decision(True, None, record, path)
+    links = _chain(git, directory, record, bases, gate) if path == named else None
+    if links is not None and covers(_together(links), own):
+        return Decision(True, None, record, path, tuple(links))
+    return Decision(False, "SELECTION_NOT_COVERED", record, path)
 
 
 def check(git: Callable[..., str], root: Path, pushed: str, pytest_paths: Iterable[str] | None,
           stages: Iterable[Stage], argv_file: Path, *,
-          dependency_files: Iterable[str] | None = None, time_slack: float | None = None) -> Decision:
+          dependency_files: Iterable[str] | None = None, time_slack: float | None = None,
+          bases: Iterable[str] = ()) -> Decision:
     """Whether the gate may reuse the ``atc integrate`` record of commit ``pushed`` instead of testing.
 
     ``git(*args)`` returns stdout for the gate's checkout at ``root``; ``pytest_paths`` and ``stages``
     are the gate's own selection and stages; ``argv_file`` is the project's verifier argv file;
-    ``time_slack`` is the gate's, the process environment's by default. Any failure while checking
-    refuses reuse.
+    ``time_slack`` is the gate's, the process environment's by default; ``bases`` are the commits the
+    push ranges ending at ``pushed`` start from, where a chain of integrations may begin. Any failure
+    while checking refuses reuse.
     """
     try:
         files = default_dependency_files() if dependency_files is None else tuple(dependency_files)
         slack = timing.slack() if time_slack is None else time_slack
-        return _decide(git, root, pushed, pytest_paths, tuple(stages), argv_file, files, slack)
+        return _decide(git, pushed, pytest_paths, frozenset(bases),
+                       _Gate(root, tuple(stages), argv_file, files, slack))
     except Exception:  # noqa: BLE001 - an evidence fault must run the tests
         return Decision(False, "CHECK_FAILED")
 
@@ -258,5 +317,7 @@ def describe(decision: Decision) -> str:
         return f"pre-push: tests RUN (evidence: {decision.reason})"
     record = decision.record or {}
     ran_on = (_recorded_inputs(record) or {}).get("ran_on")
+    chained = (f", chain of {len(decision.chain)} integrations from {decision.chain[0].get('expected_main')}"
+               if decision.chain else "")
     return (f"pre-push: tests REUSED (atc integrate evidence, candidate {record.get('candidate_sha')}, "
-            f"verified {record.get('verified_at')}, reused_from ran_on {ran_on})")
+            f"verified {record.get('verified_at')}, reused_from ran_on {ran_on}{chained})")

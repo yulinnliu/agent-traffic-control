@@ -12,6 +12,7 @@ import pytest
 
 import git_history
 from atc_testkit import elapsed, evidence, gate, inputs, selection, stages, workers
+from atc_testkit.git import SelectionError
 from atc_testkit.project import Project, StaticCheck
 
 ZERO = "0" * 40
@@ -335,13 +336,16 @@ def test_static_checks_run_on_an_unknown_range(repo: Path) -> None:
     assert recorder.logs[0] == "prepush-doc.log" and "prepush-parallel.log" in recorder.logs
 
 
-def write_record(repo: Path, commit_sha: str, stages_list, *, selector=None) -> None:
+def write_record(repo: Path, commit_sha: str, stages_list, *, selector=None, selected=(), expected_main=None) -> None:
+    """The record of a verifier that ran ``selected`` (``()`` the full suite, ``None`` no tests) on ``commit_sha``."""
     ran = inputs.summary(inputs.entries(inputs.git_reader(repo), commit_sha), [], commit_sha)
-    report = evidence.build_report(repo, [], stages_list, inputs=ran)
+    report = evidence.build_report(repo, None if selected is None else list(selected), stages_list, inputs=ran)
     if selector:
         report["selector"] = selector
     record = {"schema": evidence.RECORD_SCHEMA, "candidate_sha": commit_sha, "tree": git(repo, "rev-parse", commit_sha + "^{tree}"),
               "clean": True, "verify_argv": ARGV, "verified_at": "t", "platform": evidence.platform_record(), "report": report}
+    if expected_main:
+        record["expected_main"] = expected_main
     place = repo / ".git/atc/verification-evidence"
     place.mkdir(parents=True, exist_ok=True)
     (place / f"{commit_sha}.json").write_text(json.dumps(record), encoding="utf-8")
@@ -355,6 +359,57 @@ def test_a_record_that_covers_the_push_reuses_it(repo: Path, capsys: pytest.Capt
     recorder = Recorder()
     assert gate.main(chosen, ["--run"], [push_line(repo, base, sha)], recorder) == 0
     assert "tests REUSED" in capsys.readouterr().out and recorder.calls == []
+
+
+@pytest.mark.integration
+def test_integrations_chained_from_the_remote_tip_cover_the_push_together(
+        repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    first = commit(repo, "a.py")
+    second = commit(repo, "b.md")
+    chosen = project(repo)
+    write_record(repo, first, chosen.stage_list(), selected=["tests"], expected_main=base)
+    write_record(repo, second, chosen.stage_list(), selected=None, expected_main=first)
+    recorder = Recorder()
+    assert gate.main(chosen, ["--run"], [push_line(repo, base, second)], recorder) == 0
+    assert f"chain of 2 integrations from {base})" in capsys.readouterr().out and recorder.calls == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("chain", [True, False], ids=["chain", "single"])
+def test_ranges_that_cannot_be_read_give_no_base_and_the_push_still_decides(
+        repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, chain: bool) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    first = commit(repo, "a.py")
+    second = commit(repo, "b.md")
+    chosen = project(repo)
+    write_record(repo, first, chosen.stage_list(), selected=["tests"], expected_main=base)
+    write_record(repo, second, chosen.stage_list(), selected=None if chain else (), expected_main=first)
+
+    def unreadable(*_args, **_kwargs):
+        raise SelectionError("ranges unreadable")
+    monkeypatch.setattr(gate, "push_ranges", unreadable)
+    recorder = Recorder()
+    assert gate.main(chosen, ["--run"], [push_line(repo, base, second)], recorder) == 0
+    out = capsys.readouterr().out
+    if chain:
+        assert "pre-push: tests RUN (evidence: SELECTION_NOT_COVERED)" in out and len(recorder.calls) == 3
+    else:
+        assert "tests REUSED" in out and "chain of" not in out and recorder.calls == []
+
+
+@pytest.mark.integration
+def test_a_chain_that_starts_off_the_remote_tip_covers_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    first = commit(repo, "a.py")
+    second = commit(repo, "c.py")
+    chosen = project(repo)
+    write_record(repo, first, chosen.stage_list(), selected=["tests"], expected_main=ZERO)
+    write_record(repo, second, chosen.stage_list(), selected=None, expected_main=first)
+    recorder = Recorder()
+    assert gate.main(chosen, ["--run"], [push_line(repo, base, second)], recorder) == 0
+    assert "pre-push: tests RUN (evidence: SELECTION_NOT_COVERED)" in capsys.readouterr().out
+    assert len(recorder.calls) == 3
 
 
 @pytest.mark.parametrize("change", ["selector", "version", "stages"])

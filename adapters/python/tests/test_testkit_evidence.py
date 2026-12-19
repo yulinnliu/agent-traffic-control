@@ -246,15 +246,105 @@ def test_record_with_other_inputs_does_not_reuse(repo: Path, verified: str) -> N
     assert decide(repo, verified, [A]).reason == "INPUTS_MISMATCH"
 
 
-def test_two_unpushed_integrations_do_not_reuse_the_last_record(repo: Path, verified: str) -> None:
+def recorded(repo: Path, sha: str) -> dict:
+    return json.loads(record_path(repo, sha).read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def chained(repo: Path, verified: str) -> tuple[str, str, str]:
+    """``(remote tip, first candidate, second candidate)``: two integrations on ``main`` since the remote's tip,
+    the first verified on package a, the second on package b."""
     second = topic(repo, {"packages/b/src/y.py": "y = 1\n"}, "second")
     integrate(repo, "second", second)
-    assert run_git(repo, "rev-parse", "main") == second
-    # The push range origin/main..main spans both integrations; the last verifier ran package b only.
-    decision = decide(repo, second, [A, B])
-    assert (decision.reuse, decision.reason) == (False, "SELECTION_NOT_COVERED")
-    assert ev.describe(decision) == "pre-push: tests RUN (evidence: SELECTION_NOT_COVERED)"
+    assert run_git(repo, "rev-parse", "main") == second and recorded(repo, second)["expected_main"] == verified
+    return recorded(repo, verified)["expected_main"], verified, second
+
+
+def decide_from(repo: Path, pushed: str, paths, bases) -> ev.Decision:
+    return ev.check(lambda *args: run_git(repo, *args), repo, pushed, paths, STAGES, repo / ARGV_FILE, bases=bases)
+
+
+@pytest.mark.integration
+def test_two_unpushed_integrations_reuse_their_records_together(repo: Path, chained: tuple[str, str, str]) -> None:
+    remote, first, second = chained
+    # The push range remote..main spans both integrations; the last verifier ran package b only.
+    decision = decide_from(repo, second, [A, B], [remote])
+    assert (decision.reuse, decision.path) == (True, record_path(repo, second))
+    assert [link["candidate_sha"] for link in decision.chain] == [first, second]
+    assert ev.describe(decision).endswith(f"reused_from ran_on {second}, chain of 2 integrations from {remote})")
+    assert decide_from(repo, second, [B], [remote]).chain == ()
+    assert decide_from(repo, second, [A, B], ["f" * 40, remote]).reuse
+
+
+@pytest.mark.integration
+def test_a_record_alone_covers_only_its_own_integration(repo: Path, chained: tuple[str, str, str]) -> None:
+    remote, first, second = chained
+    for bases in ((), [first], ["f" * 40]):
+        decision = decide_from(repo, second, [A, B], bases)
+        assert (decision.reuse, decision.reason, decision.chain) == (False, "SELECTION_NOT_COVERED", ())
+    assert ev.describe(decide(repo, second, [A, B])) == "pre-push: tests RUN (evidence: SELECTION_NOT_COVERED)"
     assert decide(repo, second, [B]).reuse
+
+
+@pytest.mark.integration
+def test_a_chain_covers_no_test_that_none_of_its_verifiers_ran(repo: Path, chained: tuple[str, str, str]) -> None:
+    remote, _first, second = chained
+    assert decide_from(repo, second, [A, B, "packages/c/tests"], [remote]).reason == "SELECTION_NOT_COVERED"
+    assert decide_from(repo, second, [], [remote]).reason == "SELECTION_NOT_COVERED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("change", [
+    lambda record: record.update(clean=False),
+    lambda record: record["report"]["inputs"].update(digest="0" * 64),
+    lambda record: record.update(platform={"system": "other", "machine": "other"}),
+    lambda record: record.update(verify_argv=["other"]),
+    lambda record: record["report"]["selector"].update(version="0.0.0"),
+    lambda record: record["report"].update(stages=[]),
+    lambda record: record["report"].update(time_slack=5),
+    lambda record: record["report"].update(dependency_inputs={}),
+    lambda record: record.update(candidate_sha="0" * 40),
+    lambda record: record.update(schema="atc-verification-evidence/2"),
+], ids=["not-clean", "inputs", "platform", "argv", "selector", "stages", "slack", "dependency", "candidate", "schema"])
+def test_an_earlier_record_that_fails_a_row_breaks_the_chain(repo: Path, chained: tuple[str, str, str], change) -> None:
+    remote, first, second = chained
+    rewrite(repo, first, change)
+    decision = decide_from(repo, second, [A, B], [remote])
+    assert (decision.reuse, decision.reason) == (False, "SELECTION_NOT_COVERED")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("damage", [
+    lambda path: path.unlink(),
+    lambda path: path.write_bytes(b"not json"),
+    lambda path: path.write_bytes(b"[]"),
+], ids=["missing", "not-json", "not-object"])
+def test_an_earlier_record_that_cannot_be_read_breaks_the_chain(repo: Path, chained: tuple[str, str, str],
+                                                               damage) -> None:
+    remote, first, second = chained
+    damage(record_path(repo, first))
+    assert decide_from(repo, second, [A, B], [remote]).reason == "SELECTION_NOT_COVERED"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("before", [None, 7, "../outside", "F" * 40, "loop"], ids=["absent", "number", "path", "upper", "loop"])
+def test_a_link_that_names_no_earlier_commit_breaks_the_chain(repo: Path, chained: tuple[str, str, str],
+                                                              before) -> None:
+    remote, first, second = chained
+    (record_path(repo, second).parent / "outside.json").write_bytes(record_path(repo, first).read_bytes())
+    rewrite(repo, first, lambda record: record.update(expected_main=second if before == "loop" else before))
+    assert decide_from(repo, second, [A, B], [remote]).reason == "SELECTION_NOT_COVERED"
+
+
+@pytest.mark.integration
+def test_a_record_found_by_its_inputs_starts_no_chain(repo: Path, chained: tuple[str, str, str]) -> None:
+    remote, _first, second = chained
+    run_git(repo, "commit", "-q", "--amend", "-m", "reworded")
+    amended = run_git(repo, "rev-parse", "HEAD")
+    decision = decide_from(repo, amended, [A, B], [remote])
+    assert (decision.reuse, decision.reason, decision.path) == (False, "SELECTION_NOT_COVERED",
+                                                                 record_path(repo, second))
+    assert decide_from(repo, amended, [B], [remote]).reuse
 
 
 def test_full_selection_is_not_covered_by_a_targeted_record(repo: Path, verified: str) -> None:

@@ -175,6 +175,22 @@ path or lies below a recorded directory. Any failure while checking gives
 `RUN: CHECK_FAILED`. Static checks run under either verdict, and the gate
 prints the verdict.
 
+When only the selection row fails and the record is the one named for the
+pushed commit, the push may be a chain of integrations: one push of several
+integrations, each verified on its own range. The gate follows the record's
+`expected_main` to the record named for that commit, and so on, until an
+`expected_main` is the commit a push range ending at the pushed commit starts
+from (the remote's tip, or the merge base of a new branch). Each earlier record
+must name its own commit as `candidate_sha` and hold every row above the
+selection row, its inputs compared with that commit's tree. The records'
+selections together then cover the gate's selection when one of them is
+`full`, or when the gate's selection is not `full` and one of them covers
+each of its paths. A chain
+that covers gives `REUSE`, and the gate's line adds
+`chain of <n> integrations from <base>`. A chain that breaks or does not cover
+leaves the verdict `RUN: SELECTION_NOT_COVERED`. A record found by its inputs
+alone starts no chain.
+
 ## Candidate record
 
 `atc test ID --candidate` builds the candidate `atc integrate ID` would build and runs the

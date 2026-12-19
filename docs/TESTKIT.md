@@ -525,8 +525,10 @@ prints the selection for those paths and runs nothing.
 3. Run the project's static checks that the changed paths select.
 4. For each pushed commit, decide whether an `atc integrate` evidence record
    of a run on the same inputs covers this push's selection and stages
-   (§ Input evidence). When every pushed commit is covered, print
-   `tests REUSED` for each and finish.
+   (§ Input evidence). The records of a chain of integrations from the
+   push range's base to the pushed commit cover it together
+   (`shared/conformance/verification-evidence/README.md` § Reuse). When every
+   pushed commit is covered, print `tests REUSED` for each and finish.
 5. Otherwise print `tests RUN` with the reason and run the stages.
 
 Steps 3 to 5 write stage-time records with the command `prepush`

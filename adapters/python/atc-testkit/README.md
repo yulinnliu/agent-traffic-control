@@ -84,8 +84,9 @@ inputs.
   is unset. A `Stage` holds what decides which tests run: the marker expression
   and ignored paths, without worker counts, temporary directories or verbosity.
 - The gate calls `check(git, root, pushed_sha, selection.pytest_paths(), stages,
-  argv_file)` after its static checks and before its test stage, with the same
-  `Stage` values the verifier reports, and prints `describe(decision)`:
+  argv_file, bases=...)` after its static checks and before its test stage, with
+  the same `Stage` values the verifier reports and as `bases` the commits the
+  push ranges ending at `pushed_sha` start from, and prints `describe(decision)`:
   `pre-push: tests REUSED (...)` or `pre-push: tests RUN (evidence: <reason>)`.
   It skips the test stage only when `decision.reuse` is true.
 - Reuse needs the record of exactly the pushed commit and its tree, a clean
@@ -94,6 +95,10 @@ inputs.
   version, stages and time slack, and a recorded selection
   that covers the gate's own: the full suite covers everything, a directory
   covers the files below it. The Python version is recorded and not compared.
+- When only the selection falls short, the records of a chain of integrations
+  from one of `bases` to the pushed commit cover the push together
+  (`shared/conformance/verification-evidence/README.md` § Reuse); without
+  `bases` no chain starts.
 - A missing, unreadable or mismatched record, and any error while checking,
   leaves `decision.reuse` false. `check` reads only; `atc integrate` writes and
   expires records.

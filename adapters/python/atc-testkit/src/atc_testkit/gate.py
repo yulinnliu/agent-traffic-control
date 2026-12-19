@@ -11,7 +11,8 @@ import time
 
 from . import elapsed, evidence, isolation, locations, scratch, selection, stages, timing, workers as workers_module
 from .evidence import Decision
-from .git import SelectionError, baseline_deltas, changed_paths, git_env, published_tag_lines, verify_push_checkout
+from .git import (SelectionError, baseline_deltas, changed_paths, git_env, published_tag_lines, push_ranges,
+                  verify_push_checkout)
 from .project import Project, StaticCheck
 
 LOG_PATTERN = "prepush-*.log"
@@ -72,8 +73,21 @@ def _selection(project: Project, push_lines: list[str], explicit: Sequence[str] 
     return project.select(paths, deltas), paths
 
 
+def _bases(project: Project, push_lines: list[str], git) -> dict[str, set[str]]:
+    """The commits each pushed commit's ranges start from; none when the ranges cannot be read."""
+    try:
+        ranges = push_ranges(push_lines, git, missing_remote=project.missing_remote) or []
+    except Exception:  # noqa: BLE001 - without a base no chain of integrations covers the push
+        ranges = []
+    bases: dict[str, set[str]] = {}
+    for base, local in ranges:
+        bases.setdefault(local, set()).add(base)
+    return bases
+
+
 def _decisions(project: Project, push_lines: list[str], pytest_paths: list[str], git) -> list[Decision]:
     decisions = []
+    bases = _bases(project, push_lines, git)
     for pushed in pushed_commits(push_lines):
         try:
             commit = git("rev-parse", pushed + "^{commit}").strip()
@@ -81,7 +95,8 @@ def _decisions(project: Project, push_lines: list[str], pytest_paths: list[str],
             commit = pushed  # an object Git cannot peel to a commit has no record
         decisions.append(evidence.check(git, project.root, commit, pytest_paths, project.stage_list(),
                                         project.argv_file,
-                                        dependency_files=project.tests_dependency_files()))
+                                        dependency_files=project.tests_dependency_files(),
+                                        bases=bases.get(pushed, ())))
     return decisions
 
 
