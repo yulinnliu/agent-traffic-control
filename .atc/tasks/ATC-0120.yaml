@@ -1,0 +1,18 @@
+task_id: ATC-0120
+title: Concurrent full verifier runs hang child processes
+repository: yulinnliu/agent-traffic-control
+base_sha: ae44c2aff3a549f2badb4c2e26166880950291ea
+scope: 'When two full verifier runs overlap on one host (atc test --candidate or atc integrate, of this workspace or of a registered project), child processes started by tests stop returning: on 2026-12-19 between 19:53 and 20:14 every one of 18 xdist workers hung at once, including a plain `git rev-parse`, and both runs timed out (candidate logs e598855a6439 and 5db77dd4ebc4; earlier 7980673d8afc and e058be6a7e10 at 17:32 and 17:44, which shared host worker tokens 15 + 3 and still hung). Runs alone have not hung. Find the root cause by reproducing it and capturing the stuck child processes (executable, state, what each waits on), record the finding in docs/design/<ID>.md, then fix the cause. Independently of the cause, a full verifier run of any registered project takes a host-wide exclusive turn, so two never overlap; today a project verifier that does not use atc-testkit''s budget (hami-quant-trading''s) runs outside the host worker queue.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: ae44c2aff3a549f2badb4c2e26166880950291ea
+branch: claude+ATC-0120
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'The Owner, 2026-12-19: 「開 task 查」 (open a task to find the cause of the hang).'
