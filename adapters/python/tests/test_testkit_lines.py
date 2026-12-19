@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import json
 import sys
 import types
+import venv
 from pathlib import Path
 
 import pytest
@@ -75,8 +77,12 @@ def tree(tmp_path: Path) -> Path:
     return root
 
 
-def record_of(tree: Path, place: Path, rows: list[tuple[str, int]], order: list[str], outside=()) -> lines.Record:
+def record_of(tree: Path, place: Path, rows: list[tuple[str, int]], order: list[str], outside=(),
+              unreached: dict[str, str] | None = None) -> lines.Record:
     data = place / lines.DIRECTORY / lines.DATA
+    if unreached:
+        text = "".join(f"{name}\t{why}\n" for name, why in unreached.items())
+        (data / f"{lines.UNREACHED}1").write_text(text + "cut short", encoding="utf-8")
     module = lines.real(tree / "src/mod.py")
     text = "".join(f"{context}\t{module}\t{line}\n" for context, line in rows)
     text += "".join(f"\t{module}\t{line}\n" for line in outside)
@@ -144,6 +150,23 @@ def test_a_mutant_that_names_no_tests_widens_to_every_recorded_test_of_its_lines
     assert lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, only_b).kind == lines.UNCOVERED
     alone = lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, only_b, widen=True)
     assert (alone.kind, alone.tests) == (lines.BY_LINES, [B1])
+
+
+@pytest.mark.unit
+def test_an_unreached_test_stays_among_its_files_mutants_tests(tree: Path, tmp_path: Path) -> None:
+    edit = "    if link: return 1"
+    prepared = lines.prepare(tmp_path, tree, [mutant(edit)])
+    record = record_of(tree, tmp_path, [(A1, 12), (B1, 7)], [A1, A2, B1], unreached={A2: "-S", B1: "-S"})
+    assert record.unreached == {A2: "-S", B1: "-S"}
+    choice = lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, record)
+    assert (choice.kind, choice.tests, choice.unreached) == (lines.BY_LINES, [A1, A2], [A2])
+    wide = lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, record, widen=True)
+    assert wide.tests == [A1, A2]  # B1 lies outside test_a.py: nothing ties it to the mutant
+    (tmp_path / "b" / lines.DIRECTORY / lines.DATA).mkdir(parents=True)
+    none_ran = record_of(tree, tmp_path / "b", [(B1, 7)], [A1, A2, B1], unreached={A2: "no recorder variables"})
+    alone = lines.choose(mutant(edit), ["tests/test_a.py"], tree, prepared, none_ran)
+    assert (alone.kind, alone.tests) == (lines.BY_LINES, [A2])  # not NOT_COVERED: A2's child may run the line
+    assert lines.choose(mutant(edit), ["tests/test_b.py"], tree, prepared, none_ran).kind == lines.UNCOVERED
 
 
 @pytest.mark.unit
@@ -375,9 +398,101 @@ def test_pytest_runs_nodeids_with_spaces_and_quotes_from_an_argfile(tmp_path: Pa
 
 @pytest.mark.unit
 def test_the_recorder_key_is_a_digest_of_its_hook_files() -> None:
-    """The key covers each hook file's name and text: a change to either makes an earlier record unusable."""
-    assert lines.RECORDER_DIGEST == lines.recorder_digest(lines.HOOK_FILES) != lines.recorder_digest({})
-    for name, text in lines.HOOK_FILES.items():
-        assert lines.recorder_digest({**lines.HOOK_FILES, name: text + "#\n"}) != lines.RECORDER_DIGEST
-        renamed = {("x" + key if key == name else key): value for key, value in lines.HOOK_FILES.items()}
+    """The key covers each hook file's and the boot's name and text: a change to either makes an earlier record
+    unusable. The boot is not a hook file."""
+    files = {**lines.HOOK_FILES, lines.BOOT_NAME: lines.BOOT}
+    assert lines.BOOT_NAME not in lines.HOOK_FILES
+    assert lines.RECORDER_DIGEST == lines.recorder_digest(files) != lines.recorder_digest(lines.HOOK_FILES)
+    for name, text in files.items():
+        assert lines.recorder_digest({**files, name: text + "#\n"}) != lines.RECORDER_DIGEST
+        renamed = {("x" + key if key == name else key): value for key, value in files.items()}
         assert lines.recorder_digest(renamed) != lines.RECORDER_DIGEST
+
+
+def scratch_venv(where: Path) -> str:
+    """A venv at ``where`` with no packages; its interpreter."""
+    venv.create(where, with_pip=False)
+    return str(where / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+
+
+WATCHED = "def f():\n    return 1\n"
+
+
+def _rows(prepared: lines.Prepared) -> list[str]:
+    rows = sorted(row for path in prepared.data.glob("*.tsv") for row in path.read_text(encoding="utf-8").splitlines())
+    for path in prepared.data.glob("*.tsv"):
+        path.unlink()
+    return rows
+
+
+@pytest.mark.integration
+def test_the_boot_starts_the_recorder_in_an_isolated_child_and_nothing_without_its_variables(tree: Path,
+                                                                                            tmp_path: Path) -> None:
+    (tree / "src/w.py").write_text(WATCHED, encoding="utf-8")
+    place = tmp_path / "scratch"
+    python = scratch_venv(place / "venv")
+    boot = lines.boot_place(python, place)
+    assert boot is not None
+    prepared = lines.prepare(place, tree, [mutant("return 1", path="src/w.py")])
+    lines.install_boot(boot)
+    base = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "ATC_LINES_"))}
+    env = {**lines.environment(prepared, tree, base), lines.CONTEXT_VARIABLE: "T"}
+    code = f"import sys; sys.path.insert(0, {str(tree / 'src')!r}); import w; w.f()"
+    watched = lines.real(tree / "src/w.py")
+    for flags in (["-I"], ["-E"]):
+        subprocess.run([python, *flags, "-c", code], env=env, check=True, cwd=tmp_path)
+        assert _rows(prepared) == [f"T\t{watched}\t1", f"T\t{watched}\t2"], flags  # the import, then the call
+    subprocess.run([python, "-I", "-S", "-c", code], env=env, check=True, cwd=tmp_path)
+    assert _rows(prepared) == []
+    probe = "import sys; print('atc_lines_recorder' in sys.modules)"
+    run = subprocess.run([python, "-I", "-c", probe], env=base, capture_output=True, text=True, check=True)
+    assert run.stdout.strip() == "False"
+    lines.remove_boot(boot)
+    lines.remove_boot(boot)  # a missing boot is no error
+    assert not boot.exists()
+
+
+@pytest.mark.integration
+def test_the_boot_has_a_place_only_inside_the_scratch(tmp_path: Path) -> None:
+    place = tmp_path / "scratch"
+    python = scratch_venv(place / "venv")
+    purelib = subprocess.run([python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+    assert lines.boot_place(python, place) == Path(purelib) / lines.BOOT_NAME
+    assert lines.boot_place(sys.executable, place) is None  # the suite's own environment lies outside
+    assert lines.boot_place(python, tmp_path / "elsewhere") is None
+    assert lines.boot_place(str(tmp_path / "no-python"), place) is None
+    assert not (Path(purelib) / lines.BOOT_NAME).exists()
+
+
+PARENT = """import json, os, subprocess, sys
+import atc_lines_recorder as recorder
+cases = json.loads(sys.argv[1])
+recorder.mark_started()
+for name, flags, env in cases:
+    recorder.enter(name)
+    subprocess.run([sys.executable, *flags, "-c", "pass"], check=True,
+                   env=None if env is None else {**os.environ, **env})
+recorder.enter("git")
+subprocess.run(["git", "--version"], env={}, capture_output=True)
+recorder.leave()
+"""
+
+
+@pytest.mark.integration
+def test_a_process_the_recorder_cannot_reach_is_noted_with_its_reason(tree: Path, tmp_path: Path) -> None:
+    prepared = lines.prepare(tmp_path, tree, [mutant("import os")])
+    base = {key: value for key, value in os.environ.items() if not key.startswith(("PYTEST_", "ATC_LINES_"))}
+    env = lines.environment(prepared, tree, base)
+    cases = [
+        ("s", ["-S"], None),
+        ("bare", [], {lines.DIR_VARIABLE: ""}),
+        ("isolated", ["-I"], None),
+        ("elsewhere", [], {"PYTHONPATH": str(tmp_path)}),
+        ("reached", [], None),
+    ]
+    subprocess.run([sys.executable, "-c", PARENT, json.dumps(cases)], env=env, check=True, cwd=tmp_path)
+    record = lines.read(prepared.data)
+    assert record is not None
+    assert record.unreached == {"s": "-S", "bare": "no recorder variables", "isolated": "-I or -E without the boot",
+                                "elsewhere": "PYTHONPATH without the hook"}

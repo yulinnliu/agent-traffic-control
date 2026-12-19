@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 import hashlib
 import os
 from pathlib import Path
+import subprocess
 
 from . import scratch
 from .locations import Refusal
@@ -22,14 +23,22 @@ COVERED = "mutants-covered.json"
 PLUGIN = "atc_lines_plugin"
 DIR_VARIABLE, FILES_VARIABLE = "ATC_LINES_DIR", "ATC_LINES_FILES"
 CONTEXT_VARIABLE, HOOK_VARIABLE = "ATC_LINES_CONTEXT", "ATC_LINES_HOOK"
+BOOT_VARIABLE = "ATC_LINES_BOOT"
 STARTED, LOADED, COLLECTED, DURATIONS = "started-", "loaded-", "collected-", "durations-"
+UNREACHED = "unreached-"
+UNREACHED_LIST = "mutants-unreached.json"
+BOOT_NAME = "atc_lines_boot.pth"
 # Past this many characters of test arguments a run passes them in a pytest argfile.
 ARGFILE_THRESHOLD = 30_000
 FALLBACK, BY_LINES, UNCOVERED = "file-level", "lines", "not covered"
 NOT_RECORDED = "NOTE lines: not recorded; every mutant is judged by its file-level tests"
+NO_BOOT = "NOTE lines: children started with -I or -E are not recorded: {python}'s site-packages lies outside the scratch"
+UNREACHED_NOTE = ("NOTE lines: {count} tests started a Python process the recorder cannot reach; each stays among its "
+                  f"file's mutants' tests ({UNREACHED_LIST})")
 
 RECORDER = r'''"""The line recorder of atc-testkit (docs/development/TESTKIT_INTERNALS.md § Line recorder); written into the scratch."""
 import os
+import re
 import sys
 
 _state = None
@@ -94,6 +103,83 @@ def start():
     monitoring.register_callback(tool, monitoring.events.PY_START, _py_start)
     monitoring.register_callback(tool, monitoring.events.LINE, _line)
     monitoring.set_events(tool, monitoring.events.PY_START)
+    sys.addaudithook(_audit)
+
+
+_PYTHON = re.compile(r"python[0-9.]*w?")
+# The audit events of a started process: the index of its program, of its arguments and of its environment.
+_STARTS = {"subprocess.Popen": (0, 1, 3), "os.spawn": (1, 2, 3), "os.exec": (0, 1, 2), "os.posix_spawn": (0, 1, 2)}
+
+
+def _argv(args):
+    if isinstance(args, (str, bytes)):
+        import shlex
+        return [part.strip('"') for part in shlex.split(os.fsdecode(args), posix=False)]
+    return [os.fsdecode(arg) for arg in args or ()]
+
+
+def _options(argv):
+    """The letters of the interpreter options before the script, ``-c``, ``-m`` or ``-``; an option's value is
+    skipped."""
+    letters, items = set(), iter(argv[1:])
+    for item in items:
+        if item.startswith("--"):
+            continue
+        if not item.startswith("-") or item == "-":
+            break
+        for index, letter in enumerate(item[1:]):
+            if letter in "cm":
+                return letters
+            if letter in "WX":
+                if index == len(item) - 2:
+                    next(items, None)
+                break
+            letters.add(letter)
+    return letters
+
+
+def _unreached(program, argv, env):
+    """Why the recorder does not reach a Python process started with ``argv`` and ``env``; ``None`` when it does."""
+    if os.name == "nt":
+        env = {key.upper(): value for key, value in env.items()}
+    hook = env.get("ATC_LINES_HOOK")
+    if not env.get("ATC_LINES_DIR") or not hook:
+        return "no recorder variables"
+    letters = _options(argv)
+    if "S" in letters:
+        return "-S"
+    booted = [entry for entry in env.get("ATC_LINES_BOOT", "").split(os.pathsep) if entry]
+    if _real(program) in booted:
+        return None
+    if letters & {"I", "E"}:
+        return "-I or -E without the boot"
+    first = env.get("PYTHONPATH", "").split(os.pathsep)[0]
+    return None if first and _real(first) == _real(hook) else "PYTHONPATH without the hook"
+
+
+def _audit(event, args):
+    found = _STARTS.get(event)
+    state = _state
+    if found is None or state is None or not state.context:
+        return
+    try:
+        argv = _argv(args[found[1]])
+        program = os.fsdecode(args[found[0]] or (argv[0] if argv else ""))
+        if not os.path.dirname(program):
+            import shutil
+            program = shutil.which(program) or program
+        name = os.path.basename(program).lower()
+        name = name[:-4] if name.endswith(".exe") else name
+        if not (_PYTHON.fullmatch(name) or _real(program) == _real(sys.executable)):
+            return
+        env = args[found[2]]
+        why = _unreached(program, argv, dict(os.environ) if env is None else
+                         {os.fsdecode(key): os.fsdecode(value) for key, value in dict(env).items()})
+        if why is not None:
+            with open(os.path.join(state.data, f"unreached-{os.getpid()}"), "a", encoding="utf-8") as sink:
+                sink.write(f"{state.context}\t{why}\n")
+    except Exception:
+        pass
 
 
 def active():
@@ -148,6 +234,27 @@ def _hand_over():
 
 _hand_over()
 '''
+
+_BOOT_CODE = """try:
+    hook = os.environ.get("ATC_LINES_HOOK", "")
+    path = os.path.join(hook, "atc_lines_recorder.py")
+    if os.environ.get("ATC_LINES_DIR") and hook and "atc_lines_recorder" not in sys.modules and os.path.isfile(path):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("atc_lines_recorder", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["atc_lines_recorder"] = module
+        try:
+            spec.loader.exec_module(module)
+            module.start()
+        except Exception:
+            sys.modules.pop("atc_lines_recorder", None)
+except Exception:
+    pass
+"""
+# The boot file's one line, which ``site`` runs in every process of the interpreter whose site-packages holds it: it
+# starts the hook's recorder in a process ``-I`` or ``-E`` keeps from PYTHONPATH (docs/development/TESTKIT_INTERNALS.md
+# § Line recorder).
+BOOT = f"import os, sys; exec({_BOOT_CODE!r})\n"
 
 PLUGIN_SOURCE = r'''"""Gives each test its own line-recorder context, also in the processes it starts, and records its time."""
 import os
@@ -219,7 +326,7 @@ def recorder_digest(files: Mapping[str, str]) -> str:
 
 
 # The recorder's version in a reused baseline's key: any change to its files makes an earlier record unusable.
-RECORDER_DIGEST = recorder_digest(HOOK_FILES)
+RECORDER_DIGEST = recorder_digest({**HOOK_FILES, BOOT_NAME: BOOT})
 
 
 def real(path: str | os.PathLike[str]) -> str:
@@ -231,6 +338,7 @@ class Prepared:
     """The recording a baseline runs with: its directories, the variables of its processes, the pristine texts."""
     root: Path
     texts: dict[str, str | None]
+    booted: str = ""
 
     @property
     def data(self) -> Path:
@@ -281,7 +389,37 @@ def environment(prepared: Prepared, tree: Path, child: Mapping[str, str]) -> dic
     hook = str(prepared.hook)
     files = os.pathsep.join(str(tree / path) for path, text in prepared.texts.items() if text is not None)
     return {**child, "PYTHONPATH": os.pathsep.join(filter(None, [hook, child.get("PYTHONPATH", "")])),
-            DIR_VARIABLE: str(prepared.data), FILES_VARIABLE: files, HOOK_VARIABLE: hook, CONTEXT_VARIABLE: ""}
+            DIR_VARIABLE: str(prepared.data), FILES_VARIABLE: files, HOOK_VARIABLE: hook, CONTEXT_VARIABLE: "",
+            BOOT_VARIABLE: prepared.booted}
+
+
+def boot_place(python: str, place: Path) -> Path | None:
+    """Where the boot goes: ``<purelib>/atc_lines_boot.pth`` of ``python`` when that directory lies inside the scratch
+    ``place``; ``None`` outside it or when the interpreter cannot say. Writes nothing."""
+    try:
+        found = subprocess.run([python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                               capture_output=True, text=True, encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL,
+                               creationflags=scratch.WINDOW_HIDDEN)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    purelib = found.stdout.strip()
+    if found.returncode != 0 or not purelib or not os.path.isdir(purelib):
+        return None
+    inside, top = real(purelib), real(place)
+    try:
+        if os.path.commonpath([inside, top]) != top:
+            return None
+    except ValueError:  # another drive
+        return None
+    return Path(purelib) / BOOT_NAME
+
+
+def install_boot(path: Path) -> None:
+    path.write_text(BOOT, encoding="utf-8")
+
+
+def remove_boot(path: Path) -> None:
+    path.unlink(missing_ok=True)
 
 
 def keep_hook(environ: Mapping[str, str], pythonpath: str) -> str:
@@ -296,12 +434,13 @@ def keep_hook(environ: Mapping[str, str], pythonpath: str) -> str:
 class Record:
     """What a baseline recorded: per (file, line) the tests that ran it, the lines run outside a test, the files
     seen at all, the tests in collection order, the order a single-process baseline runs them, and the seconds each
-    test took."""
+    test took, and the tests that started a Python process the recorder did not reach, each with its first reason."""
     tests: dict[tuple[str, int], set[str]] = field(default_factory=dict)
     outside: set[tuple[str, int]] = field(default_factory=set)
     files: set[str] = field(default_factory=set)
     order: list[str] = field(default_factory=list)
     seconds: dict[str, float] = field(default_factory=dict)
+    unreached: dict[str, str] = field(default_factory=dict)
 
 
 def _durations(text: str) -> Iterable[tuple[str, float]]:
@@ -348,6 +487,11 @@ def read(data: Path) -> Record | None:
     for path in sorted(data.glob(f"{DURATIONS}*")):  # a nested run's test under the same name keeps the longer time
         for name, seconds in _durations(path.read_text(encoding="utf-8", errors="replace")):
             record.seconds[name] = max(seconds, record.seconds.get(name, 0.0))
+    for path in sorted(data.glob(f"{UNREACHED}*")):
+        for row in path.read_text(encoding="utf-8", errors="replace").split("\n")[:-1]:
+            name, tab, why = row.rpartition("\t")
+            if tab and name:
+                record.unreached.setdefault(name, why)
     return record
 
 
@@ -437,6 +581,7 @@ class Choice:
     tests: list[str]
     note: str = ""
     lines: dict[str, list[list[int]]] = field(default_factory=dict)
+    unreached: list[str] = field(default_factory=list)
 
 
 def _ranges(lines: Iterable[int]) -> list[list[int]]:
@@ -468,7 +613,9 @@ def _within(name: str, item: str) -> bool:
 def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared, record: Record, *,
            widen: bool = False) -> Choice:
     """The tests that judge ``mutant``, whose file-level tests are ``tests``; with ``widen`` (a mutant that names no
-    tests of its own) every recorded test that ran its lines, also one outside the files and directories of ``tests``."""
+    tests of its own) every recorded test that ran its lines, also one outside the files and directories of ``tests``.
+    A test that started a Python process the recorder did not reach stays when it lies within those files and
+    directories."""
     fallback = list(tests)
     wanted: dict[str, set[int]] = {}
     for edit in mutant["edits"]:
@@ -493,11 +640,16 @@ def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared
     flags = _narrowable(tree, tests)
     places = [item for item, flag in zip(tests, flags) if flag]
     kept = [item for item, flag in zip(tests, flags) if not flag]
+    def placed(name: str) -> bool:
+        return any(_within(name, place) for place in places)
+
+    # A test whose Python child the recorder did not reach may have run the lines there: it stays when its file holds it.
     narrowed = [name for name in record.order
-                if name in running and (widen or any(_within(name, place) for place in places))]
+                if (name in running and (widen or placed(name))) or (name in record.unreached and placed(name))]
     if not narrowed and not any("::" in item for item in kept):
         return Choice(UNCOVERED, [], "", shown)
-    return Choice(BY_LINES, ordered(narrowed, kept, record.seconds), "", shown)
+    return Choice(BY_LINES, ordered(narrowed, kept, record.seconds), "", shown,
+                  [name for name in narrowed if name in record.unreached])
 
 
 def ordered(narrowed: Sequence[str], kept: Sequence[str], seconds: Mapping[str, float]) -> list[str]:

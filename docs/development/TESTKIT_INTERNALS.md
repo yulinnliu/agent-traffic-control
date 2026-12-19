@@ -53,6 +53,17 @@ The recorder behind the mutant baseline's line records
   `<scratch>/lines/hook`: a `sitecustomize` that hands over to the one it
   shadows, and a pytest plugin that gives each test its own context, passed
   to its child processes in `ATC_LINES_CONTEXT`.
+- The baseline writes `atc_lines_boot.pth` into its interpreter's
+  `site-packages` when that lies inside the scratch, and removes it after
+  the baseline. In a process with `ATC_LINES_DIR` and `ATC_LINES_HOOK`
+  set, the boot loads the hook's recorder by its path and starts it,
+  leaving `sys.path` unchanged; elsewhere it does nothing. It reaches the
+  children `-I` or `-E` keeps from `PYTHONPATH`. The run passes the
+  booted interpreter in `ATC_LINES_BOOT`.
+- Each recorder watches, through an audit hook, the Python processes a
+  test starts. One it does not reach (`docs/TESTKIT.md` § `atc test ID
+  --mutants FILE`) is written with the test's context and the reason to
+  `unreached-<pid>`.
 - A test's context and its collected name are its node ID as collected,
   without the `@<group>` that pytest-xdist's `loadgroup` appends in a
   worker.
@@ -129,8 +140,8 @@ The record of a passed mutant baseline; what a run prints about it is
 `docs/TESTKIT.md` § `atc test ID --mutants FILE`.
 
 - A passed baseline writes `<scratch>/baseline.json`: the export's commit
-  (`sha`), its inputs, the baseline's test arguments, whether it recorded lines
-  and which files, the digest of the recorder's files, the digest of the running
+  (`sha`), its inputs, the baseline's test arguments, whether it recorded lines,
+  which files and whether the boot was in place, the digest of the recorder's files, the digest of the running
   atc-testkit package's `.py` sources, the interpreter (by its path from the
   scratch when it lies inside it) and whether the runs are private, with its
   time, summary, seconds and workers. `inputs` is `{"digest", "excluded"}`, the
@@ -168,6 +179,10 @@ From the baseline's line records (§ Line recorder):
   files and directories of its file-level tests; for one that names none
   (`mutant_run.names_no_tests`) every recorded test that executed such a
   line, wherever it lies.
+- A test that started a Python process the recorder did not reach counts
+  as having run every line of the mutants whose file-level tests hold it,
+  for a mutant that names its own tests and for one that names none
+  alike; it is never added from outside those files and directories.
 - The changed lines are the lines where `old` and `new` differ, each widened to
   its innermost statement, a compound statement by its header alone; a line of a
   compound statement in none of its children (an `else:` or `finally:`, which

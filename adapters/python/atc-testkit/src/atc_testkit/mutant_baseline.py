@@ -15,7 +15,7 @@ BASELINE_RECORD = "baseline.json"
 # The fields of a reused baseline's key (docs/development/TESTKIT_INTERNALS.md § Baseline record); ``files`` need only
 # hold the files this run records. ``inputs`` holds the input digest and excluded paths of the commit the baseline
 # ran on, so a commit with the same inputs, in any scratch of the task, reuses it.
-KEY_FIELDS = ("inputs", "tests", "lines", "files", "recorder", "testkit", "python", "private")
+KEY_FIELDS = ("inputs", "tests", "lines", "files", "recorder", "testkit", "python", "private", "boot")
 NOT_REUSED = "NOTE baseline: not reused:"
 SCRATCH_PREFIX = "<scratch>/"
 
@@ -179,12 +179,13 @@ def reusable(place: Path, key: Mapping[str, object], recording: lines.Prepared |
 
 
 def record_key(commit: str, tests: list[str], by_lines: bool, recording: lines.Prepared | None, python: str,
-               place: Path, private: bool) -> dict[str, object]:
-    """The ``KEY_FIELDS`` of the baseline a run needs, keyed by its commit until that is classified."""
+               place: Path, private: bool, boot: bool) -> dict[str, object]:
+    """The ``KEY_FIELDS`` of the baseline a run needs, keyed by its commit until that is classified; ``boot``: whether
+    its children started with ``-I`` or ``-E`` are recorded."""
     return {"inputs": f"commit {commit}", "tests": tests,
             "lines": by_lines, "files": lines.watched(recording) if recording is not None else [],
             "recorder": lines.RECORDER_DIGEST, "testkit": package_digest(), "python": scratch_relative(python, place),
-            "private": private}
+            "private": private, "boot": boot}
 
 
 def renew(root: Path, place: Path, tree: Path, task: str, key: Mapping[str, object], commit: str,

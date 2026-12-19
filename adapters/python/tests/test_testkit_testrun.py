@@ -525,11 +525,16 @@ def test_mutant_runs_get_the_verifiers_environment(export: Export, tmp_path: Pat
 ERRORING = {"label": "E three", "edits": [{"path": "src/fixture_pkg/__init__.py", "old": "return 1", "new": "return 1 / 0"}]}
 
 
+# The suite's own interpreter lies outside every scratch, so a recording baseline run with it notes that it has no boot.
+NO_BOOT = lines.NO_BOOT.split("{", 1)[0]
+
+
 def mutant_lines(run: subprocess.CompletedProcess[str] | str) -> list[str]:
-    """The command's lines without the private-desktop note, the baseline's workers line and the stage times."""
+    """The command's lines without the private-desktop note, the baseline's workers and no-boot lines and the stage
+    times."""
     out = run if isinstance(run, str) else run.stdout
     return [line for line in out.splitlines()
-            if line != testrun.EXCLUSION_NOTE and not line.startswith((f"{elapsed.PREFIX} ", "workers: "))]
+            if line != testrun.EXCLUSION_NOTE and not line.startswith((f"{elapsed.PREFIX} ", "workers: ", NO_BOOT))]
 
 
 def elapsed_lines(out: str) -> list[str]:
@@ -683,6 +688,83 @@ def test_with_lines_a_mutant_that_names_no_tests_also_runs_a_recorded_test_outsi
     covered = json.loads((export.place / "mutants-covered.json").read_text(encoding="utf-8"))
     assert [(entry["label"], entry["judged_by"], entry["tests"]) for entry in covered] == [
         ("W selected", "lines", ["tests/test_via_helper.py::test_via_helper"]), ("O own", "not covered", [])]
+
+
+ISOLATED_MODULE = "def value():\n    return 1\n\n\ndef isolated_only():\n    return 9\n"
+ISOLATED_TEST = """import os, subprocess, sys
+
+
+def test_child_i():
+    src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+    code = f"import sys; sys.path.insert(0, {src!r}); import fixture_pkg; sys.exit(0 if fixture_pkg.isolated_only() == 9 else 3)"
+    assert subprocess.run([sys.executable, "-I", "-c", code]).returncode == 0
+"""
+BY_ISOLATED = [
+    {"label": "V value", "edits": [{"path": "src/fixture_pkg/__init__.py", "old": "return 1", "new": "return 2"}]},
+    {"label": "I isolated", "edits": [{"path": "src/fixture_pkg/__init__.py", "old": "return 9", "new": "return 8"}]},
+]
+CHILD_I = "tests/test_child_i.py::test_child_i"
+
+
+@pytest.fixture()
+def isolated_export(tree: Path, atc_tmp: Path) -> Export:
+    """A test whose child, started with ``-I``, alone runs ``isolated_only``."""
+    (tree / "src/fixture_pkg/__init__.py").write_text(ISOLATED_MODULE, encoding="utf-8")
+    (tree / "tests/test_value.py").write_text(
+        "import fixture_pkg\n\n\ndef test_value():\n    assert fixture_pkg.value() == 1\n", encoding="utf-8")
+    (tree / "tests/test_child_i.py").write_text(ISOLATED_TEST, encoding="utf-8")
+    return make_export(tree, atc_tmp)
+
+
+@pytest.mark.integration
+def test_with_lines_a_child_started_with_I_is_recorded_through_the_boot(isolated_export: Export,
+                                                                        tmp_path: Path) -> None:
+    import sysconfig
+    import venv
+    where = isolated_export.place / "venv"
+    venv.create(where, with_pip=False)
+    python = str(where / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
+    purelib = Path(subprocess.run([python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+                                  capture_output=True, text=True, check=True).stdout.strip())
+    # The scratch's venv sees the suite's packages, as an export's own `.venv` holds the tree's.
+    (purelib / "outer.pth").write_text(f"import site; site.addsitedir({sysconfig.get_path('purelib')!r})\n",
+                                       encoding="utf-8")
+    listing = tmp_path / "mutants.json"
+    listing.write_text(json.dumps(BY_ISOLATED), encoding="utf-8")
+    run = run_command("mutants", isolated_export.place.name, isolated_export.sha, str(isolated_export.worktree),
+                      str(listing), "--task", TASK, "--python", python, "--lines", "--tests", "tests")
+    shown = mutant_lines(run)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert lines.NO_BOOT.split("{", 1)[0] not in run.stdout and "NOTE lines:" not in run.stdout, run.stdout
+    assert shown[1].startswith("KILLED   V value -> FAILED tests/test_value.py::test_value"), run.stdout
+    assert shown[2].startswith(f"KILLED   I isolated -> FAILED {CHILD_I}"), run.stdout
+    covered = json.loads((isolated_export.place / "mutants-covered.json").read_text(encoding="utf-8"))
+    assert [(entry["label"], entry["judged_by"], entry["tests"], "unreached" in entry) for entry in covered] == [
+        ("V value", "lines", ["tests/test_value.py::test_value"], False),
+        ("I isolated", "lines", [CHILD_I], False),  # recorded in the -I child through the boot
+    ]
+    assert not (purelib / lines.BOOT_NAME).exists()
+    assert not (isolated_export.place / lines.UNREACHED_LIST).exists()
+    stored = json.loads((isolated_export.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
+    assert stored["boot"] is True
+
+
+@pytest.mark.integration
+def test_with_lines_outside_the_scratch_the_run_notes_that_I_children_are_not_recorded(isolated_export: Export,
+                                                                                       tmp_path: Path) -> None:
+    run = isolated_export.run(tmp_path, BY_ISOLATED, "--lines")
+    shown = mutant_lines(run)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert lines.NO_BOOT.format(python=sys.executable) in run.stdout.splitlines()
+    assert shown[1] == lines.UNREACHED_NOTE.format(count=1), run.stdout
+    assert shown[3].startswith(f"KILLED   I isolated -> FAILED {CHILD_I}"), run.stdout  # kept, though unrecorded
+    assert json.loads((isolated_export.place / lines.UNREACHED_LIST).read_text(encoding="utf-8")) == {
+        CHILD_I: "-I or -E without the boot"}
+    covered = json.loads((isolated_export.place / "mutants-covered.json").read_text(encoding="utf-8"))
+    assert [(entry["tests"], entry.get("unreached")) for entry in covered] == [  # in every mutant of its file
+        (["tests/test_value.py::test_value", CHILD_I], [CHILD_I]), ([CHILD_I], [CHILD_I])]
+    stored = json.loads((isolated_export.place / mutant_baseline.BASELINE_RECORD).read_text(encoding="utf-8"))
+    assert stored["boot"] is False
 
 
 @pytest.mark.integration
@@ -1028,11 +1110,11 @@ def test_a_lent_record_that_does_not_read_back_is_cleared_before_the_baseline(li
 @pytest.mark.unit
 def test_a_baseline_is_reused_only_on_its_whole_key(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     key = {"inputs": "inputs a", "tests": ["tests"], "lines": False, "files": ["a.py", "b.py"], "recorder": "r",
-           "testkit": "t", "python": "py", "private": True}
+           "testkit": "t", "python": "py", "private": True, "boot": False}
     (tmp_path / mutant_baseline.BASELINE_RECORD).write_text(json.dumps({**key, "recorded": False}), encoding="utf-8")
     assert mutant_baseline.reusable(tmp_path, {**key, "files": ["b.py"]}, None) is not None
     changes = {"inputs": "inputs b", "tests": ["tests", "x"], "lines": True, "files": ["c.py"], "recorder": "r2",
-               "testkit": "t2", "python": "py2", "private": False}
+               "testkit": "t2", "python": "py2", "private": False, "boot": True}
     for name, value in changes.items():
         assert mutant_baseline.reusable(tmp_path, {**key, name: value}, None) is None
         assert capsys.readouterr().out == f"NOTE baseline: not reused: {name}\n"
@@ -1134,7 +1216,7 @@ def lent_baseline(root: Path, name: str, task: str, key: dict, record: dict | No
 def test_another_scratch_of_the_task_lends_a_matching_baseline_with_its_line_paths_moved(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     key = {"inputs": "inputs d", "tests": ["tests"], "lines": True, "files": ["src/m.py"], "recorder": "r",
-           "testkit": "t", "python": "<scratch>/tree/.venv/python", "private": False}
+           "testkit": "t", "python": "<scratch>/tree/.venv/python", "private": False, "boot": True}
     lender = lent_baseline(tmp_path, "lender", TASK, key)
     lent_baseline(tmp_path, "foreign", "ATC-0001", key, {**key, "sha": "f" * 40, "recorded": False,
                                                          "time": "2026-11-18T00:00:00Z"})

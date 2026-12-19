@@ -1257,8 +1257,13 @@ not hold the pool for the small ones.
   `docs/development/TESTKIT_INTERNALS.md` § Baseline record.
 - Without `TEST...`, the baseline also records the lines each test executes
   in the `.py` files the mutants edit, in the pytest process and in every
-  process it starts that keeps `PYTHONPATH` (a nested testkit run keeps the
-  recorder). The baseline counts as recorded only when every pytest process
+  Python process it starts with the recorder's variables: through
+  `PYTHONPATH` (a nested testkit run keeps the recorder), and under `-I`
+  or `-E` through a boot file the baseline puts in its interpreter's
+  `site-packages` when that lies inside the scratch, removed after the
+  baseline. Outside the scratch it prints `NOTE lines: children started
+  with -I or -E are not recorded: <python>'s site-packages lies outside
+  the scratch`. The baseline counts as recorded only when every pytest process
   of it, the xdist controller and every worker, started its recorder. Only
   the baseline records, together with each test's seconds from its setup
   to its teardown. The tests of a mutant are then the tests that executed a line it changes, ordered to reach a kill soonest under `-x` (`docs/development/TESTKIT_INTERNALS.md` § Choosing a mutant's tests). A file or directory among its file-level tests narrows
@@ -1269,9 +1274,10 @@ not hold the pool for the small ones.
   reaches the edited module only through a helper, which the import edge
   leaves out, still judges it when the baseline ran it. `<scratch>/mutants-covered.json` lists each mutant's lines,
   tests and how it is judged.
-- A mutant that no recorded test executes, with no node ID among its tests,
-  prints `NOT_COVERED <label> -> no baseline test runs <path>:<lines>`
-  without a run and counts as a survivor. A mutant keeps its file-level
+- A mutant that no recorded test executes, with no node ID among its tests
+  and no test among its file-level tests that started a Python process the
+  recorder cannot reach, prints `NOT_COVERED <label> -> no baseline test
+  runs <path>:<lines>` without a run and counts as a survivor. A mutant keeps its file-level
   tests, after `NOTE <label>: <why>; judged by its file-level tests`, when
   an edit is in a file that is not Python or cannot be read, that no
   recorded process loaded (no row at all), whose `old` does not occur
@@ -1279,10 +1285,18 @@ not hold the pool for the small ones.
   test (at import). A recorder that did not start in the pytest process
   (no `sys.monitoring`, no free tool id) prints `NOTE lines: not recorded;
   every mutant is judged by its file-level tests`. Past 30 000 characters
-  a mutant's tests go to pytest in an `@argfile`. A process started with
-  `-I` or `-E`, or with an environment without `PYTHONPATH`, and a test that
-  reads the source instead of executing it are not recorded, so a mutant
-  only they would kill shows as `SURVIVED` or `NOT_COVERED`.
+  a mutant's tests go to pytest in an `@argfile`. A test that starts a
+  Python process the recorder cannot reach (with `-S`, without the
+  recorder's variables, or with `-I` or `-E` on an interpreter without the
+  boot) stays among the tests of every mutant whose file-level tests hold
+  it; the run prints `NOTE lines: <n> tests started a Python process the
+  recorder cannot reach; each stays among its file's mutants' tests
+  (mutants-unreached.json)` and lists each with its reason in
+  `<scratch>/mutants-unreached.json`. A copy of an edited file run from
+  another path, a process started other than through `subprocess` or `os`,
+  and a test that reads the source instead of executing it are not
+  recorded, so a mutant only they would kill shows as `SURVIVED` or
+  `NOT_COVERED`.
 - Each mutant prints one verdict line, preceded by its stage-time line
   (§ Stage times; none for `NOT_COVERED`, which runs nothing). Its files are restored whether or not the run completes. A run that exits 0 prints `SURVIVED` with the summary.
 - The kill rule decides a failed run. `failure`, the default: a run that

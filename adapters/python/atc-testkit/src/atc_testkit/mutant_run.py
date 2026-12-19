@@ -339,8 +339,9 @@ class _Runs:
 
 
 def _baseline(runs: _Runs, stored: Mapping | None, arguments: list[str],
-              recording: lines.Prepared | None) -> str | None:
-    """The baseline's summary, ``""`` for a reused record and ``None`` after ``BASELINE-RED``."""
+              recording: lines.Prepared | None, boot: Path | None = None) -> str | None:
+    """The baseline's summary, ``""`` for a reused record and ``None`` after ``BASELINE-RED``. A baseline that records
+    runs with the boot at ``boot``, removed after it, or notes that its ``-I`` and ``-E`` children are not recorded."""
     if stored is not None:
         source = stored.get("reused_from")
         origin = f" from {source.get('scratch')}" if isinstance(source, dict) else ""
@@ -349,7 +350,16 @@ def _baseline(runs: _Runs, stored: Mapping | None, arguments: list[str],
         return ""
     if testrun.run_workers(arguments) > 1 and not any(item.startswith("--dist") for item in arguments):
         arguments = [*arguments, "--dist", "loadgroup"]
-    verdict, summary = runs.attempt("baseline", arguments, recorded=recording)
+    if recording is not None and boot is None:
+        print(lines.NO_BOOT.format(python=runs.session.python), flush=True)
+    try:
+        if recording is not None and boot is not None:
+            lines.install_boot(boot)
+            recording.booted = lines.real(runs.session.python)
+        verdict, summary = runs.attempt("baseline", arguments, recorded=recording)
+    finally:
+        if recording is not None and boot is not None:
+            lines.remove_boot(boot)
     if verdict != SURVIVED:
         failed = failed_tests(runs.result)
         print(f"BASELINE-RED {summary}" + (f"; failed: {', '.join(failed)}" if failed else ""), flush=True)
@@ -427,8 +437,9 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
          stack: contextlib.ExitStack) -> int:
     session = _prepare(args, environ, stack)
     tree_entries = mutant_baseline.commit_tree(session.worktree, session.commit)
+    boot = lines.boot_place(session.python, session.place) if session.recording is not None else None
     key = mutant_baseline.record_key(session.commit, session.tests, bool(args.lines), session.recording,
-                                     session.python, session.place, session.private)
+                                     session.python, session.place, session.private, boot is not None)
     stored = mutant_baseline.reusable(session.place, key, session.recording, tree_entries)
     # A refusal of the pool comes after the reuse's NOTE and before the old record is deleted.
     budget = stages.open_budget(f"atc test --mutants {args.scratch}", environ, root=Path(session.worktree),
@@ -458,7 +469,7 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
     if workers_line:
         print(workers_line, flush=True)
         budget.annotate(limit=workers_line)
-    summary = _baseline(runs, stored, arguments, recording)
+    summary = _baseline(runs, stored, arguments, recording, boot)
     if stored is None:
         budget.record_stage(grant.count)
     if summary is None:
@@ -524,6 +535,13 @@ def _choices(entries: Sequence[Mapping], tests: Sequence[str], tree: Path, place
                for entry in entries}
     (place / lines.COVERED).write_text(json.dumps(
         [{"label": label, "judged_by": choice.kind, "lines": choice.lines, "tests": choice.tests,
-          **({"note": choice.note} if choice.note else {})} for label, choice in choices.items()], indent=1),
-        encoding="utf-8")
+          **({"note": choice.note} if choice.note else {}), **({"unreached": choice.unreached} if choice.unreached
+                                                               else {})} for label, choice in choices.items()],
+        indent=1), encoding="utf-8")
+    unreached = place / lines.UNREACHED_LIST
+    if record.unreached:
+        print(lines.UNREACHED_NOTE.format(count=len(record.unreached)), flush=True)
+        unreached.write_text(json.dumps(record.unreached, indent=1), encoding="utf-8")
+    else:
+        unreached.unlink(missing_ok=True)
     return choices
