@@ -24,3 +24,4 @@ decisions:
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D6 two distributions uploaded by publish.yml through Trusted Publishing, each upload waiting for the Owner''s approval of the pypi environment'
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D7 a PyPI install is a release whose version names its tag; tests level strict'
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D8 the task ends with the release: atc 0.17.0 and atc-testkit 0.23.0'
+- 'Owner 12-19: 「兩個都開始」 — implementation (design § 6 steps 2–4) starts after the design PASS at ec62022; the writer moves to Opus'
