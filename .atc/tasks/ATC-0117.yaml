@@ -26,3 +26,4 @@ decisions:
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D6 a pygrep hook in the root lint stage refuses docs/design/<ID>.md outside docs/design/ and .atc/tasks/'
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D7 no governance change'
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D8 tests level strict'
+- 'Owner 12-19: 「兩個都開始」 — implementation (design § 9 step 2) starts after the design PASS at 26c57ae'
