@@ -16,3 +16,6 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-20: 「開 task 併行」 — open this task for the testkit mutant-selection gap, run alongside ATC-0121.'
+- 'Owner 12-20 D1 (a): 「只寫進 scratch 的 venv」 — the boot .pth is written only into a site-packages inside the scratch, removed after the baseline.'
+- 'Owner 12-20 D2 (a): 「保留該測試並列出」 — a test whose Python child the recorder cannot reach stays among its file''s mutants'' tests, with a NOTE and mutants-unreached.json.'
+- 'Owner 12-20 D3 (a): 「standard」 — test level stays standard.'
