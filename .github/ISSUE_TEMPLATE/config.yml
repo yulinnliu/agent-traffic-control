@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/yulinnliu/agent-traffic-control/discussions
+    about: Ask how something works, or propose something ATC does not do.
+  - name: Security problem
+    url: https://github.com/yulinnliu/agent-traffic-control/security/advisories/new
+    about: Report it privately.

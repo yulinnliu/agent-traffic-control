@@ -7,8 +7,7 @@ canonical: hami-offload-to-chatgpt
 
 # Offload heavy research/analysis to ChatGPT web
 
-Canonical version — shared across every repo in this workspace regardless of
-which agent tool is active. This skill stays manual by design, regardless of
+This skill stays manual by design, regardless of
 what browser-automation tooling the active environment may have available —
 it prepares the handoff and lets the user run it in ChatGPT web themselves,
 then bring the result back.

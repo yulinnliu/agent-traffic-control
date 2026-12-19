@@ -181,8 +181,8 @@ atc doctor                                  # host and workspace checks
 `## Integration verification` section naming the argv file of the check
 `atc integrate` runs; without it `atc add` and `atc integrate` stop with
 `VERIFICATION_SECTION_MISSING` (governance `GIT_WORKFLOW.md` § Project
-verification section). To copy only the skills into a repository, without
-`atc` or the hook, see
+verification section). To install only the skills, as a plugin or a copy,
+without `atc` or the hook, see
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace).
 
 ## A task from start to finish
@@ -233,6 +233,8 @@ rule answers, the skills, the test kit behind `atc test`, the repository map,
 installing the skills without the workspace, more on installing the workspace
 and keeping installed files current. [`GLOSSARY.md`](GLOSSARY.md) defines the
 terms the rules use, and [`SCOPE.md`](SCOPE.md) says what belongs here.
+[`CONTRIBUTING.md`](CONTRIBUTING.md) says how to report a failure and how a
+change from outside enters.
 
 ## Status
 

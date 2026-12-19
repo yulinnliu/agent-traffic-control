@@ -1,6 +1,6 @@
 # Skill mechanics
 
-The skill-specific branch of [`hami-writing-for-agents`](SKILL.md): what changes when the document is a skill (frontmatter, the invocation choice, router skills, and this workspace's canonical/adapter mechanics). Everything else about writing it is the universal reference in `SKILL.md`.
+The skill-specific branch of [`hami-writing-for-agents`](SKILL.md): what changes when the document is a skill (frontmatter, the invocation choice, router skills, and the mechanics of skills that Agent Traffic Control manages). Everything else about writing it is the universal reference in `SKILL.md`.
 
 ## Invocation
 
@@ -21,9 +21,9 @@ The invocation cut of splitting (the sequence cut lives in `SKILL.md`): split of
 
 When user-invoked skills multiply past what you can remember, that piled-up cognitive load is cured by a **router skill**: one user-invoked skill that names the others and when to reach for each, so the human has one skill to remember instead of many. It can only hint, never fire them: user-invoked skills have no description, so nothing but the human can reach them.
 
-## This workspace's mechanics
+## Skills that Agent Traffic Control manages
 
-A skill shared across workspace projects or agent tools follows the canonical-source + rendered-copy pattern: placement, frontmatter fields, per-tool overlays, drift validation and git tracking are defined in the `atc-shared-skill` skill, and this file does not restate them. Two consequences for the writing:
+A skill whose frontmatter carries `managed-by: agent-traffic-control` is a copy rendered from a canonical source. Placement, frontmatter fields, per-tool overlays, drift validation and git tracking are defined in the `atc-shared-skill` skill at that source, and this file does not restate them. Two consequences for writing one at its source:
 
-- The description is duplicated verbatim into every adapter, so a description edit is a multi-file sync (`adapters/python/src/atc_cli/scripts/validate_workspace.py` catches drift). Budget pointer rewording accordingly: get the branches right before stamping adapters.
+- The description is duplicated verbatim into every adapter, so a description edit is a multi-file sync (the source's `atc-maintain validate` catches drift). Budget pointer rewording accordingly: get the branches right before stamping adapters.
 - The canonical body is read by every tool, so keep it tool-agnostic per `atc-shared-skill` Step 1; tool-specific mechanics belong in conditional phrasing or in the adapter when behavior genuinely differs.

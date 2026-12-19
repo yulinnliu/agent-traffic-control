@@ -7,8 +7,7 @@ canonical: hami-token-audit
 
 # Token / context-cost audit
 
-Canonical version — shared across every repo in this workspace regardless of
-which agent tool is active. Runs a fixed checklist in the current repo and
+Runs a fixed checklist in the current repo and
 reports findings ranked by recurring cost. Proposes fixes; applies none
 without confirmation.
 

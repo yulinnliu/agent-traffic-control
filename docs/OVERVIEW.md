@@ -29,7 +29,8 @@ fails in ways no single harness fixes. The rules here answer each one:
 
 Skills are model-invoked unless marked user-invoked. A skill named
 `atc-<name>` teaches an `atc` command; a skill named `hami-<name>` covers
-agent working practice, calls no `atc` command and works in any repository.
+agent working practice, calls no `atc` command, works in any repository and
+ships in the `hami-skills` plugin (§ Skills without the workspace).
 
 - **atc-worktree** creates, resumes, audits and cleans up per-topic worktrees
   whose identity lives in git.
@@ -80,9 +81,43 @@ behind `atc test`:
 
 ## Skills without the workspace
 
-Prerequisites: git. The copied skills are instructions an agent reads; the
-README's guarantees come from `atc` and its hook, installed as
+The copied skills are instructions an agent reads; the README's guarantees
+come from `atc` and its hook, installed as
 [`README.md` § Installation](../README.md#installation) says.
+
+### The `hami-` skills alone
+
+The six `hami-` skills need no `atc`, no governance files and no workspace.
+With the `skills` CLI, into the current repository, or with `-g` for every
+repository:
+
+```sh
+npx skills add yulinnliu/agent-traffic-control --skill 'hami-*'
+```
+
+As a Claude Code plugin, whose skills are then named `hami-skills:<skill>`:
+
+```text
+/plugin marketplace add yulinnliu/agent-traffic-control
+/plugin install hami-skills@agent-traffic-control
+```
+
+By hand, for Claude Code and for Codex:
+
+```sh
+git clone https://github.com/yulinnliu/agent-traffic-control.git atc
+cp -r atc/.claude/skills/hami-* ~/.claude/skills/
+cp -r atc/.agents/skills/hami-* ~/.agents/skills/
+```
+
+All three read the managed copies at the tip of `main`;
+`.claude-plugin/plugin.json` lists the plugin's six. Without `--skill`,
+`npx skills add` also offers the `atc-` skills, which need what the next
+subsection installs.
+
+### Every skill, with governance
+
+Prerequisites: git.
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
@@ -112,7 +147,7 @@ The skills that run a tool (`atc-worktree`, `atc-review`, `atc-coordinator`,
 machine:
 
 ```sh
-uv tool install --force "git+https://github.com/yulinnliu/agent-traffic-control@vX.Y.Z#subdirectory=adapters/python"
+uv tool install agent-traffic-control
 ```
 
 uv installs the distribution `agent-traffic-control`, whose command is `atc`,

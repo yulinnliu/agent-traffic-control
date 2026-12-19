@@ -7,10 +7,7 @@ canonical: hami-handoff-reminder
 
 # Conversation handoff reminder
 
-Canonical version — shared across every repo in this workspace regardless of
-which agent tool is active.
-
-This capability is Session Handoff only. Cross-environment Revision Delivery / Change-set Handoff is governed by `DELIVERY.md` at the bound revision. Most sessions never get told "you're at a good
+This capability is Session Handoff only. Where the repository carries ATC governance, cross-environment Revision Delivery and Change-set Handoff follow its `DELIVERY.md`. Most sessions never get told "you're at a good
 breakpoint"; they just keep going until context degrades or a compaction
 happens mid-task. This skill is the check that catches that moment and
 surfaces it to the user instead of staying silent.
@@ -47,8 +44,9 @@ session — don't nag every turn.
    - Point at durable state that already covers part of this instead of
      restating it — an existing plan file or TODO/task list. Project state
      learned this session goes into the repository; a memory entry, if the
-     active tool has one, holds only what holds across projects (governance
-     `CORE.md` § Where project state lives).
+     active tool has one, holds only what holds across projects (where the
+     repository carries ATC governance: `CORE.md` § Where project state
+     lives).
    - Mention the active tool's own session-compaction feature as the lighter
      option when the task isn't finished and a full new session would lose
      useful working context. If a compaction-preservation hook is already

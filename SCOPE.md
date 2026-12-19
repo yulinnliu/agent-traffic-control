@@ -52,3 +52,7 @@ finding it a new reason to exist.
 
 Issues that cannot be clarified in one round are labelled `needs-info` and
 closed after fourteen days without a reply.
+
+An issue that meets the bar is labelled `accepted`; one outside this page
+is labelled `out-of-scope` and closed. [`CONTRIBUTING.md`](CONTRIBUTING.md)
+says how a change then enters.

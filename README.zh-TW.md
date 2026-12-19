@@ -154,7 +154,7 @@ atc doctor                                  # 主機與 workspace 檢查
 `## Integration verification` 章節，寫明 `atc integrate` 用來檢查的 argv 檔；
 沒有的話，`atc add` 和 `atc integrate` 會以 `VERIFICATION_SECTION_MISSING`
 停下（見 governance `GIT_WORKFLOW.md` § Project verification section）。只想
-把 skill 複製進 repository、不用 `atc` 也不裝 hook，見
+裝 skill（plugin 或直接複製）、不用 `atc` 也不裝 hook，見
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace)（英文）。
 
 ## 一個任務從開始到結束
@@ -202,7 +202,8 @@ session 之間的流程由 `atc-coordinator` 和 `atc-review` 兩個 skill 負�
 問題、skill、`atc test` 背後的測試工具組、repository 的目錄對照、不裝
 workspace 只裝 skill、安裝 workspace 的更多細節，以及讓已安裝的檔案保持最新。
 [`GLOSSARY.md`](GLOSSARY.md) 是規則用到的術語定義，[`SCOPE.md`](SCOPE.md)
-說明哪些東西屬於這裡。
+說明哪些東西屬於這裡。[`CONTRIBUTING.md`](CONTRIBUTING.md)（英文）說明怎麼
+回報問題，以及外部的變更怎麼進來。
 
 ## 狀態
 

@@ -49,6 +49,14 @@ Operational description of the tree; governance semantics live under
 - `policies/hard-deny.yaml` — the workspace policy: what no agent on the
   machine may do, composed first into the PreToolUse hook's table
   (`docs/ENFORCEMENT.md` § PreToolUse hook).
+- `CONTRIBUTING.md` — what an outside contributor sends and what happens to
+  it.
+- `.github/` — the workflows (`validate.yml`, `pages.yml`), the issue form and
+  the pull request template.
+- `.claude-plugin/` — `marketplace.json` and `plugin.json`, which make this
+  repository a Claude Code plugin marketplace whose one plugin,
+  `hami-skills`, is the `hami-` managed copies under `.claude/skills/`
+  (`docs/OVERVIEW.md` § Skills without the workspace).
 - `.atc/tasks/<task_id>.yaml` — this repository's records of tasks in
   progress, under the `ATC` prefix its `AGENTS.md` declares
   (`docs/TASKS.md`). This repository is

@@ -3,6 +3,7 @@ name: validate contracts
 on:
   push:
     tags: ['v*']
+  pull_request:
   workflow_dispatch:
     inputs:
       tag:
@@ -11,7 +12,9 @@ on:
         default: ''
 
 # A tag push, or a dispatch naming a tag, validates that tag's tree and drafts
-# its Release; a plain dispatch validates the selected branch.
+# its Release; a plain dispatch validates the selected branch. A pull request
+# validates its merge with `main`, with a read-only token and no secret; a
+# fork's run waits for the Owner's approval.
 permissions:
   contents: read
 

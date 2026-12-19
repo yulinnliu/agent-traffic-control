@@ -1,0 +1,12 @@
+{
+  "name": "agent-traffic-control",
+  "owner": { "name": "YuLin Liu", "url": "https://github.com/yulinnliu" },
+  "description": "Skills from Agent Traffic Control that work in any repository, without the atc command.",
+  "plugins": [
+    {
+      "name": "hami-skills",
+      "source": "./",
+      "description": "Agent working practice: session handoff, writing for agents, token audit and hygiene, retrospectives, research offload."
+    }
+  ]
+}

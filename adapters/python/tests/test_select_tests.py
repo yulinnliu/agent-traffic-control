@@ -220,8 +220,8 @@ def test_the_cli_selects_the_tests_that_reach_it_not_the_full_suite(graph):
 
 @pytest.mark.parametrize(("path", "readers"), [
     ("shared/governance/VERIFICATION.md", ["tests/test_shell_install.py"]),
-    ("shared/skills/atc-review/SKILL.md", ["tests/test_shell_install.py", "tests/test_tooling.py"]),
-    (".claude/skills/atc-review/SKILL.md", ["tests/test_shell_install.py"]),
+    ("shared/skills/atc-review/SKILL.md", ["tests/test_reach_files.py", "tests/test_shell_install.py", "tests/test_tooling.py"]),
+    (".claude/skills/atc-review/SKILL.md", ["tests/test_reach_files.py", "tests/test_shell_install.py"]),
     (".dsh/skills/atc-worktree/SKILL.md", ["tests/test_shell_install.py", "tests/test_tooling.py"]),
     ("AGENTS.md", ["tests/test_integration_verify.py", "tests/test_shell_install.py"]),
     ("CLAUDE.md", ["tests/test_shell_install.py"]),
@@ -251,7 +251,7 @@ def test_a_declared_pattern_matches_any_separator_in_its_own_case(graph, monkeyp
 
 def test_a_rename_selects_for_the_old_and_the_new_path(graph):
     assert chosen(graph, "shared/skills/atc-review/SKILL.md", "docs/NO_TEST_NAMES_THIS.md") == [
-        "tests/test_shell_install.py", "tests/test_tooling.py"]
+        "tests/test_reach_files.py", "tests/test_shell_install.py", "tests/test_tooling.py"]
     assert chosen(graph, "docs/NO_TEST_NAMES_THIS.md", "AGENTS.md") == [
         "tests/test_integration_verify.py", "tests/test_shell_install.py"]
 
@@ -260,13 +260,14 @@ def test_a_guarded_file_other_than_markdown_adds_the_tests_that_name_it(graph):
     named = graph.naming(("validate_workspace.py",))
     assert named
     assert set(chosen(graph, "shared/skills/demo/validate_workspace.py")) == {
-        test.removeprefix(f"{ADAPTER}/") for test in named} | {"tests/test_shell_install.py", "tests/test_tooling.py"}
+        test.removeprefix(f"{ADAPTER}/") for test in named} | {
+        "tests/test_reach_files.py", "tests/test_shell_install.py", "tests/test_tooling.py"}
 
 
 def test_a_suffixless_guarded_file_adds_the_tests_that_name_it(graph):
     named = {test.removeprefix(f"{ADAPTER}/") for test in graph.naming(("pytest",))}
     assert named and set(chosen(graph, "shared/skills/demo/pytest")) == named | {
-        "tests/test_shell_install.py", "tests/test_tooling.py"}
+        "tests/test_reach_files.py", "tests/test_shell_install.py", "tests/test_tooling.py"}
 
 
 @pytest.mark.parametrize(("path", "readers"), [
@@ -321,9 +322,13 @@ def test_the_run_starts_no_stage_for_an_empty_selection_and_the_full_suite_for_a
     assert started == [[*runner, "--workers", "16", f"tests/{select_tests.SELF_TEST}"]]
 
 
-@pytest.mark.parametrize("path", ["shared/governance/", "shared/governance", ".claude/skills/atc-review/"])
-def test_a_guarded_directory_selects_its_declared_readers_only(graph, path):
-    assert chosen(graph, path) == ["tests/test_shell_install.py"]
+@pytest.mark.parametrize(("path", "readers"), [
+    ("shared/governance/", ["tests/test_shell_install.py"]),
+    ("shared/governance", ["tests/test_shell_install.py"]),
+    (".claude/skills/atc-review/", ["tests/test_reach_files.py", "tests/test_shell_install.py"]),
+])
+def test_a_guarded_directory_selects_its_declared_readers_only(graph, path, readers):
+    assert chosen(graph, path) == readers
 
 
 def test_a_guarded_path_no_declared_test_reads_selects_by_kind(graph, monkeypatch):

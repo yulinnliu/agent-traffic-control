@@ -1,0 +1,34 @@
+name: Observed failure
+description: Something atc, a skill or a governance rule did wrong in a real session.
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        An issue stays open when it describes a failure observed in a real session
+        ([SCOPE.md](https://github.com/yulinnliu/agent-traffic-control/blob/main/SCOPE.md#the-bar-for-an-issue)).
+        Questions and ideas go to
+        [Discussions](https://github.com/yulinnliu/agent-traffic-control/discussions).
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened
+      description: The command or the agent's action, and what it printed, as text.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The output of `atc --version`, the operating system and the agent tool.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce it

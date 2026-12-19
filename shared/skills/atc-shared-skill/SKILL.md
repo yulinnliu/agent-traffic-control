@@ -94,8 +94,8 @@ link) is a collision and left alone.
 `atc-maintain validate` compares each adapter with the render of its canonical,
 rejects orphaned adapters and canonical skills that point back at the
 checkout. `atc sync --check` does the same for every registered
-project. Run these commands locally as needed; GitHub Actions validation is
-started manually through the `validate.yml` workflow.
+project. Run these commands locally as needed; GitHub Actions validation runs
+through the `validate.yml` workflow, started manually or by a pull request.
 
 ## Step 5 — git
 

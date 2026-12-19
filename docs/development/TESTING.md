@@ -54,9 +54,12 @@ rules bind it as they bind a project's verifier.
   `documentation-only` or `impact-selected`.
 - The full suite, and with it the check that fails a session whose tests
   read the root's guidance undeclared (`ROOT_READ_UNDECLARED`), runs only in
-  a manually dispatched run of `.github/workflows/validate.yml`
-  (governance `VERIFICATION.md` § Full regression timing and evidence
-  reuse); the Owner starts it.
+  `.github/workflows/validate.yml` (governance `VERIFICATION.md` § Full
+  regression timing and evidence reuse): in a run the Owner starts, by
+  dispatch or by pushing a release tag, and in a pull request's run, a
+  fork's only after the Owner approves it. A pull request's run tests that
+  pull request merged into `main` as it then was, so it is no evidence for
+  `main`.
 
 ## check.ps1
 

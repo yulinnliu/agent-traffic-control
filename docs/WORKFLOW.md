@@ -233,6 +233,49 @@ PUSHED hami-quant 1a2b3c4 (3 commits)
 - Under `--json` the progress stays on stderr and stdout holds only the JSON
   object, as for every human line (`shared/conformance/CLI.md` § Output).
 
+## A pull request from outside
+
+A pull request from someone who holds no task is a proposal, a Change-set
+Handoff the pull request carries (governance `DELIVERY.md` § 8.2): it has no
+task, no writer and no reviewed SHA until a task takes it in. `main` moves
+only through `atc integrate`, so the pull request is never merged on the
+host.
+
+| Step | Who | Does |
+| --- | --- | --- |
+| 1. Decide | the Owner | reads the pull request and says to take it in, or closes it with the reason |
+| 2. Open the task | coordinator | `atc task create "<title> (PR #<n>)" --project <project>`, then `atc task update <ID> --decision "Owner <date>: take in pull request #<n> at <head SHA>"` |
+| 3. Bring the commits in | writer | the commands below |
+| 4. Review, integrate, push | reviewer, the Owner | steps 4 to 7 above |
+| 5. Close the pull request | the Owner | nothing when the host shows it merged; else `gh pr close <n> --comment "Integrated as <sha> (<ID>)."` |
+
+The writer, in the task's worktree:
+
+```text
+git fetch origin pull/<n>/head
+git diff main...FETCH_HEAD
+git cherry-pick main..FETCH_HEAD
+```
+
+- **The head is the one the Owner named.** `git rev-parse FETCH_HEAD` equals
+  the SHA in the record's decision; a pull request that moved since goes
+  back to the Owner.
+- **Read before running.** The fetched commits are untrusted. The writer
+  reads the whole diff before any command runs code from it, the tests and
+  the lint stage included. It stops and reports to the coordinator when the
+  diff changes what runs on the Owner's host or in CI beyond its stated
+  purpose (a hook, a workflow, a build script, `.pre-commit-config.yaml`, the
+  verifier's argv file, a dependency), or reaches the network or a
+  credential.
+- **Authorship stays.** `git cherry-pick` keeps each commit's author. A pull
+  request whose head descends from the tip of `main` is taken with
+  `git rebase FETCH_HEAD` instead: its commit SHAs survive, so the host marks
+  it merged when `main` is pushed. A pull request that holds a merge commit
+  is rebased by its author first.
+- **The writer's own commits follow**: a missing test, a fix the review asks
+  for, a document the change makes untrue. From there the task is like any
+  other.
+
 ## Build trees
 
 ```text

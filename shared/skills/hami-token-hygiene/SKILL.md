@@ -6,8 +6,7 @@ adoption: baseline
 
 # Token hygiene
 
-Canonical version — shared across every repo in this workspace regardless of
-which agent tool is active. Applied when the user mentions token cost, "save
+Applied when the user mentions token cost, "save
 tokens", session length, asks whether something is expensive, or when noisy
 work such as a pytest run is being delegated. Answer honestly and act cheaply.
 
