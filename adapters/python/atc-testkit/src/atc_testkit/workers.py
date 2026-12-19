@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 
-from . import locations
+from . import cores, locations
 
 if os.name == "nt":
     import msvcrt
@@ -651,17 +651,22 @@ def wait_total(path: Path) -> float:
 
 class StageJob:
     """On Windows, a kill-on-close Job holding a stage's process tree, so the tree ends with the process that runs
-    the stage, and its tokens; ``terminate`` ends the tree now, ``close`` ends what is left of it. Elsewhere, and
-    when the Job cannot be made, it does nothing."""
+    the stage, and its tokens; ``terminate`` ends the tree now, ``close`` ends what is left of it. A sweeper opts
+    every process of the Job out of execution-speed throttling until ``close`` (docs/TESTKIT.md § Processor use).
+    Elsewhere, and when the Job cannot be made, it does nothing."""
 
     def __init__(self, process) -> None:
         self.handle = None
+        self.sweeper: cores.Sweeper | None = None
         if os.name != "nt":
             return
         try:
             self.handle = _kill_on_close_job(_process_handle(process))
         except OSError:
             self.handle = None
+            return
+        self.sweeper = cores.Sweeper(self.handle)
+        self.sweeper.start()
 
     def terminate(self) -> None:
         """End every process the Job holds, those started after any listing of the tree included."""
@@ -670,7 +675,11 @@ class StageJob:
             ctypes.windll.kernel32.TerminateJobObject(ctypes.c_void_p(self.handle), 1)
 
     def close(self) -> None:
-        """End what is left of the tree, keeping the Job's committed memory peak for ``take_peak``."""
+        """Stop the sweeper, then end what is left of the tree, keeping the Job's committed memory peak for
+        ``take_peak``."""
+        if self.sweeper is not None:
+            self.sweeper.stop()
+            self.sweeper = None
         if self.handle is not None:
             import ctypes
             peak = _job_peak(self.handle)

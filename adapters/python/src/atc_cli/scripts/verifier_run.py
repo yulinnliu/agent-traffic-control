@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from atc_testkit import stages, workers as host_workers
+from atc_testkit import cores, stages, workers as host_workers
 from integration_stop import Refused
 
 WAIT_GRACE = 30.0  # seconds past the verifier's own wait limit before its clock ends it
@@ -38,6 +38,7 @@ class _ProcessTree:
 
     def __init__(self) -> None:
         self.job = None
+        self.sweeper: cores.Sweeper | None = None
         self.warning: str | None = None
         if sys.platform == "win32":
             self.job = _create_kill_on_close_job()
@@ -57,6 +58,10 @@ class _ProcessTree:
             kernel32.CloseHandle(self.job)
             self.job = None
             self.warning = self.FALLBACK_WARNING.format(stage="job assignment")
+            return
+        # every process of the tree runs where a foreground process would (docs/TESTKIT.md § Processor use)
+        self.sweeper = cores.Sweeper(int(self.job))
+        self.sweeper.start()
 
     def terminate(self, process: subprocess.Popen) -> None:
         if sys.platform == "win32":
@@ -75,6 +80,9 @@ class _ProcessTree:
         process.wait()
 
     def close(self) -> None:
+        if self.sweeper is not None:
+            self.sweeper.stop()
+            self.sweeper = None
         if self.job is not None:
             _kernel32().CloseHandle(self.job)
             self.job = None

@@ -77,6 +77,14 @@ each pytest process makes it. A virtual environment's `python.exe` starts
 the interpreter as its child, so a declaration set on the launcher's handle
 would not reach it.
 
+`cores.Sweeper` declares the other processes of a run: a daemon thread lists
+a Job's members every half second (`JobObjectBasicProcessIdList`) and calls
+`cores.opt_out` on each member not yet seen, keyed by process ID and creation
+time. Its owner holds the Job handle and stops the sweeper before closing it:
+`workers.StageJob.close` and `verifier_run._ProcessTree.close`, whose
+sweeper starts only once the verifier's process is in the Job.
+`children.start` calls `opt_out` on the suspended child before resuming it.
+
 ## Host worker pool
 
 What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.

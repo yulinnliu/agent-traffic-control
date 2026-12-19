@@ -149,3 +149,74 @@ def test_doctor_lists_the_runs_holding_and_leaves_no_lock(tmp_path: Path, monkey
     while time.monotonic() < deadline and "0 runs active" not in doctor.worker_pool_checks(environ)[0].detail:
         time.sleep(0.2)
     assert "0 runs active" in doctor.worker_pool_checks(environ)[0].detail
+
+
+windows = pytest.mark.skipif(sys.platform != "win32", reason="only Windows holds a process to the efficiency cores")
+GRANDCHILD_STATE = """
+import ctypes, json, subprocess
+from ctypes import wintypes
+if len(sys.argv) == 1:
+    sys.exit(subprocess.call([sys.executable, __file__, "grandchild"], creationflags=0x08000000))
+kernel = ctypes.WinDLL("kernel32")
+kernel.GetCurrentProcess.restype = wintypes.HANDLE
+kernel.GetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+throttling = (wintypes.ULONG * 3)(1, 0, 0)
+deadline = time.monotonic() + 20
+while time.monotonic() < deadline:
+    assert kernel.GetProcessInformation(kernel.GetCurrentProcess(), 4, throttling, ctypes.sizeof(throttling))
+    if [throttling[1], throttling[2]] == [1, 0]:
+        break
+    time.sleep(0.05)
+Path(os.environ["REPORT"]).write_text(json.dumps([throttling[1], throttling[2]]))
+"""
+
+
+@windows
+def test_a_verifiers_grandchild_runs_opted_out(tmp_path: Path) -> None:
+    """docs/TESTKIT.md § Processor use: the verifier's Job is swept, so a process it starts runs opted out."""
+    import json
+    report = tmp_path / "state.json"
+    environ = {**__import__("os").environ, "REPORT": str(report)}
+    code, *_ = verifier_run.run_verifier(verifier(tmp_path, GRANDCHILD_STATE), tmp_path, environ, 120.0, tmp_path,
+                                         None)
+    assert code == 0
+    assert json.loads(report.read_text()) == [1, 0]
+
+
+class _Recorder:
+    def __init__(self, calls: list, handle) -> None:
+        calls.append(("sweeper", handle))
+        self.calls = calls
+
+    def start(self) -> None:
+        self.calls.append("start")
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+
+
+class _Kernel:
+    def __init__(self, calls: list, assigned: bool) -> None:
+        self.calls, self.assigned = calls, assigned
+
+    def AssignProcessToJobObject(self, job, _handle):
+        return self.assigned
+
+    def CloseHandle(self, job):
+        self.calls.append(("close", job))
+
+
+@pytest.mark.parametrize("assigned", [True, False])
+def test_the_verifiers_job_is_swept_once_adopted_and_closed_after_the_sweep_stops(
+        monkeypatch: pytest.MonkeyPatch, assigned: bool) -> None:
+    calls: list = []
+    monkeypatch.setattr(verifier_run, "_kernel32", lambda: _Kernel(calls, assigned))
+    monkeypatch.setattr(verifier_run.cores, "Sweeper", lambda handle: _Recorder(calls, handle))
+    tree = verifier_run._ProcessTree.__new__(verifier_run._ProcessTree)
+    tree.job, tree.sweeper, tree.warning = 77, None, None
+    tree.adopt(type("Process", (), {"_handle": 5})())
+    tree.close()
+    if assigned:
+        assert calls == [("sweeper", 77), "start", "stop", ("close", 77)] and tree.warning is None
+    else:
+        assert calls == [("close", 77)] and tree.sweeper is None and "job assignment" in tree.warning

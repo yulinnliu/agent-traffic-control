@@ -10,6 +10,8 @@ import subprocess
 import time
 from typing import NamedTuple
 
+from . import cores
+
 CREATE_SUSPENDED = 0x00000004
 CREATE_NEW_CONSOLE = 0x00000010
 DETACHED_PROCESS = 0x00000008
@@ -196,6 +198,7 @@ def start(args, **options) -> subprocess.Popen:
         raise
     _started.append((process, tree))
     if os.name == "nt":
+        cores.opt_out(int(process._handle))
         _resume(process)
     return process
 

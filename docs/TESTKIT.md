@@ -923,11 +923,23 @@ Windows does not hold it to a hybrid processor's efficiency cores, and
 lowers its own priority from `Normal` to `BelowNormal`, so the desktop goes
 first. A pytest process at another priority keeps it: `Idle` and
 `BelowNormal` reach it from its caller, while a virtual environment's
-interpreter starts at `Normal` under a caller above that and is lowered. The
-processes a test starts inherit the lowered priority and not the
-declaration. No system setting and no other program changes. Where Windows
-lacks the call neither changes, and where it refuses the call only the
-priority does; the tests run either way. Other systems are unaffected.
+interpreter starts at `Normal` under a caller above that and is lowered.
+
+The processes a run starts are declared too, since the declaration is not
+inherited:
+
+- Every process the stage Job holds (`atc test ID`, its `--mutants` runs,
+  the gate's and the verifier's stages), and every process of a verifier
+  run that `atc integrate` starts, is declared within half a second of
+  joining the Job, and keeps the priority it inherited.
+- A process a test starts through `atc_testkit.children.start` is declared
+  before it runs.
+- A process that cannot be opened or refuses the call runs as it would
+  otherwise; the run goes on.
+
+No system setting and no other program changes. Where Windows lacks the call
+nothing changes, and where it refuses the call only the priority does; the
+tests run either way. Other systems are unaffected.
 
 ## Private desktop
 

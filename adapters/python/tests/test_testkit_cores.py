@@ -94,3 +94,173 @@ def test_other_systems_make_no_call(monkeypatch: pytest.MonkeyPatch) -> None:
         claimed = cores.claim()
     assert claimed is False
     assert loaded == []
+
+
+TREE = STATE + """
+import json, pathlib, subprocess, sys, time
+if sys.argv[1] == "parent":
+    subprocess.Popen([sys.executable, __file__, "grandchild", sys.argv[2]], creationflags=0x08000000).wait()
+else:
+    deadline = time.monotonic() + 20
+    while state()[1] != [1, 0] and time.monotonic() < deadline:
+        time.sleep(0.05)
+    pathlib.Path(sys.argv[2]).write_text(json.dumps(state()[1]), encoding="utf-8")
+"""
+"""A parent that does not opt out starts a grandchild that reports its own state once opted out, or after 20 s."""
+
+
+@windows
+@pytest.mark.integration
+def test_a_stage_jobs_grandchild_is_opted_out(tmp_path: Path) -> None:
+    from atc_testkit import children, workers
+    script, report = tmp_path / "tree.py", tmp_path / "state.json"
+    script.write_text(TREE, encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script), "parent", str(report)], stdin=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW | 0x4)  # CREATE_SUSPENDED
+    job = workers.StageJob(process)
+    try:
+        assert job.sweeper is not None
+        children._resume(process)
+        assert process.wait(timeout=60) == 0
+        assert json.loads(report.read_text(encoding="utf-8")) == OPTED_OUT
+    finally:
+        job.terminate()
+        job.close()
+    assert job.sweeper is None
+
+
+class FakeKernel:
+    """The four calls a sweep makes, with process handles equal to their process IDs."""
+
+    def __init__(self, listed: list[int], created: dict[int, int], closed: set[int] = frozenset(),
+                 refused: set[int] = frozenset()):
+        self.listed, self.created, self.closed, self.refused = listed, created, set(closed), set(refused)
+        self.opted: list[int] = []
+        self.handles: list[int] = []
+
+    def OpenProcess(self, _access, _inherit, pid):
+        return 0 if pid in self.closed else pid
+
+    def GetProcessTimes(self, handle, created, *_times):
+        created._obj.value = self.created[handle]
+        return 1
+
+    def SetProcessInformation(self, handle, information, state, size):
+        assert information == cores.POWER_THROTTLING and state._obj.ControlMask == 1 and state._obj.StateMask == 0
+        if handle in self.refused:
+            return 0
+        self.opted.append(handle)
+        return 1
+
+    def CloseHandle(self, handle):
+        self.handles.append(handle)
+
+
+@pytest.mark.unit
+def test_a_sweep_opts_out_each_member_once_and_retries_what_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    kernel = FakeKernel([10, 11, 12], {10: 1, 11: 1, 12: 1}, closed={11}, refused={12})
+    monkeypatch.setattr(cores, "members", lambda _kernel, _job: list(kernel.listed))
+    sweeper = cores.Sweeper(99)
+    sweeper.sweep(kernel)
+    assert kernel.opted == [10] and kernel.handles == [10, 12]
+    kernel.closed, kernel.refused = set(), set()
+    sweeper.sweep(kernel)
+    assert kernel.opted == [10, 11, 12]
+    sweeper.sweep(kernel)
+    assert kernel.opted == [10, 11, 12]
+    kernel.created[10] = 2  # the ID now names a new process
+    sweeper.sweep(kernel)
+    assert kernel.opted == [10, 11, 12, 10]
+
+
+@windows
+@pytest.mark.unit
+def test_members_reads_the_jobs_process_ids() -> None:
+    from atc_testkit import children, workers
+    process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], stdin=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW | 0x4)
+    job = workers.StageJob(process)
+    try:
+        assert cores.members(cores._kernel(), job.handle) == [process.pid]
+        children._resume(process)
+    finally:
+        job.terminate()
+        job.close()
+
+
+@windows
+@pytest.mark.unit
+def test_stop_returns_after_the_thread_has_ended_and_twice_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    passes = []
+    monkeypatch.setattr(cores, "_kernel", lambda: object())
+    monkeypatch.setattr(cores.Sweeper, "sweep", lambda self, _kernel: passes.append(1))
+    sweeper = cores.Sweeper(5)
+    sweeper.start()
+    thread = sweeper._thread
+    sweeper.stop()
+    assert thread is not None and not thread.is_alive() and passes
+    sweeper.stop()
+    cores.Sweeper(6).stop()
+
+
+@pytest.mark.unit
+def test_other_systems_start_no_sweeper(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cores, "os", SimpleNamespace(name="posix"))
+    sweeper = cores.Sweeper(5)
+    sweeper.start()
+    assert sweeper._thread is None
+    assert cores.opt_out(5) is False
+
+
+@windows
+@pytest.mark.unit
+def test_a_stage_job_stops_its_sweeper_before_it_closes_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    import ctypes
+    from atc_testkit import workers
+    calls = []
+
+    class Recorder:
+        def __init__(self, handle):
+            calls.append(("sweeper", handle))
+
+        def start(self):
+            calls.append("start")
+
+        def stop(self):
+            calls.append("stop")
+
+    monkeypatch.setattr(workers, "_kill_on_close_job", lambda _handle: 1234)
+    monkeypatch.setattr(workers, "_process_handle", lambda _process: 1)
+    monkeypatch.setattr(workers, "_job_peak", lambda _handle: None)
+    monkeypatch.setattr(workers.cores, "Sweeper", Recorder)
+    monkeypatch.setattr(ctypes.windll.kernel32, "CloseHandle", lambda handle: calls.append(("close", handle)))
+    job = workers.StageJob(object())
+    job.close()
+    assert calls == [("sweeper", 1234), "start", "stop", ("close", 1234)]
+
+
+@windows
+@pytest.mark.unit
+def test_a_childs_opt_out_comes_before_it_resumes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atc_testkit import children
+    order = []
+    resume = children._resume
+    monkeypatch.setattr(cores, "opt_out", lambda handle: order.append(("opt_out", handle)) or True)
+    monkeypatch.setattr(children, "_resume", lambda process: order.append(("resume", int(process._handle)))
+                        or resume(process))
+    process = children.start([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL)
+    process.wait(timeout=60)
+    assert [step for step, _ in order] == ["opt_out", "resume"] and order[0][1] == order[1][1]
+
+
+@windows
+@pytest.mark.integration
+def test_a_child_the_testkit_starts_runs_opted_out(tmp_path: Path) -> None:
+    from atc_testkit import children
+    script = tmp_path / "state.py"
+    script.write_text(STATE + "\nimport json\nprint(json.dumps(state()[1]))\n", encoding="utf-8")
+    # the base interpreter, since a virtual environment's launcher runs the interpreter as its own child
+    process = children.start([sys._base_executable, "-I", str(script)], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, text=True)
+    out, _ = process.communicate(timeout=60)
+    assert json.loads(out) == OPTED_OUT
