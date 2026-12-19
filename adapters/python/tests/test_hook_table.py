@@ -549,13 +549,16 @@ def test_g76_install_deletes_the_cache(workspace, home):
 
 
 class Counter:
+    """Counts the compositions; each runs ``child``, the real composing child while it is None."""
+
     def __init__(self, monkeypatch, child: Path | None = None):
         self.calls = 0
+        self.child = child
         real = hook_state.run_child
 
         def run(workspace, home, atc_home, timeout, *rest):
             self.calls += 1
-            return real(workspace, home, atc_home, timeout, child or hook_state.CHILD)
+            return real(workspace, home, atc_home, timeout, self.child or hook_state.CHILD)
         monkeypatch.setattr(hook_state, "run_child", run)
 
 
@@ -602,12 +605,7 @@ def test_g25_a_busy_lock_denies_without_a_cached_failure(workspace, home):
     assert verdict(workspace, home, "git status") is None
 
 
-SLEEPER = """import json, sys, time
-from pathlib import Path
-request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-Path(request["key_out"]).write_text(json.dumps({"key": {"slept": True}, "sources": None, "env_names": None}))
-time.sleep(60)
-"""
+SLEEPER = "import time\ntime.sleep(60)\n"
 
 SPAWNER = """import json, os, subprocess, sys, time
 from pathlib import Path
@@ -644,13 +642,12 @@ def alive(pid: int) -> bool:
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
-def test_g26_g27_the_deadline_denies_and_the_timeout_is_cached(workspace, home, monkeypatch, tmp_path, harness,
-                                                                capsys):
+def test_g26_the_deadline_denies_and_caches_nothing(workspace, home, monkeypatch, tmp_path, harness, capsys):
     assert install(workspace, home) == 0
     sleeper = tmp_path / "sleeper.py"
     sleeper.write_text(SLEEPER, encoding="utf-8")
     Counter(monkeypatch, sleeper)
-    monkeypatch.setattr(hook_state, "DEADLINE", 10.0)  # the child starts and writes its key within it
+    monkeypatch.setattr(hook_state, "DEADLINE", 3.0)
     monkeypatch.setattr(hook, "STARTED", time.monotonic())
     payload_file = tmp_path / "payload.json"
     payload_file.write_text(json.dumps(payload("git status")), encoding="utf-8")
@@ -662,8 +659,7 @@ def test_g26_g27_the_deadline_denies_and_the_timeout_is_cached(workspace, home, 
     assert time.monotonic() - started < 30
     reason = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["permissionDecisionReason"]
     assert "COMPOSE_TIMEOUT" in reason
-    record = json.loads(paths(workspace, home)["cache"].read_text(encoding="utf-8"))
-    assert record["failure"]["token"] == "COMPOSE_TIMEOUT"
+    assert not paths(workspace, home)["cache"].exists()
 
 
 KEYED_SLEEPER = """import json, sys, time
@@ -674,41 +670,53 @@ request = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 def sleep(*args, **kwargs):
     time.sleep(60)
 ge._git_texts = ge._file_texts = sleep
-ge.compose_result(Path(request["workspace"]), Path(request["home"]), Path(request["atc_home"]),
-                  key_out=Path(request["key_out"]))
+ge.compose_result(Path(request["workspace"]), Path(request["home"]), Path(request["atc_home"]))
+"""
+
+CRASHER = "import sys\nsys.exit(3)\n"
+
+FAILING_GIT = """import subprocess, sys
+sys.path.insert(0, {scripts!r})
+import compose_child
+import hook_state
+real = hook_state.git
+def git(repo, args, *rest, **kwargs):
+    if args[:1] == ["cat-file"]:
+        if {raises!r}:
+            raise subprocess.TimeoutExpired(["git", *args], 30)
+        return subprocess.CompletedProcess(args, 128, b"", b"fatal: cannot lock")
+    return real(repo, args, *rest, **kwargs)
+hook_state.git = git
+sys.exit(compose_child.main(sys.argv[1:]))
 """
 
 
-def test_g27_a_timeout_under_the_current_key_denies_at_once(workspace, home, monkeypatch, tmp_path):
+@pytest.mark.parametrize("child, token, seconds", [
+    (KEYED_SLEEPER, "COMPOSE_TIMEOUT", 10.0),  # the child imports and computes its key within it, then stalls
+    (CRASHER, "COMPOSE_FAILED", 30.0),
+    (FAILING_GIT.replace("{raises!r}", "True"), "MAIN_UNREADABLE", 30.0),
+    (FAILING_GIT.replace("{raises!r}", "False"), "MAIN_UNREADABLE", 30.0),
+], ids=["timeout", "crash", "git-raises", "git-exits"])
+def test_g27_a_transient_failure_under_an_unchanged_key_is_retried(workspace, home, monkeypatch, tmp_path, child,
+                                                                   token, seconds):
+    """The stuck state of 12-19: one slow composition under a new key, then that key unchanged. The failure denies
+    the call it happened in; the next call composes again and the table decides it."""
     assert install(workspace, home) == 0
-    sleeper = tmp_path / "sleeper.py"
-    sleeper.write_text(KEYED_SLEEPER.format(scripts=str(hook_state.SCRIPTS)), encoding="utf-8")
-    counter = Counter(monkeypatch, sleeper)
-    with pytest.raises(hook_state.Failure):
-        table_now(workspace, home, seconds=10.0)  # the child starts, imports and writes its key within it
-    record = json.loads(paths(workspace, home)["cache"].read_text(encoding="utf-8"))
-    assert record["failure"]["token"] == "COMPOSE_TIMEOUT" and record["sources"]
-    started = time.monotonic()
-    with pytest.raises(hook_state.Failure) as raised:
-        table_now(workspace, home, seconds=3.0)
-    assert raised.value.token == "COMPOSE_TIMEOUT" and counter.calls == 1 and time.monotonic() - started < 1
-
-
-def test_g27_a_timeout_before_the_child_wrote_its_key_is_not_cached(workspace, home, monkeypatch, tmp_path):
-    """Its key would be the map's alone, which a fix on a repository's main never changes."""
-    assert install(workspace, home) == 0
-    sleeper = tmp_path / "sleeper.py"
-    sleeper.write_text(SLEEPER.replace('{"key": {"slept": True}, "sources": None, "env_names": None}', "None"),
-                       encoding="utf-8")
-    real = hook_state.run_child
-    counter = Counter(monkeypatch, sleeper)
+    table_now(workspace, home)
+    cache = paths(workspace, home)["cache"]
+    before = cache.read_bytes()
+    commit(workspace.parent / "projects" / "p", {"README.md": "a new main\n"})
+    script = tmp_path / "child.py"
+    script.write_text(child.format(scripts=str(hook_state.SCRIPTS)), encoding="utf-8")
+    counter = Counter(monkeypatch, script)
     for _ in range(2):
         with pytest.raises(hook_state.Failure) as raised:
-            table_now(workspace, home, seconds=2.0)
-        assert raised.value.token == "COMPOSE_TIMEOUT"
-    assert counter.calls == 2 and not paths(workspace, home)["cache"].exists()
-    monkeypatch.setattr(hook_state, "run_child", real)
-    assert verdict(workspace, home, "git status") is None
+            table_now(workspace, home, seconds=seconds)
+        assert raised.value.token == token and not raised.value.cached
+    assert counter.calls == 2 and cache.read_bytes() == before
+    counter.child = None
+    assert verdict(workspace, home, "git status") is None and counter.calls == 3
+    assert json.loads(cache.read_text(encoding="utf-8"))["failure"] is None
 
 
 def test_g75_a_grandchild_holding_a_handle_does_not_hold_the_deadline(workspace, home, tmp_path):

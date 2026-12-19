@@ -50,7 +50,8 @@ class Failure(Exception):
         self.cached = cached
 
     def as_dict(self) -> dict:
-        return {"token": self.token, "detail": self.detail}
+        """Token and detail; `cached: false` too for a failure the next call retries."""
+        return {"token": self.token, "detail": self.detail, **({} if self.cached else {"cached": False})}
 
 
 def deny_reason(failure: Failure) -> str:
@@ -340,15 +341,15 @@ def _kill_tree(process: subprocess.Popen) -> None:
 
 
 def run_child(workspace: Path, home: Path, atc_home: Path, timeout: float, child: Path = CHILD) -> dict:
-    """Compose in a child process within ``timeout`` seconds; its result, else Failure COMPOSE_TIMEOUT (keyed by
-    what the child wrote of its key) or COMPOSE_FAILED. Output goes to files, never pipes, so a grandchild
-    holding a handle cannot hold the wait past the timeout."""
+    """Compose in a child process within ``timeout`` seconds; its result, else Failure COMPOSE_TIMEOUT or
+    COMPOSE_FAILED, which the next call retries: the load of the host or a killed process, not the inputs, can
+    cause either. Output goes to files, never pipes, so a grandchild holding a handle cannot hold the wait past
+    the timeout."""
     with tempfile.TemporaryDirectory(prefix="compose-", dir=_temp_parent(atc_home),
                                      ignore_cleanup_errors=True) as scratch:
-        out, key_out, err = Path(scratch) / "out.json", Path(scratch) / "key.json", Path(scratch) / "err.txt"
-        request = Path(scratch) / "request.json"
+        out, err, request = Path(scratch) / "out.json", Path(scratch) / "err.txt", Path(scratch) / "request.json"
         request.write_text(json.dumps({"workspace": str(workspace), "home": str(home), "atc_home": str(atc_home),
-                                       "out": str(out), "key_out": str(key_out)}), encoding="utf-8")
+                                       "out": str(out)}), encoding="utf-8")
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         options: dict = {"start_new_session": True} if os.name != "nt" else {
             "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
@@ -359,26 +360,14 @@ def run_child(workspace: Path, home: Path, atc_home: Path, timeout: float, child
                 code = process.wait(timeout=max(timeout, 0.1))
             except subprocess.TimeoutExpired:
                 _kill_tree(process)
-                key = _read_or_none(key_out)
-                raise TimedOut(key, f"composing took longer than {timeout:.1f} s") from None
+                raise Failure("COMPOSE_TIMEOUT", f"composing took longer than {timeout:.1f} s",
+                              cached=False) from None
         result = _read_or_none(out)
         if not isinstance(result, dict):
             detail = err.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-1:] if err.exists() else []
-            raise ComposeCrashed(_read_or_none(key_out),
-                                 f"the composing process exited {code} without a result ({' '.join(detail)})")
+            raise Failure("COMPOSE_FAILED", f"the composing process exited {code} without a result "
+                                            f"({' '.join(detail)})", cached=False)
         return result
-
-
-class TimedOut(Failure):
-    def __init__(self, key: object, detail: str):
-        super().__init__("COMPOSE_TIMEOUT", detail)
-        self.key = key
-
-
-class ComposeCrashed(Failure):
-    def __init__(self, key: object, detail: str):
-        super().__init__("COMPOSE_FAILED", detail)
-        self.key = key
 
 
 def _temp_parent(atc_home: Path) -> Path:
@@ -421,14 +410,6 @@ def cache_record(result: dict, table: dict | None = None, retained: dict | None 
             "retained": retained, "failure": failure.as_dict() if failure else None, "atc": result.get("atc")}
 
 
-def _failure_key(partial: object) -> dict | None:
-    """The key a timed-out or crashed composition is cached under: the one the child wrote, with its sources. None
-    when it wrote none: a key of the map alone would hold the failure after a fix on a repository's `main`."""
-    if isinstance(partial, dict) and isinstance(partial.get("key"), dict):
-        return partial
-    return None
-
-
 def table_for(workspace: Path, home: Path, atc_home: Path, until: float, child: Path = CHILD) -> dict:
     """The hook's table for ``workspace``: the cached one under the current key, else composed now and merged
     into the baseline. Raises Failure (docs/ENFORCEMENT.md § PreToolUse hook, Failure)."""
@@ -444,16 +425,12 @@ def table_for(workspace: Path, home: Path, atc_home: Path, until: float, child: 
         if hit is not None:
             return hit
         base = read_baseline(paths["baseline"])
-        try:
-            result = run_child(workspace, home, atc_home, until - time.monotonic() - KILL_MARGIN, child)
-        except (TimedOut, ComposeCrashed) as failure:
-            keyed = _failure_key(failure.key)
-            if keyed is not None:
-                write_json(paths["cache"], cache_record(keyed, failure=failure))
-            raise
+        result = run_child(workspace, home, atc_home, until - time.monotonic() - KILL_MARGIN, child)
         if isinstance(result.get("failure"), dict):
-            failure = Failure(str(result["failure"].get("token")), str(result["failure"].get("detail")))
-            write_json(paths["cache"], cache_record(result, failure=failure))
+            found = result["failure"]
+            failure = Failure(str(found.get("token")), str(found.get("detail")), found.get("cached") is not False)
+            if failure.cached:
+                write_json(paths["cache"], cache_record(result, failure=failure))
             raise failure
         merged, retained = ratchet(base["table"], result["table"])
         if merged != base["table"]:

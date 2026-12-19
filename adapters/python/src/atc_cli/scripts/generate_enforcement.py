@@ -236,10 +236,10 @@ def _git_texts(source: dict, sha: str, home: Path) -> dict[str, str]:
     try:
         check = hook_state.git(repo, ["cat-file", "--batch-check"], home, data=("\n".join(names) + "\n").encode())
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise hook_state.Failure("MAIN_UNREADABLE", f"{where}: git cat-file failed ({exc}).") from None
+        raise hook_state.Failure("MAIN_UNREADABLE", f"{where}: git cat-file failed ({exc}).", cached=False) from None
     if check.returncode:
         raise hook_state.Failure("MAIN_UNREADABLE", f"{where}: git cat-file failed "
-                                 f"({check.stderr.decode('utf-8', 'replace').strip()}).")
+                                 f"({check.stderr.decode('utf-8', 'replace').strip()}).", cached=False)
     wanted: list[tuple[str, str]] = []
     for kind, line in zip(policies.KINDS, check.stdout.decode("utf-8", "replace").splitlines()):
         parts = line.split()
@@ -285,8 +285,8 @@ def _atc_identity() -> dict:
     return {"version": version}
 
 
-def compose_result(workspace: Path, home: Path, atc_home: Path, key_out: Path | None = None,
-                   map_bytes: bytes | None = None, schemas: Path = policies.SCHEMAS) -> dict:
+def compose_result(workspace: Path, home: Path, atc_home: Path, map_bytes: bytes | None = None,
+                   schemas: Path = policies.SCHEMAS) -> dict:
     """Compose the hook's table from the map and each source at the commit its key names: `{key, sources,
     env_names, inputs, table}`, or `{key, ..., failure}` (docs/ENFORCEMENT.md § PreToolUse hook, Table).
     ``map_bytes`` stands for the map's text (`atc add` checks a map before writing it)."""
@@ -309,8 +309,6 @@ def compose_result(workspace: Path, home: Path, atc_home: Path, key_out: Path | 
         public = [_public(source) for source in sources]
         key = hook_state.make_key(workspace, map_hash, public, names, home)
         result.update(key=key, sources=public, env_names=names)
-        if key_out is not None:
-            hook_state.write_json(key_out, {"key": key, "sources": public, "env_names": names})
         loaded, inputs = [], {}
         for source, (_, _, _, value) in zip(sources, key["sources"]):
             if source["kind"] == "git":

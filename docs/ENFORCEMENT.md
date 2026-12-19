@@ -163,7 +163,7 @@ first 16 hex digits `<m>` of the sha256 of the map's absolute path:
 | File | Holds | Written by |
 | --- | --- | --- |
 | `baseline-<m>.json` | the effective table, which only tightens | `atc guard --install` and `--reset`; the hook writes baseline ⊕ fresh |
-| `table-<m>.json` | the key and the effective table, or the failure, of the last composition | the hook |
+| `table-<m>.json` | the key and the effective table, or a failure cached by key (**Failure** below), of the last composition | the hook |
 | `compose-<m>.lock` | a one-byte lock | the hook, `--install`, `--reset` |
 
 The key holds the map's sha256, each Git input's `main` SHA, a workspace
@@ -374,13 +374,17 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 | `POLICY_INVALID` | a policy fails its schema, contradicts itself or uses a YAML alias; names `<label> <repo>@<sha>` | yes |
 | `POLICY_TOO_LARGE` | a policy file over 256 KiB | yes |
 | `MAIN_UNREADABLE` | a repository without a readable `refs/heads/main` | yes |
+| `MAIN_UNREADABLE` | `git cat-file` failing on the commit `main` names | no |
 | `GOVERNANCE_CHECKOUT_UNSET` | the workspace directory is a governance checkout the map does not declare | yes |
-| `COMPOSE_TIMEOUT`, `COMPOSE_FAILED` | composing took past the deadline, or its process exited without a result | yes, once the key names its sources; not before |
+| `COMPOSE_TIMEOUT`, `COMPOSE_FAILED` | composing took past the deadline, or its process exited without a result | no |
 | `COMPOSE_BUSY` | another process held the lock past the deadline | no |
 | `BASELINE_MISSING`, `BASELINE_INVALID` | no baseline, or one that cannot be read; the Owner runs `atc guard --reset` | no |
 | `USAGE` | an entry with both `--workspace` and `--table` | no |
 
-A failure cached by key denies at once until an input changes. Any other
+A failure cached by key follows from the key's inputs alone, so it denies at
+once until an input changes. A failure the load of the host, a killed
+process or a failing `git` can cause is never cached: the next call
+composes again within the deadline and denies again if it fails again. Any other
 error of the engine prints a deny naming the error and `atc doctor`. The
 Claude Code entry also sets
 `"onFailure": "block"` (Claude Code 2.1.295 or later) and `"timeout": 10`,

@@ -15,8 +15,7 @@ def main(argv: list[str]) -> int:
     request = json.loads(Path(argv[0]).read_text(encoding="utf-8"))
     import generate_enforcement as ge
     import hook_state
-    result = ge.compose_result(Path(request["workspace"]), Path(request["home"]), Path(request["atc_home"]),
-                               key_out=Path(request["key_out"]))
+    result = ge.compose_result(Path(request["workspace"]), Path(request["home"]), Path(request["atc_home"]))
     hook_state.write_json(Path(request["out"]), result)
     return 0
 
