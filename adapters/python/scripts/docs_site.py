@@ -1,6 +1,6 @@
 """The docs site: stage the repository's docs, build them with Zensical, check the built site.
 
-docs/development/DOCS_SITE.md; design docs/design/ATC-0060.md. Usage, from the workspace root::
+docs/development/DOCS_SITE.md. Usage, from the workspace root::
 
     python adapters/python/scripts/docs_site.py check            # stage, build and check in a temporary directory
     python adapters/python/scripts/docs_site.py build <output>   # the same, keeping <output>/site for publication
@@ -192,7 +192,7 @@ def shorten(text: str, limit: int) -> str:
 
 
 def duplicate_headings(source: str, text: str) -> None:
-    """Stop when two headings of one document share GitHub's anchor (design § 5.2)."""
+    """Stop when two headings of one document share GitHub's anchor (docs/development/DOCS_SITE.md)."""
     first: dict[str, int] = {}
     for line, slug in heading_anchors(text):
         if slug in first:
@@ -356,7 +356,7 @@ def resolve(site: Path, page: str, link: str, site_url: str) -> tuple[str, str] 
 
 
 def check(site: Path, staged: Mapping[str, str], site_url: str, *, token: str = "", language: str = "en") -> list[str]:
-    """Every problem of the built site (design § 5.2): links, search tags, heading ids, sitemap and robots.txt."""
+    """Every problem of the built site (docs/development/DOCS_SITE.md): links, search tags, heading ids, sitemap and robots.txt."""
     problems: list[str] = []
     pages = read_pages(site)
     for name, page in pages.items():

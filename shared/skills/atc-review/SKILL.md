@@ -108,7 +108,10 @@ same task and record.
   without task records, at the place its `AGENTS.md` or docs layout
   gives), and the release notes at the place the project's `AGENTS.md` or
   docs layout gives; a report alone holds neither, since close-out deletes
-  `~/.atc/reports`.
+  `~/.atc/reports`. A specification, code or a test cites the spec section
+  that states the behaviour, never the design: where the repository's
+  `## Task records` declares `Closed records: removed`, `atc task create`
+  removes the design with the task's record once the task is closed.
 - The Owner's decisions on the design go into the task record's `decisions`.
 - The design step adds no status and no role: the same writer and reviewer
   carry it, with the step report below and the review of

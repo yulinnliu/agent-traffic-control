@@ -1,5 +1,4 @@
-"""Opt-in pytest plugin that records every git child process and every test's phase times
-(docs/design/ATC-0071.md § 1.2, docs/design/ATC-0072.md § 1.1).
+"""Opt-in pytest plugin that records every git child process and every test's phase times.
 
 Load it with `-p tests.measure_git_calls --git-calls-out DIR`; without `-p` nothing here runs. Each xdist worker
 appends JSON lines to `DIR/git-<pid>.jsonl` (one per git process: repository, argv, product call stack, the

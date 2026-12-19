@@ -1,7 +1,5 @@
 """The PreToolUse hook composes its own table from each repository's `main`, keeps a baseline that only tightens,
 and fails closed; `atc guard` installs, checks and resets it (docs/ENFORCEMENT.md § PreToolUse hook).
-
-Each test names the guard of docs/design/ATC-0053.md § 9 it pins (G1-G56, G75-G80).
 """
 
 from __future__ import annotations

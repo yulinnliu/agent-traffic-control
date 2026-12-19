@@ -1,4 +1,4 @@
-"""The manifest, the content repository and the D5 refusal (docs/design/ATC-0049.md § 2.2, § 3, § 4)."""
+"""The manifest, the content repository and the refusal of a revision without one (docs/LAYOUT.md § The manifest)."""
 
 from __future__ import annotations
 

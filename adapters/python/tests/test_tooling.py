@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,6 +10,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
+import yaml
 
 import doctor
 import git_history
@@ -1287,3 +1289,17 @@ def test_sync_check_reads_user_level_copies_from_the_user_home(tmp_path: Path, t
     write(user_home / ".claude/skills/demo-skill/SKILL.md", "# a user-level copy\n")
     found = [p for p in validator.project_problems(root) if "user-level duplicate" in p]
     assert len(found) == 1 and str(user_home) in found[0]
+
+
+@pytest.mark.unit
+def test_the_design_citation_hook() -> None:
+    """The root's no-design-citation hook (docs/TASKS.md § Closed records): a design path outside the designs and
+    the records fails the lint stage."""
+    design = "docs/design/"  # spelled in parts, so the hook reads no whole design path here
+    config = yaml.safe_load((Path(__file__).resolve().parents[3] / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    hook = next(hook for repo in config["repos"] for hook in repo["hooks"] if hook["id"] == "no-design-citation")
+    entry, exclude = re.compile(hook["entry"]), re.compile(hook["exclude"])
+    assert hook["language"] == "pygrep"
+    assert entry.search(design + "ATC-0060.md") and not entry.search(design + "<task ID>.md")
+    assert exclude.match(design + "ATC-0001.md") and exclude.match(".atc/tasks/ATC-0001.yaml")
+    assert not exclude.match("docs/TASKS.md")

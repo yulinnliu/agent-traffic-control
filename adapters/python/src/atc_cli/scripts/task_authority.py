@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -94,12 +95,14 @@ def scan(repo: Path, base: str, reviewed: str) -> Range:
     return Range(paths, [path for path in paths if is_record_file(path)])
 
 
-def check_range(repo: Path, rng: Range, main_tip: str, reviewed: str, may_change: bool) -> None:
+def check_range(repo: Path, rng: Range, main_tip: str, reviewed: str, may_change: bool,
+                finished: Callable[[str], bool] = lambda task_id: False) -> None:
     """`TASK_ID_TAKEN` and `TASK_AUTHORITY_CHANGED` for each record file the range changes.
 
     ``may_change`` holds for a records-only range under the Owner's run, the
     only range that may change a grant on `main` or add a record granting more
-    than `edit` and `commit`.
+    than `edit` and `commit`. Any range may remove the record of a task
+    ``finished`` names `closed` or `abandoned` (docs/TASKS.md § Closed records).
     """
     for path in rng.record_files:
         task_id = Path(path).stem
@@ -113,6 +116,8 @@ def check_range(repo: Path, rng: Range, main_tip: str, reviewed: str, may_change
             continue
         if on_main is not None:
             if new is None:
+                if finished(task_id):
+                    continue
                 raise Stop("TASK_AUTHORITY_CHANGED", f"the range removes or renames {path}, which exists on main")
             if grant_fields(new) != grant_fields(on_main):
                 raise Stop("TASK_AUTHORITY_CHANGED", f"the range changes authority or authority_basis of {path}, "

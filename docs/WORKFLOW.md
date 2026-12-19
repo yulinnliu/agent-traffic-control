@@ -168,6 +168,10 @@ closes a task that will not be integrated and keeps its tip as the tag
 - `PERMISSION_DENIED`: a shell still sits in the worktree; leave it and run
   the same command again.
 
+In a repository that declares `Closed records: removed`, the next
+`atc task create` removes the closed task's record and design from the
+tree (`docs/TASKS.md` § Closed records).
+
 ## 7. The Owner pushes
 
 ```text

@@ -149,7 +149,7 @@ def git_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-# The per-invocation memo of `atc integrate` and `atc test --candidate` (docs/design/ATC-0072.md § 3): each
+# The per-invocation memo of `atc integrate` and `atc test --candidate`: each
 # read-only query runs once until something may have changed its answer.
 OBJECT, REPOSITORY, REF, READ = "object", "repository", "ref", "read"
 _REV_SUFFIX = re.compile(r"(\^\{(commit|tree)\}|\^[0-9]*|~[0-9]*)*")
@@ -224,7 +224,7 @@ def memo():
 
 
 def memo_invalidate() -> None:
-    """Forget the `REF` answers; a change made outside `run_git` calls this (docs/design/ATC-0072.md § 3.1)."""
+    """Forget the `REF` answers; a change made outside `run_git` calls this."""
     current = _MEMO.get()
     if current is not None:
         current.invalidate()

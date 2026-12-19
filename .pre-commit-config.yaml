@@ -73,6 +73,13 @@ repos:
         entry: '[A-Za-z0-9_.-]+/agent-traffic-control\b'
         language: pygrep
         files: ^(AGENTS\.md|shared/governance/CORE\.md|shared/templates/ATC_README\.md)$
+      # A design leaves the tree once its task is closed (docs/TASKS.md § Closed records).
+      - id: no-design-citation
+        name: specs, code and tests cite the spec section, never a task's design
+        entry: 'docs/design/[A-Z][A-Z0-9]{1,7}-[0-9]{4}'
+        language: pygrep
+        types: [text]
+        exclude: ^(docs/design/|\.atc/tasks/)
 
       - id: workspace-contract
         name: this checkout's contract (atc-maintain validate)

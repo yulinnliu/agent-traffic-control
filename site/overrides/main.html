@@ -7,7 +7,7 @@
   {{ super() }}
   {%- endif %}
 {% endblock %}
-{#- Open Graph, Twitter card and the Search Console token (docs/design/ATC-0060.md § 4.4, § 4.5). -#}
+{#- Open Graph, Twitter card and the Search Console token (docs/development/DOCS_SITE.md). -#}
 {% block extrahead %}
   {%- if page.canonical_url %}
   {%- if page.meta and page.meta.title %}{% set title = page.meta.title %}{% else %}{% set title = page.title %}{% endif %}

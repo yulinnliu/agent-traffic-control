@@ -175,12 +175,12 @@ jobs:
           wheel="atc_testkit-$TESTKIT_VERSION-py3-none-any.whl"
           test -f "$dist/$wheel" || { echo "the wheel is not $wheel" >&2; ls "$dist" >&2; exit 1; }
           ( cd "$dist" && sha256sum "$conformance" "$wheel" atc-testkit.json > SHA256SUMS && cat SHA256SUMS )
-      - name: take the release notes committed on main
+      - name: take the release notes of the tagged commit
         shell: bash
         run: |
           set -eu
           notes="$RUNNER_TEMP/release/notes.md"
-          git show "origin/main:docs/releases/$TAG.md" > "$notes" || { echo "no docs/releases/$TAG.md on main" >&2; exit 1; }
+          git show "refs/tags/$TAG:docs/releases/$TAG.md" > "$notes" || { echo "no docs/releases/$TAG.md in $TAG" >&2; exit 1; }
           test -s "$notes" || { echo "docs/releases/$TAG.md is empty" >&2; exit 1; }
           cat "$notes"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -273,7 +273,7 @@ def test_doctor_reports_the_installed_commit_a_development_install_or_neither(ws
     assert check.detail.endswith('uv tool install --force "git+<source>@<tag>#subdirectory=adapters/python"')
 
 
-# Version skew first (docs/WORKFLOW.md § Installing a release; docs/design/ATC-0053.md § 6.1, G62-G74)
+# Version skew first (docs/WORKFLOW.md § Installing a release)
 
 
 def test_g65_an_installed_commit_off_main_is_an_error(ws: Ws) -> None:

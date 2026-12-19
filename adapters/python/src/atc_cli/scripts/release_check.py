@@ -1,5 +1,5 @@
 """`atc-maintain release prepare|check`: a release's version pins, its task list and its notes
-(docs/development/RELEASING.md; design docs/design/ATC-0064.md)."""
+(docs/development/RELEASING.md)."""
 from __future__ import annotations
 
 import argparse
@@ -91,9 +91,11 @@ def last_tag(root: Path) -> tuple[str, tuple[int, int, int]] | None:
 
 
 def tasks_since(root: Path, tag: str) -> list[str]:
-    """The tasks whose record the index adds since ``tag``: a task's record reaches main with its integration."""
-    out = git(root, "diff", "--cached", "--name-only", "--diff-filter=A", tag, "--", TASKS) or ""
-    return sorted(Path(line).stem for line in out.splitlines() if line.endswith(".yaml"))
+    """The tasks whose record a commit since ``tag``, or the index, adds: a task's record reaches main with its
+    integration, and a later commit may remove it (docs/TASKS.md § Closed records)."""
+    logged = git(root, "log", "--format=", "--name-only", "--diff-filter=A", f"{tag}..HEAD", "--", TASKS) or ""
+    staged = git(root, "diff", "--cached", "--name-only", "--diff-filter=A", "HEAD", "--", TASKS) or ""
+    return sorted({Path(line).stem for line in (logged + "\n" + staged).splitlines() if line.endswith(".yaml")})
 
 
 def ledger_tasks(root: Path, tag: str) -> list[str]:
@@ -286,6 +288,9 @@ def prepare(root: Path, atc: str, testkit: str | None, min_atc: str | None) -> i
     notes.write_text(scaffold(atc, new["testkit"], ordered, tagged is None or tagged.group(1) != new["testkit"]),
                      encoding="utf-8", newline="\n")
     print(f"WROTE {NOTES}/v{atc}.md ({len(ordered)} tasks)")
+    for earlier in sorted(path for path in notes.parent.iterdir() if path != notes and path.is_file()):
+        earlier.unlink()
+        print(f"REMOVED {NOTES}/{earlier.name}")
     return cli_conventions.OK
 
 

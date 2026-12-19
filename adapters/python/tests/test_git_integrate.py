@@ -1783,7 +1783,7 @@ def test_no_sha_and_no_pass_review_stops_with_no_pass_review(repo: Path, tmp_pat
     assert close_out.latest_pass_review("ATC-0001", dict(os.environ)) is None
 
 
-# Ledger backfill (design ATC-0057 § 3.2)
+# Ledger backfill (governance GIT_WORKFLOW.md § Integrate)
 
 def ledger_lines(repo: Path) -> list[dict]:
     path = repo / ".git" / "atc" / "integrations.jsonl"
@@ -1873,7 +1873,7 @@ def test_a_backfill_git_failure_still_records_the_runs_own_line(
     assert [r.get("kind") for r in ledger_lines(repo)].count("commits") == 0
 
 
-# The ledger line of an interrupted integration (design ATC-0108)
+# The ledger line of an interrupted integration (governance GIT_WORKFLOW.md § Integrate)
 
 def kill_after_ff(repo: Path, monkeypatch: pytest.MonkeyPatch, branch: str, tip: str) -> list[dict]:
     """Integrate ``branch`` and end the run right after `main` moved; the ledger lines the run left to write."""

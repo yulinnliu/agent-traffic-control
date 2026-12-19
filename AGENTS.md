@@ -31,9 +31,15 @@ Then read `shared/governance/INDEX.md` and `CORE.md` from that exact same revisi
 ## Task records
 
 - Task prefix: ATC
+- Closed records: removed
 
 Records live in `.atc/tasks/`; `docs/TASKS.md` specifies them and `atc task`.
 Tasks here are identified by record (governance `CORE.md` § Task identity).
+The working tree holds the current specification and the records of tasks
+in progress; a closed task's record and design leave it at the next
+`atc task create`, and earlier release notes at `release prepare`
+(`docs/TASKS.md` § Closed records). Specs, code and tests cite the spec
+section that states a behaviour, never a design or a task.
 
 ## Integration verification
 

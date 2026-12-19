@@ -1,4 +1,4 @@
-"""`atc-maintain release prepare|check` (docs/development/RELEASING.md; design docs/design/ATC-0064.md)."""
+"""`atc-maintain release prepare|check` (docs/development/RELEASING.md)."""
 from __future__ import annotations
 
 import json
@@ -303,3 +303,24 @@ def test_check_prints_one_line_per_problem_and_exits_one(repo: Path, capsys: pyt
                                                     "PROBLEMS 1 release check"]
     assert release.main(["check", "--json"], root=repo) == 1
     assert json.loads(capsys.readouterr().out)["problems"] == ["RELEASE_MIN_ATC min_atc 0.9.0 is above atc 0.8.0"]
+
+
+@pytest.mark.integration
+def test_a_record_removed_after_the_tag_still_lists_its_task(repo: Path) -> None:
+    """A later commit removes a closed task's record (docs/TASKS.md § Closed records); the task was still
+    integrated since the tag."""
+    git(repo, "rm", "-q", "--", ".atc/tasks/ATC-0002.yaml")
+    git(repo, "commit", "-q", "-m", "remove the record of a closed task")
+    assert release.tasks_since(repo, "v0.8.0") == ["ATC-0002", "ATC-0003"]
+    release.main(["prepare", "0.9.0"], root=repo)
+    filled(repo, "0.9.0")
+    assert problems(repo) == []
+
+
+@pytest.mark.integration
+def test_prepare_removes_the_notes_of_earlier_versions(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    commit(repo, {"docs/releases/v0.7.0.md": "atc 0.7.0 (atc-testkit 0.14.0)\n"})
+    assert release.main(["prepare", "0.9.0"], root=repo) == 0
+    out = capsys.readouterr().out
+    assert "REMOVED docs/releases/v0.7.0.md" in out and "REMOVED docs/releases/v0.8.0.md" in out
+    assert sorted(path.name for path in (repo / "docs/releases").iterdir()) == ["v0.9.0.md"]

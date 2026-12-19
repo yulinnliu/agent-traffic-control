@@ -29,9 +29,11 @@ import workspace_files
 ROOT = Path(__file__).resolve().parents[5]
 SCHEMA = Path(__file__).resolve().parents[1] / "schemas" / "task.schema.json"  # packaged copy of shared/policies/schemas
 TASKS_DIR = ".atc/tasks"
+DESIGN_DIR = "docs/design"
 MAIN = "main"
 TESTS = ("none", "standard", "strict")
 STATUSES = ("open", "integrated", "closed", "abandoned", "bound", "unknown")
+FINISHED = ("closed", "abandoned")
 TITLE_WIDTH = 60
 REMOTE_URL = re.compile(r"^(?:[a-z][a-z0-9+.-]*://[^/]+/|[^/@:]+@[^/:]+:)(?:.*/)?([^/]+/[^/]+?)(?:\.git)?/?$")
 REPOSITORY_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
@@ -100,6 +102,12 @@ def main_prefix(repo: Path, main: str = MAIN) -> str | None:
     """The prefix `AGENTS.md` on ``main`` of ``repo`` declares, if any."""
     shown = git(repo, "show", f"refs/heads/{main}:AGENTS.md", check=False)
     return task_section.prefix(shown.stdout) or None if shown.returncode == 0 else None
+
+
+def main_removes_closed(repo: Path, main: str = MAIN) -> bool:
+    """Whether `AGENTS.md` on ``main`` of ``repo`` declares `Closed records: removed` (docs/TASKS.md § Closed records)."""
+    shown = git(repo, "show", f"refs/heads/{main}:AGENTS.md", check=False)
+    return shown.returncode == 0 and task_section.removes_closed(shown.stdout)
 
 
 def declaring(ws, task: str | None) -> list:
@@ -247,7 +255,7 @@ def _declares_testkit(path: Path) -> bool:
 
 def taken_numbers(repo: Path, prefix: str) -> set[int]:
     """Numbers ``prefix`` already uses: records and names on every local and remote-tracking branch and tag,
-    the task worktrees, and the integration records."""
+    every record path in main's history, the task worktrees, and the integration records."""
     pattern = re.compile(rf"(?<![A-Z0-9]){re.escape(prefix)}-(\d{{4}})(?!\d)")
     stems: list[str] = []
     refs = git(repo, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags").stdout.split()
@@ -256,6 +264,8 @@ def taken_numbers(repo: Path, prefix: str) -> set[int]:
         if ref.startswith(("refs/heads/", "refs/remotes/", "refs/tags/archive/")):
             listing = git(repo, "ls-tree", "--name-only", ref, f"{TASKS_DIR}/", check=False).stdout
             stems += [Path(line).name.removesuffix(".yaml") for line in listing.splitlines() if line.endswith(".yaml")]
+    history = git(repo, "log", "--format=", "--name-only", f"refs/heads/{MAIN}", "--", f"{TASKS_DIR}/", check=False)
+    stems += [Path(line).name.removesuffix(".yaml") for line in history.stdout.splitlines() if line.endswith(".yaml")]
     stems += worktree_names(repo)
     stems += [r["task"] for r in gp.read_integrations(repo) if isinstance(r.get("task"), str)]
     return {int(m.group(1)) for stem in stems for m in pattern.finditer(stem)}
@@ -400,6 +410,10 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
                       cli_conventions.ERROR if made.code in hw.ENVIRONMENT_CODES else cli_conventions.STOP)
     worktree = Path(made.target)
     try:
+        removed = finished_on_main(repo) if main_removes_closed(repo) else []
+        message = f"chore(tasks): open {task_id}, {title}"
+        if removed:
+            message += f"\n\nRemoves the records of closed tasks: {', '.join(removed)}"
         source, revision = bound_governance(target.name, root, worktree)
         record = {"task_id": task_id, "title": title, **repository_identity(repo), "base_sha": made.evidence["base"],
                   "scope": scope, "tests": level, "governance_source": source, "governance_revision": revision,
@@ -408,7 +422,7 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
                                 "push_main": False, "deploy": False}}
         if decisions:
             record["decisions"] = decisions
-        commit_record(worktree, task_id, dump(record, prefix), f"chore(tasks): open {task_id}, {title}")
+        commit_record(worktree, task_id, dump(record, prefix), message, closed_paths(repo, removed))
     except Refusal:
         discard(repo, worktree, made.evidence["branch"])
         raise
@@ -422,7 +436,20 @@ def discard(repo: Path, worktree: Path, branch: str) -> None:
     git(repo, "branch", "-D", branch, check=False)
 
 
-def commit_record(worktree: Path, task_id: str, text: str, message: str) -> None:
+def closed_paths(repo: Path, task_ids: list[str]) -> list[str]:
+    """The record and, where main tracks it, the design of each of ``task_ids``."""
+    if not task_ids:
+        return []
+    designs = set(git(repo, "ls-tree", "--name-only", f"refs/heads/{MAIN}", f"{DESIGN_DIR}/").stdout.splitlines())
+    paths = []
+    for task_id in task_ids:
+        paths.append(f"{TASKS_DIR}/{task_id}.yaml")
+        if f"{DESIGN_DIR}/{task_id}.md" in designs:
+            paths.append(f"{DESIGN_DIR}/{task_id}.md")
+    return paths
+
+
+def commit_record(worktree: Path, task_id: str, text: str, message: str, remove: list[str] | tuple = ()) -> None:
     path = worktree / TASKS_DIR / f"{task_id}.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -432,7 +459,9 @@ def commit_record(worktree: Path, task_id: str, text: str, message: str) -> None
         raise Refusal("WRITE_FAILED", f"{path}: {exc}", None, cli_conventions.ERROR) from None
     relative = f"{TASKS_DIR}/{task_id}.yaml"
     git(worktree, "add", "--", relative)
-    git(worktree, "commit", "--quiet", "-m", message, "--", relative)
+    if remove:
+        git(worktree, "rm", "--quiet", "--", *remove)
+    git(worktree, "commit", "--quiet", "-m", message, "--", relative, *remove)
 
 
 # update
@@ -571,6 +600,30 @@ def status(repo: Path, task_id: str, main_copy: dict | None, branch: str | None,
     return "unknown"
 
 
+def finished_on_main(repo: Path, only: str | None = None) -> list[str]:
+    """The sorted IDs whose record is on main and whose status is `closed` or `abandoned` (docs/TASKS.md § Closed
+    records); with ``only``, that one ID or none."""
+    branches = local_branches(repo)
+    integrations = gp.read_integrations(repo)
+    found = []
+    for task_id, copies in sorted(ref_copies(repo, branches, tags=True).items()):
+        main_copy = copies.get(MAIN)
+        if main_copy is None or (only is not None and task_id != only):
+            continue
+        own = next((record for ref, record in copies.items() if record.get("branch") == ref), None)
+        branch = (own or main_copy).get("branch")
+        branch = branch if isinstance(branch, str) else None
+        if status(repo, task_id, main_copy, branch, set(branches), f"archive/{task_id}" in copies,
+                  integrations) in FINISHED:
+            found.append(task_id)
+    return found
+
+
+def is_finished(repo: Path, task_id: str) -> bool:
+    """Whether ``task_id``'s record is on main and its status is `closed` or `abandoned`."""
+    return bool(finished_on_main(repo, task_id))
+
+
 def tasks(name: str, repo: Path) -> list[dict]:
     if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{MAIN}", check=False).returncode != 0:
         raise Refusal("NO_MAIN", f"{repo} has no {MAIN} branch", None, cli_conventions.ERROR)
@@ -604,9 +657,10 @@ OVERLAP_SHOWN = 5
 
 
 def changed_files(repo: Path, branch: str) -> set[str]:
-    """The paths ``branch`` changes since its merge base with main, task records left out."""
+    """The paths ``branch`` changes since its merge base with main, task records and designs left out."""
     run = git(repo, "diff", "--name-only", f"refs/heads/{MAIN}...refs/heads/{branch}", check=False)
-    return {path for path in run.stdout.splitlines() if path and not path.startswith(f"{TASKS_DIR}/")}
+    return {path for path in run.stdout.splitlines()
+            if path and not path.startswith((f"{TASKS_DIR}/", f"{DESIGN_DIR}/"))}
 
 
 def overlaps(repos: dict[str, Path], rows: list[dict]) -> list[dict]:

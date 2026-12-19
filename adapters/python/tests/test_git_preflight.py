@@ -199,7 +199,7 @@ def test_every_stop_names_its_next_step(repo: Path) -> None:
     assert lines[1] == "hint: have the owner of the listed paths commit or remove them, then run again"
 
 
-# The per-invocation memo (docs/design/ATC-0072.md § 3)
+# The per-invocation memo
 
 SHA_A = "a" * 40
 SHA_B = "b" * 40

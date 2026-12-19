@@ -351,7 +351,7 @@ def read(data: Path) -> Record | None:
     return record
 
 
-# The edited lines of a mutant (design § 3.1)
+# The edited lines of a mutant (docs/TESTKIT.md § `atc test ID --mutants FILE [--sha SHA] [-- TEST...]`)
 
 def _children(node: ast.AST) -> list[ast.AST]:
     return [child for name in ("body", "orelse", "handlers", "finalbody", "cases")
@@ -428,7 +428,7 @@ def edited_lines(text: str, old: str, new: str) -> tuple[int, int] | int:
     return first + low, first + high
 
 
-# The tests of a mutant (design § 3.2)
+# The tests of a mutant (docs/TESTKIT.md § `atc test ID --mutants FILE [--sha SHA] [-- TEST...]`)
 
 @dataclass
 class Choice:

@@ -49,16 +49,19 @@ Operational description of the tree; governance semantics live under
 - `policies/hard-deny.yaml` — the workspace policy: what no agent on the
   machine may do, composed first into the PreToolUse hook's table
   (`docs/ENFORCEMENT.md` § PreToolUse hook).
-- `.atc/tasks/<task_id>.yaml` — this repository's task records, under the
-  `ATC` prefix its `AGENTS.md` declares (`docs/TASKS.md`). This repository is
+- `.atc/tasks/<task_id>.yaml` — this repository's records of tasks in
+  progress, under the `ATC` prefix its `AGENTS.md` declares
+  (`docs/TASKS.md`). This repository is
   the governance source: it reads `shared/governance/` and binds its own
   `main`, so its `.atc/` holds `tasks/` alone, with no bootloader, lock or
   vendored governance. Validation applies the path rule of a consuming
   repository's `.atc/` to it with no sync-owned file expected.
 - `docs/` — operational documentation; `docs/design/<task_id>.md` — a
-  task's committed design; `docs/releases/v<version>.md` — the notes of the
-  `atc` release `v<version>`, committed in its release commit and used
-  verbatim as its GitHub Release body. What it says to projects lists only
+  task's committed design, in the tree until the task is closed
+  (`docs/TASKS.md` § Closed records); `docs/releases/v<version>.md` — the
+  notes of the `atc` release the tree's version names, committed in its
+  release commit and used verbatim as its GitHub Release body; each earlier
+  version's notes are its GitHub Release body. What it says to projects lists only
   that version's changes and points to `docs/TESTKIT.md` § Upgrading a
   project's testkit for the steps. Before the Owner tags that commit, a
   dispatch of `.github/workflows/validate.yml` on `main` runs at it, and the

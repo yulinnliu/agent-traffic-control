@@ -1,4 +1,4 @@
-# The docs site (docs/design/ATC-0060.md, docs/development/DOCS_SITE.md). adapters/python/scripts/docs_site.py
+# The docs site (docs/development/DOCS_SITE.md). adapters/python/scripts/docs_site.py
 # stages the repository's docs next to a copy of this file and builds them with Zensical; the content lives in the
 # documents themselves, and the publication table in docs_site.py says which ones.
 [project]
@@ -31,7 +31,7 @@ toggle = { icon = "lucide/moon", name = "Switch to light mode" }
 en = "Agent Traffic Control: human-in-the-loop multi-agent coding for Claude Code and Codex"
 "zh-TW" = "Agent Traffic Control：Claude Code 與 Codex 的 human-in-the-loop multi-agent coding"
 
-# GitHub's heading anchors, so a link written for GitHub keeps its target on the site (design § 2.4).
+# GitHub's heading anchors, so a link written for GitHub keeps its target on the site (docs/development/DOCS_SITE.md).
 [project.markdown_extensions.toc]
 permalink = true
 slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }

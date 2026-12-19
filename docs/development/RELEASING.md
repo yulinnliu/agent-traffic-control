@@ -36,7 +36,9 @@ It changes the working tree and commits nothing:
   integrated yet, is one, and so is a task integrated on another host.
 - **Notes.** It writes `docs/releases/v<atc version>.md` with every required
   section, the task list in place and `TODO(release)` where a sentence of
-  judgment goes. It never overwrites notes that exist.
+  judgment goes. It never overwrites notes that exist. It deletes every
+  other file under `docs/releases/`: the tree holds the notes of its own
+  version, and each earlier version's notes are its GitHub Release body.
 
 It refuses a version that is not above the last tag, a `min_atc` above the
 new version and notes that exist, and then writes nothing.
@@ -70,11 +72,12 @@ While the version has no tag, which is from `prepare` until the Owner tags:
 - no `TODO(release)` is left (`RELEASE_PLACEHOLDER`), so the scaffold cannot
   be committed until it is written;
 - `## Tasks` lists, as `- <ID>: …` lines, exactly the tasks whose record
-  `.atc/tasks/<ID>.yaml` the index adds since the last tag
+  `.atc/tasks/<ID>.yaml` a commit since the last tag, or the index, adds
   (`RELEASE_TASK_MISSING`, `RELEASE_TASK_EXTRA`). A task's record reaches
   `main` with its integration, so these are the tasks integrated since the
-  tag, the release task among them. The tree gives the same answer on every
-  host and in CI, which have no ledger.
+  tag, the release task among them, also when a later commit removed the
+  record. Git history gives the same answer on every host and in CI, which
+  have no ledger.
 
 A task integrated after the release task and before the tag fails that check
 until the notes list it: the release task updates its notes, or the task

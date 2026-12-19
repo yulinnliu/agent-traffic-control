@@ -500,3 +500,39 @@ def test_a_check_runs_under_the_owner_run_and_moves_nothing(tasks_repo: Path, ca
     assert captured.out.startswith("CHECK FF ")
     assert 'task="DEMO-0001" authority=owner_words' in captured.out
     assert main_tip(tasks_repo) == before
+
+
+# A range may remove the record of a closed task (docs/TASKS.md § Closed records)
+
+def ledger_line(repo: Path, **line: object) -> None:
+    path = Path(run_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")) / "atc" / "integrations.jsonl"
+    path.parent.mkdir(exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(line) + "\n")
+
+
+def test_a_range_may_remove_the_record_of_a_closed_task(tasks_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    landed = put(tasks_repo, {".atc/tasks/DEMO-0002.yaml": record("DEMO-0002", "t-gone")})
+    ledger_line(tasks_repo, candidate_sha=landed, task="DEMO-0002", records_only=False)
+    assert statuses(tasks_repo)["DEMO-0002"] == "closed"
+    work = on_branch(tasks_repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "work"),
+                                          ".atc/tasks/DEMO-0002.yaml": None, "a.txt": "w\n"})
+    status, data, err = run_json(tasks_repo, capsys, work)
+    assert status == 0, err
+    assert main_tip(tasks_repo) == work
+
+
+def test_a_range_removing_the_record_of_an_open_task_stops(tasks_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A closed task on main answers for itself only: the open task's record stays guarded."""
+    landed = put(tasks_repo, {".atc/tasks/DEMO-0002.yaml": record("DEMO-0002", "t-two"),
+                              ".atc/tasks/DEMO-0003.yaml": record("DEMO-0003", "t-gone")})
+    ledger_line(tasks_repo, candidate_sha=landed, task="DEMO-0003", records_only=False)
+    on_branch(tasks_repo, "t-two", {"two.txt": "2\n"})
+    assert (statuses(tasks_repo)["DEMO-0002"], statuses(tasks_repo)["DEMO-0003"]) == ("open", "closed")
+    before = main_tip(tasks_repo)
+    work = on_branch(tasks_repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "work"),
+                                          ".atc/tasks/DEMO-0002.yaml": None, "a.txt": "w\n"})
+    status, data, _ = run_json(tasks_repo, capsys, work)
+    assert data["refusal"]["reason"] == "TASK_AUTHORITY_CHANGED"
+    assert "removes or renames .atc/tasks/DEMO-0002.yaml" in data["refusal"]["detail"]
+    assert main_tip(tasks_repo) == before

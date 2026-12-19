@@ -1,4 +1,4 @@
-"""The fixture history helper (tests/git_history.py, docs/design/ATC-0071.md § 4.1): one `git fast-import` commits
+"""The fixture history helper (tests/git_history.py): one `git fast-import` commits
 what `add` and `commit` would, and a session copies a built repository instead of rebuilding it."""
 from __future__ import annotations
 

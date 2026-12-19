@@ -26,14 +26,14 @@ dev = [
     "hatchling==1.27.0",
     "setuptools>=68",
 ]
-# The lint stage's tools (docs/design/ATC-0058.md § 3), run through pre-commit's local hooks.
+# The lint stage's tools (docs/TESTKIT.md § Lint stage), run through pre-commit's local hooks.
 lint = [
     "ast-grep-cli==0.51.3",
     "import-linter==2.16",
     "pre-commit==4.7.0",
     "ruff==0.17.5",
 ]
-# The docs site's generator (docs/design/ATC-0060.md § 2); the lint stage builds the site with it.
+# The docs site's generator (docs/development/DOCS_SITE.md); the lint stage builds the site with it.
 site = [
     "zensical>=0.1.1",
 ]
@@ -83,7 +83,7 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 testpaths = ["tests"]
 addopts = "-p no:cacheprovider"
 
-# The lint stage's Python rules (docs/design/ATC-0058.md § 3.2). The selection is named, so a ruff upgrade
+# The lint stage's Python rules (docs/TESTKIT.md § Lint stage). The selection is named, so a ruff upgrade
 # changes no rule.
 [tool.ruff]
 extend = "../../shared/lint/ruff.toml"

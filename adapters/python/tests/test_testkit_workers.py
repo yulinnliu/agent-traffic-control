@@ -666,7 +666,7 @@ def test_a_flag_above_the_pool_runs_the_pool_size_and_names_it(tmp_path: Path, p
     assert stages.Workers(8, stages.SOURCE_FLAG).granted(workers.Grant(8)).line() == "workers: 8 (flag)"
 
 
-# Calibration and visibility (ATC-0023)
+# Calibration and visibility
 
 @pytest.mark.unit
 def test_a_project_record_beats_the_default_and_a_declaration_beats_the_record(tmp_path: Path,

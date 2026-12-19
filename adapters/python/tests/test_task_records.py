@@ -15,6 +15,7 @@ import yaml
 import git_history
 import task_command
 import task_records
+import task_section
 
 pytestmark = pytest.mark.integration
 
@@ -486,3 +487,121 @@ def test_list_shows_the_files_two_open_tasks_both_change(ws: Workspace, capsys: 
     assert "OVERLAP DEMO-0001 DEMO-0002: 7 files: src/0.py, src/1.py, src/2.py, src/3.py, src/4.py (+2)" in overlaps_lines
     status, out, _ = ws.cli(capsys, "list", "--project", PROJECT, "--json", cwd=ws.root)
     assert {"project": PROJECT, "tasks": ["DEMO-0001", "DEMO-0002"], "files": sorted(shared)} in json.loads(out)["overlaps"]
+
+
+# Closed records leave the tree (docs/TASKS.md § Closed records)
+
+DESIGN = "docs/design/"  # spelled in parts, so the no-design-citation hook reads no whole design path here
+
+
+def declaring(prefix: str) -> str:
+    return agents(prefix).replace("\n\nProse after", "\n- Closed records: removed\n\nProse after")
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("## Task records\n\n- Task prefix: DEMO\n- Closed records: removed\n", True),
+    ("## Task records\n\nClosed records: removed\n", True),
+    ("## Task records\n\n- Task prefix: DEMO\n\n## Other\n\n- Closed records: removed\n", False),
+    ("## Task records\n\n- Closed records: kept\n", False),
+    ("# AGENTS.md\n", False),
+])
+def test_removes_closed_reads_the_line_inside_the_section(text: str, expected: bool) -> None:
+    assert task_section.removes_closed(text) is expected
+
+
+def finished_tasks_on_main(ws: Workspace, agents_text: str) -> None:
+    """DEMO-0001 `closed` and DEMO-0002 `abandoned`, each with its record and design on main."""
+    on_main = commit(ws.repo, {"AGENTS.md": agents_text,
+                               ".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "t-closed"),
+                               DESIGN + "DEMO-0001.md": "design\n",
+                               ".atc/tasks/DEMO-0002.yaml": record("DEMO-0002", "t-abandoned"),
+                               DESIGN + "DEMO-0002.md": "design\n"})
+    ws.integrate(ws.repo, candidate_sha=on_main, task="DEMO-0001")
+    run_git(ws.repo, "tag", "archive/DEMO-0002", "main")
+
+
+def test_create_removes_the_records_and_designs_of_closed_and_abandoned_tasks(
+        ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    finished_tasks_on_main(ws, declaring("DEMO"))
+    assert ws.listing(capsys)["DEMO-0001"]["status"] == "closed"
+    assert ws.listing(capsys)["DEMO-0002"]["status"] == "abandoned"
+    status, out, err = ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)
+    assert status == 0 and out.startswith("CREATED DEMO-0003 "), err
+    worktree = created(ws, task="DEMO-0003")
+    gone = [".atc/tasks/DEMO-0001.yaml", DESIGN + "DEMO-0001.md", ".atc/tasks/DEMO-0002.yaml", DESIGN + "DEMO-0002.md"]
+    assert not any((worktree / path).exists() for path in gone)
+    assert run_git(worktree, "status", "--porcelain", "--", TASKS_DIR, DESIGN) == "", "the removals are committed"
+    changes = run_git(worktree, "show", "--name-status", "--format=%B", "HEAD")
+    assert "Removes the records of closed tasks: DEMO-0001, DEMO-0002" in changes
+    assert all(f"D\t{path}" in changes for path in gone) and "A\t.atc/tasks/DEMO-0003.yaml" in changes
+    assert run_git(ws.repo, "rev-list", "--count", "main..HEAD") == "0", "main itself is untouched"
+
+
+def test_create_removes_a_record_without_a_design_and_skips_an_abandoned_task_off_main(
+        ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    """A closed task with no design loses its record alone; an abandoned task whose record only its archive tag
+    holds has nothing on main to remove."""
+    on_main = commit(ws.repo, {"AGENTS.md": declaring("DEMO"), ".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "t-closed")})
+    ws.integrate(ws.repo, candidate_sha=on_main, task="DEMO-0001")
+    abandoned = ws.worktree(ws.repo, "claude+abandoned", "t-abandoned")
+    commit(abandoned, {".atc/tasks/DEMO-0002.yaml": record("DEMO-0002", "t-abandoned")})
+    run_git(ws.repo, "tag", "archive/DEMO-0002", "t-abandoned")
+    run_git(ws.repo, "worktree", "remove", "--force", "--force", str(abandoned))
+    run_git(ws.repo, "branch", "-D", "t-abandoned")
+    rows = ws.listing(capsys)
+    assert (rows["DEMO-0001"]["status"], rows["DEMO-0002"]["status"]) == ("closed", "abandoned")
+    status, out, err = ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)
+    assert status == 0 and out.startswith("CREATED DEMO-0003 "), err
+    worktree = created(ws, task="DEMO-0003")
+    assert not (worktree / ".atc/tasks/DEMO-0001.yaml").exists()
+    body = run_git(worktree, "log", "-1", "--format=%B")
+    assert "Removes the records of closed tasks: DEMO-0001" in body and "DEMO-0002" not in body
+
+
+def test_create_removes_nothing_without_the_declaration(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    finished_tasks_on_main(ws, agents("DEMO"))
+    assert ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)[0] == 0
+    worktree = created(ws, task="DEMO-0003")
+    assert (worktree / ".atc/tasks/DEMO-0001.yaml").is_file() and (worktree / DESIGN / "DEMO-0002.md").is_file()
+    assert "Removes the records" not in run_git(worktree, "log", "-1", "--format=%B")
+
+
+def test_create_keeps_open_integrated_bound_and_unknown_tasks(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    kept = {".atc/tasks/DEMO-0003.yaml": record("DEMO-0003", "t-integrated"),
+            ".atc/tasks/DEMO-0004.yaml": record("DEMO-0004", "t-bound"),
+            ".atc/tasks/DEMO-0005.yaml": record("DEMO-0005", "t-unknown"),
+            ".atc/tasks/DEMO-0006.yaml": record("DEMO-0006", "t-open")}
+    designs = {DESIGN + f"DEMO-000{n}.md": "design\n" for n in (3, 4, 5, 6)}
+    bound_at = commit(ws.repo, {"AGENTS.md": declaring("DEMO"), **kept, **designs})
+    ws.integrate(ws.repo, candidate_sha=bound_at, task="DEMO-0004", records_only=True, main_before=PINNED)
+    integrated = ws.worktree(ws.repo, "claude+integrated", "t-integrated")
+    done = commit(integrated, {"work.txt": "done\n"})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "t-integrated")
+    ws.integrate(ws.repo, candidate_sha=done, task="DEMO-0003")
+    opened = ws.worktree(ws.repo, "claude+open", "t-open")
+    commit(opened, {"open.txt": "open\n"})
+    rows = ws.listing(capsys)
+    assert {task_id: rows[task_id]["status"] for task_id in ("DEMO-0003", "DEMO-0004", "DEMO-0005", "DEMO-0006")} == {
+        "DEMO-0003": "integrated", "DEMO-0004": "bound", "DEMO-0005": "unknown", "DEMO-0006": "open"}
+    status, out, err = ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)
+    assert status == 0, err
+    worktree = created(ws, task="DEMO-0007")
+    assert all((worktree / path).is_file() for path in [*kept, *designs])
+    assert "Removes the records" not in run_git(worktree, "log", "-1", "--format=%B")
+
+
+def test_taken_numbers_count_a_record_main_removed(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    commit(ws.repo, {".atc/tasks/DEMO-0007.yaml": record("DEMO-0007", "gone")})
+    run_git(ws.repo, "rm", "-q", "--", ".atc/tasks/DEMO-0007.yaml")
+    run_git(ws.repo, "commit", "-q", "-m", "remove")
+    assert ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)[1].startswith("CREATED DEMO-0008 ")
+
+
+def test_overlaps_leave_designs_out(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    commit(ws.repo, {DESIGN + "DEMO-0001.md": "design\n"})
+    for task_id, branch in (("DEMO-0002", "t-two"), ("DEMO-0003", "t-three")):
+        topic = ws.worktree(ws.repo, f"claude+{branch}", branch)
+        run_git(topic, "rm", "-q", "--", DESIGN + "DEMO-0001.md")
+        commit(topic, {f".atc/tasks/{task_id}.yaml": record(task_id, branch)})
+    status, out, _ = ws.cli(capsys, "list", "--project", PROJECT, cwd=ws.root)
+    assert status == 0 and "OVERLAP" not in out

@@ -1,5 +1,5 @@
 """`atc doctor`'s `atc environment` line: the processes that keep `uv tool install` from replacing atc's environment
-(docs/WORKFLOW.md § Installing a release; design docs/design/ATC-0064.md § 4)."""
+(docs/WORKFLOW.md § Installing a release)."""
 from __future__ import annotations
 
 import os

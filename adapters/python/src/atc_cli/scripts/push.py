@@ -124,7 +124,7 @@ def gate(repo: Path, sha: str, remote_sha: str | None, steps: cli_conventions.St
     """Run the repository's pre-push hook for pushing ``sha`` over ``remote_sha`` before git connects to the remote,
     with the arguments and stdin git push gives it (githooks(5) § pre-push), its output streamed to stderr. Git runs
     the hook after it has connected, and a remote that drops the idle connection while a long gate runs fails the
-    push (docs/design/ATC-0063.md § 8)."""
+    push."""
     steps.begin("gate", gp.short(sha))
     url = gp.git(repo, "remote", "get-url", "--push", gp.REMOTE).stdout.strip()
     line = f"refs/heads/main {sha} refs/heads/main {remote_sha or '0' * len(sha)}\n"

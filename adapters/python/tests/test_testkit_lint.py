@@ -90,7 +90,7 @@ def test_a_working_tree_is_linted_whole_with_its_untracked_files_and_its_own_ind
 
 @pytest.mark.integration
 def test_a_rule_change_alone_fails_on_a_file_the_change_did_not_touch(tmp_path: Path) -> None:
-    """The gap of docs/design/ATC-0070.md § 1.2: a commit that changes only the rules still checks every file."""
+    """A commit that changes only the rules still checks every file."""
     tree, place = committed(tmp_path, {".pre-commit-config.yaml": "repos: []\n", "old.txt": "a FORBIDDEN word\n"})
     (tree / lint.CONFIG).write_text(CONFIG, encoding="utf-8")
     git(tree, tmp_path, "commit", "-q", "-am", "the rule")

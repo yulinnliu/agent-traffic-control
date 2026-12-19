@@ -1,5 +1,4 @@
-"""One `atc integrate` asks git each question once, and its drift checks still read git (docs/design/ATC-0072.md
-§ 3, § 5)."""
+"""One `atc integrate` asks git each question once, and its drift checks still read git."""
 from __future__ import annotations
 
 import json

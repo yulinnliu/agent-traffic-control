@@ -187,7 +187,7 @@ def test_check_with_names_or_all_lists_and_never_pushes(ws: Path, argv: list[str
     assert origin_main(ws) == base
 
 
-# Progress and the streamed push (ATC-0061)
+# Progress and the streamed push (docs/WORKFLOW.md § 7. The Owner pushes)
 
 def integrated_main(ws: Path) -> str:
     """origin/main at a base and main one recorded integration ahead; the integration's SHA."""
@@ -351,7 +351,7 @@ def test_git_output_reaches_the_terminal_while_git_still_runs(ws: Path, tmp_path
     assert code == 0 and "gate: released" in out.getvalue() and output == out.getvalue()
 
 
-# A main reset below a recorded candidate (design ATC-0057)
+# A main reset below a recorded candidate
 
 MISSING = "f" * 40  # a well-formed commit ID no repository here holds
 

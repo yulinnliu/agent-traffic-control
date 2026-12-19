@@ -1,8 +1,8 @@
 """A test repository's history in one `git fast-import`, and a session's built repositories copied instead of rebuilt.
 
 Each git process costs about 30 ms on Windows, and building history one `add` and `commit` at a time was the largest
-share of the suite's time (docs/design/ATC-0071.md § 2.3, § 4.1). A built repository is copied only once no git
-process writes into it, and neither it nor a copy runs auto maintenance (docs/design/ATC-0093.md).
+share of the suite's time. A built repository is copied only once no git
+process writes into it, and neither it nor a copy runs auto maintenance.
 """
 from __future__ import annotations
 
@@ -127,7 +127,7 @@ def _pause() -> None:
 
 def settle(root: Path) -> None:
     """Each git directory under ``root`` with auto maintenance off, after any detached `git maintenance run --auto`
-    a build's command started has released ``objects/maintenance.lock`` (docs/design/ATC-0093.md § 1, § 2)."""
+    a build's command started has released ``objects/maintenance.lock``."""
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
     for gitdir in git_directories(root):
         subprocess.run(["git", "config", "--file", str(gitdir / "config"), "maintenance.auto", "false"],

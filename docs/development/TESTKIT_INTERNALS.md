@@ -75,7 +75,7 @@ The recorder behind the mutant baseline's line records
 `SetProcessInformation(ProcessPowerThrottling)` and is not inherited, so
 each pytest process makes it. A virtual environment's `python.exe` starts
 the interpreter as its child, so a declaration set on the launcher's handle
-would not reach it. The measurement is `docs/design/ATC-0112.md`.
+would not reach it.
 
 ## Host worker pool
 

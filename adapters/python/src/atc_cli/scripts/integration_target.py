@@ -249,7 +249,8 @@ def resolve_binding(
                                    f"{args.task} to the range")
     else:
         tasks = [] if args.task is None else [args.task]
-    ta.check_range(repo, rng, main_tip, reviewed, may_change=rng.records_only)
+    ta.check_range(repo, rng, main_tip, reviewed, may_change=rng.records_only,
+                   finished=lambda task_id: task_records.is_finished(repo, task_id))
     if args.task is None or getattr(args, "verify_only", False):  # `atc test --candidate` checks no authority
         return Binding(tasks, dict(NOT_CHECKED), rng.records_only)
     return Binding(tasks, words, rng.records_only)

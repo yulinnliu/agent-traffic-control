@@ -1,4 +1,4 @@
-"""docs/development/DOCS_SITE.md: staging, the Zensical build and the built site's check (design docs/design/ATC-0060.md)."""
+"""docs/development/DOCS_SITE.md: staging, the Zensical build and the built site's check."""
 from __future__ import annotations
 
 import importlib.util
@@ -67,7 +67,7 @@ def test_a_site_path_is_the_source_lower_cased_with_dashes_and_readmes_as_indexe
 @pytest.mark.unit
 def test_the_publication_table_leaves_design_docs_records_and_governance_out():
     tracked = ["README.md", "README.zh-TW.md", "SCOPE.md", "GLOSSARY.md", "AGENTS.md", "LICENSE",
-               "docs/WORKFLOW.md", "docs/design/ATC-0060.md", "docs/development/RELEASING.md",
+               "docs/WORKFLOW.md", "docs/design/X.md", "docs/development/RELEASING.md",
                "docs/releases/v1.0.0.md", "docs/assets/a.png",
                ".atc/tasks/ATC-0060.yaml", "shared/governance/CORE.md", "adapters/python/README.md"]
     assert docs_site.published(tracked) == {
@@ -319,7 +319,7 @@ def test_the_pages_workflow_and_the_docs_site_hook_watch_the_same_paths():
     hooks = yaml.safe_load((CHECKOUT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     files = next(hook["files"] for repo in hooks["repos"] for hook in repo["hooks"] if hook["id"] == "docs-site")
     probes = ["README.md", "README.zh-TW.md", "SCOPE.md", "GLOSSARY.md", "docs/WORKFLOW.md",
-              "docs/design/ATC-0060.md", "docs/assets/atc-banner.png", "site/zensical.toml",
+              "docs/design/X.md", "docs/assets/atc-banner.png", "site/zensical.toml",
               "site/overrides/main.html", "adapters/python/scripts/docs_site.py",
               "adapters/python/atc-testkit/src/atc_testkit/docs.py", "adapters/python/pyproject.toml",
               "adapters/python/uv.lock", ".github/workflows/pages.yml", "AGENTS.md", "CLAUDE.md", "LICENSE",

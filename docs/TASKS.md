@@ -20,7 +20,8 @@ A repository's `AGENTS.md` declares its records in a section of its own:
 
 The prefix is 2 to 8 characters, an uppercase letter followed by uppercase
 letters or digits, unique across the workspace map and the workspace root.
-The section may carry prose after the line; tools read only the line.
+The section may carry prose after its lines; tools read only the prefix line and the line of
+§ Closed records.
 
 ## Record
 
@@ -81,7 +82,8 @@ that run is the authority: the integration records the quote
   `main`, never from the reviewed commit, and refuses a range that changes
   either field of a record that exists on `main`. Only a range that changes
   nothing but files under `.atc/tasks/`, integrated by the Owner, changes
-  them.
+  them. A range may remove the record of a task whose status is `closed` or
+  `abandoned` in this clone (§ Closed records).
 - A task not bound on `main` is integrated by the Owner's run each time; its
   record lands on `main` with its work. A range that mixes other changes with
   a new record refuses that record unless its `authority` grants `edit` and
@@ -135,6 +137,9 @@ no store or writer of its own exists; authority enters `main` only through
 | `bound` | the record is on `main`, it has at least one integration and every one is records-only |
 | `unknown` | none of the above, such as a task integrated on another machine |
 
+A task whose record left the tree (§ Closed records) is not listed;
+`integrations.jsonl` and Git history keep it.
+
 Rows are tried in order; a multi-step task reads `open` while a later step
 has commits off `main` and `integrated` between steps.
 
@@ -145,12 +150,32 @@ assigns work itself.
 
 | Command | Does |
 | --- | --- |
-| `atc task create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE] [--project P] [--json]` | opens a task in one step: the worktree `<project worktrees>/<harness>+<ID>`, the branch `<harness>+<ID>`, the worktree's lock reason `<harness>:<ID>` and the record `.atc/tasks/<ID>.yaml` (`task_id`, `title`, `repository`, `base_sha`, `scope`, `tests`, `governance_source`, `governance_revision`, `branch`, `authority`, `decisions`), in one commit `chore(tasks): open <ID>, <title>`. The harness comes from the environment (`CLAUDECODE` is `claude`, `CODEX_*` is `codex`, `DSH_*` is `dsh`), else `STOP HARNESS_UNKNOWN`. `--file` is Markdown: `# title`, `## Scope`, `## Decisions` as a list, `## Tests` as the level. The ID is one past the highest on `main`, every local and remote-tracking branch, the tags and `integrations.jsonl`, so a number is never reused on this machine. `authority` has `edit` and `commit` true, the rest false. Refuses with `STOP` (exit 1) in a checkout on `main` and in the workspace root's canonical checkout |
+| `atc task create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE] [--project P] [--json]` | opens a task in one step: the worktree `<project worktrees>/<harness>+<ID>`, the branch `<harness>+<ID>`, the worktree's lock reason `<harness>:<ID>` and the record `.atc/tasks/<ID>.yaml` (`task_id`, `title`, `repository`, `base_sha`, `scope`, `tests`, `governance_source`, `governance_revision`, `branch`, `authority`, `decisions`), in one commit `chore(tasks): open <ID>, <title>`. The harness comes from the environment (`CLAUDECODE` is `claude`, `CODEX_*` is `codex`, `DSH_*` is `dsh`), else `STOP HARNESS_UNKNOWN`. `--file` is Markdown: `# title`, `## Scope`, `## Decisions` as a list, `## Tests` as the level. The ID is one past the highest on `main` and in its history, every local and remote-tracking branch, the tags and `integrations.jsonl`, so a number is never reused on this machine. `authority` has `edit` and `commit` true, the rest false. Refuses with `STOP` (exit 1) in a checkout on `main` and in the workspace root's canonical checkout. In a repository that declares `Closed records: removed` the same commit removes the records and designs of closed tasks (§ Closed records) |
 | `atc task update ID [--title T] [--decision TEXT]... [--scope S] [--tests L] [--file F] [--json]` | changes the record in one commit; `--decision` appends a line to `decisions` |
-| `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root; `--json` puts the rows under `tasks` |
+| `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root; `--json` puts the rows under `tasks` |
 | `atc task resume ID [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NOT_FOUND` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
 | `atc task close ID [--check] [--abandon] [-v] [--json]` | § Close-out |
 | `atc-maintain task check [DIR]` | checks the records in the working tree of `DIR` (default: the working directory's repository) |
+
+## Closed records
+
+A repository whose `## Task records` section also holds the line
+
+```markdown
+- Closed records: removed
+```
+
+keeps in its working tree the current specification and the records of
+tasks in progress. `atc task create` there removes, in the opening commit
+of the new topic, the record `.atc/tasks/<ID>.yaml` and the design
+`docs/design/<ID>.md` of every task whose record is on `main` and whose
+status is `closed` or `abandoned`; the commit's body names them. A task
+`integrated` between steps, `bound` or `unknown` keeps its files. Git
+history keeps every removed file.
+
+A specification, code, a test or a skill cites the spec section that states
+a behaviour, never a design or a task record: the design leaves the tree
+with its task.
 
 ## Close-out
 

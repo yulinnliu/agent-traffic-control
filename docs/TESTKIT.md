@@ -55,7 +55,8 @@ point here.
    vendors (§ Adoption), so it needs no upgrade first.
 2. **Collect the deltas.** Read the `atc-testkit` table and § Breaking of
    every release note from the vendored version to the target one
-   (`docs/releases/`): keys removed from `[tool.atc-testkit]`, removed
+   (each version's GitHub Release,
+   <https://github.com/yulinnliu/agent-traffic-control/releases>): keys removed from `[tool.atc-testkit]`, removed
    tokens and API names, and new requirements.
 3. **Vendor the wheel**, in a task of the project. In a worktree of the
    target release's tag (the workspace checkout stays on `main`), build the

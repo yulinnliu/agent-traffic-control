@@ -2,8 +2,7 @@
 
 How a maintainer builds and publishes the project site
 <https://yulinnliu.github.io/agent-traffic-control/>. It is built from the
-repository's own documents, each read from its one place
-(design `docs/design/ATC-0060.md`):
+repository's own documents, each read from its one place:
 
 ```text
 python adapters/python/scripts/docs_site.py check

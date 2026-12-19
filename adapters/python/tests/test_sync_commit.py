@@ -281,7 +281,7 @@ def test_revision_takes_a_full_sha_and_root_takes_neither_revision_nor_project(t
 
 
 def test_the_v0_4_0_release_tree_has_no_manifest_so_it_is_not_a_sync_target(tmp_path: Path) -> None:
-    """D5 (docs/design/ATC-0049.md § 4): a revision before the manifest is refused, never rendered."""
+    """A revision before the manifest is refused, never rendered (docs/LAYOUT.md § The manifest)."""
     import manifest
     import validate_workspace as validator
     source = sync_project.ROOT
