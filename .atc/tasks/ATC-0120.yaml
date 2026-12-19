@@ -16,3 +16,4 @@ authority:
   deploy: false
 decisions:
 - 'The Owner, 2026-12-19: 「開 task 查」 (open a task to find the cause of the hang).'
+- 'The Owner, 2026-12-20: 「併入 ATC-0120」 (fold into ATC-0120): docs/development/RELEASING.md § PyPI, once states that PyPI refuses a second pending trusted publisher with the same owner, repository, workflow and environment for another project name, so the first release adds the pending publisher for atc-testkit, approves publish-testkit, then adds the one for agent-traffic-control and approves publish-atc. Documentation only.'
