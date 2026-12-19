@@ -27,3 +27,4 @@ decisions:
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D7 no governance change'
 - 'Owner 12-19: 「全部照建議」 on design § Decisions: D8 tests level strict'
 - 'Owner 12-19: 「兩個都開始」 — implementation (design § 9 step 2) starts after the design PASS at 26c57ae'
+- 'Owner 12-19: 「同意移除」 to the coordinator''s question "Do you approve ATC-0117 step 3, removing those 116 task records from the working tree?" — design § 9 step 3 removes the 115 closed root records and ATC-0001''s'
