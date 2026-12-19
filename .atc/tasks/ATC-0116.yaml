@@ -3,7 +3,7 @@ title: 'Reach: external contribution flow, plugin packaging and PyPI publication
 repository: yulinnliu/agent-traffic-control
 base_sha: 2be685d5a51b4b48eabf8bb8b1311026010037e9
 scope: 'Design first (`docs/design/<ID>.md`), then implement what the Owner approves, in this task: - The external contribution flow: how an outside contributor''s change enters ATC under its governance (task records, review, Owner-run integration), and what governance change that needs, if any (through `GOVERNANCE_CHANGES.md`); then CONTRIBUTING, issue and PR templates, labels and Discussions. - Plugin packaging of the shared skills that work without `atc` (prior art: rederive ships one repo three ways, `npx skills add owner/repo`, a Claude Code plugin marketplace in the repo, a manual copy; herdr ships `skills/herdr` in its repo). - PyPI publication of `atc` and `atc-testkit` under the distribution name `agent-traffic-control` (free on 11-14; PyPI `atc` is taken; the command stays `atc`). Out of scope: outreach (Owner-led, signals defined first). Publishing to PyPI, creating labels or Discussions on GitHub, and any push are the Owner''s actions.'
-tests: standard
+tests: strict
 governance_source: yulinnliu/agent-traffic-control
 governance_revision: 2be685d5a51b4b48eabf8bb8b1311026010037e9
 branch: claude+ATC-0116
@@ -16,3 +16,11 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-19: 「開 P8 任務，設計用 Fable」 — the design step runs on Fable.'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D1 an outside change is taken into an ATC task; no governance change'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D2 a pull request needs an issue labelled accepted, except a documentation fix'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D3 validate.yml runs on pull requests, read-only, a fork''s run waits for the Owner''s approval'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D4 labels accepted, needs-info, out-of-scope; Discussions on; private vulnerability reporting on'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D5 marketplace agent-traffic-control, plugin hami-skills, skill names unchanged'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D6 two distributions uploaded by publish.yml through Trusted Publishing, each upload waiting for the Owner''s approval of the pypi environment'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D7 a PyPI install is a release whose version names its tag; tests level strict'
+- 'Owner 12-19: 「全部照建議」 on design § Decisions: D8 the task ends with the release: atc 0.17.0 and atc-testkit 0.23.0'
