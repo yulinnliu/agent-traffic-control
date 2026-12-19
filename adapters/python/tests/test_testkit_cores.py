@@ -1,10 +1,12 @@
 """docs/TESTKIT.md § Processor use."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -80,7 +82,7 @@ def test_a_missing_call_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None
     lowered = []
     kernel = SimpleNamespace(GetCurrentProcess=lambda: -1, GetPriorityClass=lambda _process: cores.NORMAL,
                              SetPriorityClass=lambda *call: lowered.append(call))
-    monkeypatch.setattr(cores.ctypes, "WinDLL", lambda _name: kernel)
+    monkeypatch.setattr(cores.ctypes, "WinDLL", lambda _name, **_options: kernel)
     assert cores.claim() is False
     assert lowered == []
 
@@ -130,23 +132,34 @@ def test_a_stage_jobs_grandchild_is_opted_out(tmp_path: Path) -> None:
 
 
 class FakeKernel:
-    """The four calls a sweep makes, with process handles equal to their process IDs."""
+    """The calls a sweep makes, with process handles equal to their process IDs."""
 
     def __init__(self, listed: list[int], created: dict[int, int], closed: set[int] = frozenset(),
-                 refused: set[int] = frozenset()):
+                 refused: set[int] = frozenset(), untimed: set[int] = frozenset()):
         self.listed, self.created, self.closed, self.refused = listed, created, set(closed), set(refused)
+        self.untimed = set(untimed)
         self.opted: list[int] = []
         self.handles: list[int] = []
+
+    def QueryInformationJobObject(self, _job, information, listing, size, _returned):
+        assert information == cores.PROCESS_ID_LIST and size == ctypes.sizeof(listing)
+        listing[0] = (len(self.listed) << 32) | len(self.listed)
+        for slot, pid in enumerate(self.listed[:len(listing) - 1], 1):
+            listing[slot] = pid
+        return 1
 
     def OpenProcess(self, _access, _inherit, pid):
         return 0 if pid in self.closed else pid
 
     def GetProcessTimes(self, handle, created, *_times):
+        if handle in self.untimed:
+            return 0
         created._obj.value = self.created[handle]
         return 1
 
     def SetProcessInformation(self, handle, information, state, size):
         assert information == cores.POWER_THROTTLING and state._obj.ControlMask == 1 and state._obj.StateMask == 0
+        handle = handle.value
         if handle in self.refused:
             return 0
         self.opted.append(handle)
@@ -157,13 +170,12 @@ class FakeKernel:
 
 
 @pytest.mark.unit
-def test_a_sweep_opts_out_each_member_once_and_retries_what_failed(monkeypatch: pytest.MonkeyPatch) -> None:
-    kernel = FakeKernel([10, 11, 12], {10: 1, 11: 1, 12: 1}, closed={11}, refused={12})
-    monkeypatch.setattr(cores, "members", lambda _kernel, _job: list(kernel.listed))
+def test_a_sweep_opts_out_each_member_once_and_retries_what_failed() -> None:
+    kernel = FakeKernel([10, 11, 12, 13], {10: 1, 11: 1, 12: 1, 13: 1}, closed={11}, refused={12}, untimed={13})
     sweeper = cores.Sweeper(99)
     sweeper.sweep(kernel)
-    assert kernel.opted == [10] and kernel.handles == [10, 12]
-    kernel.closed, kernel.refused = set(), set()
+    assert kernel.opted == [10] and kernel.handles == [10, 12, 13]
+    kernel.closed, kernel.refused, kernel.untimed, kernel.listed = set(), set(), set(), [10, 11, 12]
     sweeper.sweep(kernel)
     assert kernel.opted == [10, 11, 12]
     sweeper.sweep(kernel)
@@ -188,19 +200,75 @@ def test_members_reads_the_jobs_process_ids() -> None:
         job.close()
 
 
+@pytest.mark.unit
+def test_a_jobs_listing_that_cannot_be_read_is_empty() -> None:
+    class Refusing(FakeKernel):
+        def QueryInformationJobObject(self, job, information, listing, size, returned):
+            super().QueryInformationJobObject(job, information, listing, size, returned)
+            return 0
+
+    assert cores.members(Refusing([10, 11], {}), 99) == []
+    assert cores.members(FakeKernel([10, 11], {}), 99) == [10, 11]
+
+
+@pytest.mark.unit
+def test_a_listing_longer_than_the_buffer_gives_what_the_buffer_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cores, "LISTED_MOST", 2)
+    assert cores.members(FakeKernel([10, 11, 12, 13], {}), 99) == [10, 11]
+
+
 @windows
 @pytest.mark.unit
-def test_stop_returns_after_the_thread_has_ended_and_twice_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    passes = []
+def test_stop_after_the_first_pass_returns_once_the_thread_has_ended_and_twice_does_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    passes, swept = [], threading.Event()
+
+    def sweep(_self, _kernel) -> None:
+        passes.append(1)
+        swept.set()
+
     monkeypatch.setattr(cores, "_kernel", lambda: object())
-    monkeypatch.setattr(cores.Sweeper, "sweep", lambda self, _kernel: passes.append(1))
+    monkeypatch.setattr(cores.Sweeper, "sweep", sweep)
     sweeper = cores.Sweeper(5)
     sweeper.start()
     thread = sweeper._thread
+    assert swept.wait(30)
     sweeper.stop()
-    assert thread is not None and not thread.is_alive() and passes
+    assert thread is not None and not thread.is_alive() and sweeper._thread is None
+    count = len(passes)
     sweeper.stop()
+    assert len(passes) == count
     cores.Sweeper(6).stop()
+
+
+@windows
+@pytest.mark.unit
+def test_a_sweeper_stopped_at_once_still_makes_its_first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
+    passes = []
+    monkeypatch.setattr(cores, "_kernel", lambda: object())
+    monkeypatch.setattr(cores.Sweeper, "sweep", lambda _self, _kernel: passes.append(1))
+    sweeper = cores.Sweeper(5)
+    sweeper._stop.set()
+    sweeper.start()
+    sweeper.stop()
+    assert passes == [1]
+
+
+@windows
+@pytest.mark.unit
+def test_a_stage_job_that_cannot_be_made_starts_no_sweeper(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atc_testkit import workers
+
+    def refuse(_handle):
+        raise OSError("no Job")
+
+    started = []
+    monkeypatch.setattr(workers, "_process_handle", lambda _process: 1)
+    monkeypatch.setattr(workers, "_kill_on_close_job", refuse)
+    monkeypatch.setattr(workers.cores, "Sweeper", lambda handle: started.append(handle))
+    job = workers.StageJob(object())
+    assert (job.handle, job.sweeper, started) == (None, None, [])
+    job.close()
 
 
 @pytest.mark.unit
@@ -215,7 +283,6 @@ def test_other_systems_start_no_sweeper(monkeypatch: pytest.MonkeyPatch) -> None
 @windows
 @pytest.mark.unit
 def test_a_stage_job_stops_its_sweeper_before_it_closes_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
-    import ctypes
     from atc_testkit import workers
     calls = []
 

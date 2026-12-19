@@ -21,22 +21,15 @@ def claim() -> bool:
     if os.name != "nt":
         return False
     from ctypes import wintypes
-
-    class Throttling(ctypes.Structure):
-        _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG), ("StateMask", wintypes.ULONG)]
-
     try:
-        kernel = ctypes.WinDLL("kernel32")
+        kernel = _kernel()  # binds the declaration first: without it the priority stays too
         kernel.GetCurrentProcess.restype = wintypes.HANDLE
         kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
         kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        kernel.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
         process = kernel.GetCurrentProcess()
         if kernel.GetPriorityClass(process) == NORMAL:
             kernel.SetPriorityClass(process, BELOW_NORMAL)
-        state = Throttling(1, EXECUTION_SPEED, 0)
-        return bool(kernel.SetProcessInformation(process, POWER_THROTTLING, ctypes.byref(state),
-                                                 ctypes.sizeof(state)))
+        return _opt_out(kernel, process)
     except (OSError, AttributeError):
         return False
 
@@ -63,13 +56,17 @@ def opt_out(handle: int) -> bool:
     Windows accepted it. False outside Windows and when the call is missing."""
     if os.name != "nt":
         return False
-    from ctypes import wintypes
     try:
-        state = _Throttling(1, EXECUTION_SPEED, 0)
-        return bool(_kernel().SetProcessInformation(wintypes.HANDLE(handle), POWER_THROTTLING, ctypes.byref(state),
-                                                    ctypes.sizeof(state)))
+        return _opt_out(_kernel(), handle)
     except (OSError, AttributeError):
         return False
+
+
+def _opt_out(kernel, handle: int) -> bool:
+    from ctypes import wintypes
+    state = _Throttling(1, EXECUTION_SPEED, 0)
+    return bool(kernel.SetProcessInformation(wintypes.HANDLE(handle), POWER_THROTTLING, ctypes.byref(state),
+                                             ctypes.sizeof(state)))
 
 
 def members(kernel, job_handle: int) -> list[int]:
@@ -79,8 +76,7 @@ def members(kernel, job_handle: int) -> list[int]:
     if not kernel.QueryInformationJobObject(wintypes.HANDLE(job_handle), PROCESS_ID_LIST, listing,
                                             ctypes.sizeof(listing), None):
         return []
-    listed = listing[0] >> 32
-    return [int(pid) for pid in listing[1:1 + min(listed, LISTED_MOST)]]
+    return [int(pid) for pid in listing[1:1 + (listing[0] >> 32)]]  # the slice stops at the buffer's end
 
 
 class Sweeper:
@@ -96,15 +92,18 @@ class Sweeper:
         self._seen: set[tuple[int, int]] = set()
 
     def start(self) -> None:
-        if os.name != "nt" or self._thread is not None:
+        """Start the thread; its owner calls it once."""
+        if os.name != "nt":
             return
         self._thread = threading.Thread(target=self._run, name="atc-testkit-sweeper", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        """Return once the thread has ended; its owner calls it from another thread, and a second call does
+        nothing."""
         self._stop.set()
         thread, self._thread = self._thread, None
-        if thread is not None and thread is not threading.current_thread():
+        if thread is not None:
             thread.join()
 
     def _run(self) -> None:
@@ -112,9 +111,10 @@ class Sweeper:
             kernel = _kernel()
         except (OSError, AttributeError):
             return
-        while not self._stop.is_set():
+        while True:  # a first pass even when stop comes at once
             self.sweep(kernel)
-            self._stop.wait(SWEEP_SECONDS)
+            if self._stop.wait(SWEEP_SECONDS):
+                return
 
     def sweep(self, kernel) -> None:
         """One pass: each member not seen yet, by process ID and creation time, is opted out; a member that cannot be
@@ -131,8 +131,7 @@ class Sweeper:
                 key = (pid, created.value)
                 if key in self._seen:
                     continue
-                state = _Throttling(1, EXECUTION_SPEED, 0)
-                if kernel.SetProcessInformation(handle, POWER_THROTTLING, ctypes.byref(state), ctypes.sizeof(state)):
+                if _opt_out(kernel, handle):
                     self._seen.add(key)
             finally:
                 kernel.CloseHandle(handle)
