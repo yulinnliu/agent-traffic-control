@@ -1,0 +1,18 @@
+task_id: ATC-0123
+title: The adapter README names the declared dependents in pyproject.toml
+repository: yulinnliu/agent-traffic-control
+base_sha: 6ecc87f2198074c56ee758f5b24f6112f3ac1a2e
+scope: '`adapters/python/README.md` (the section on `scripts/select_tests.py`) twice says that a test reading a whole directory, and the tests reading the root''s guidance, skills and Markdown, are declared in `DIRECTORY_READERS` in the script. That constant is gone; the declarations are `[tool.atc-testkit.dependents]` in `adapters/python/pyproject.toml` (`docs/TESTKIT.md` § Declared dependents). Rewrite that section so every statement matches the code at `main`: where the declarations live, how a new such test is added, and anything else in the same section the code no longer does. Documentation only; no behaviour changes.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 6ecc87f2198074c56ee758f5b24f6112f3ac1a2e
+branch: claude+ATC-0123
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-20: 「開 task 修 README」 — open this task for the stale `DIRECTORY_READERS` references found in ATC-0111''s review.'
