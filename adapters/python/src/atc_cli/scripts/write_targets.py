@@ -221,6 +221,13 @@ class Shell:
             current.append(None)
         self.directories[scope] = current
 
+    def pop_location(self, scope: tuple[int, ...]) -> None:
+        """`popd`, `Pop-Location`: undo one push of this call, else the directory is one the text does not tell."""
+        if self.pushes:
+            self.pushes -= 1
+        else:
+            self.change_directory(scope, None)
+
     def lookup(self, scope: tuple[int, ...]) -> Lookup:
         def find(name: str) -> str | None:
             lower = name.lower()
@@ -350,6 +357,12 @@ def cmd_script(words: list[str]) -> str | None:
     return None
 
 
+def cmd_line_writes(words: list[str]) -> list[str]:
+    """Targets of a `cmd` argv: the writes of its `/c` line, or an unresolved target when cmd reads stdin."""
+    script = cmd_script(words)
+    return [unresolved("cmd reading its commands from stdin")] if script is None else cmd_writes(script)
+
+
 def cmd_writes(text: str) -> list[str]:
     """Targets of a `cmd /c` command line: redirections and the writing verbs of each `&`/`|` segment."""
     tokens = re.findall(r'"[^"]*"|&&|\|\||[&|]|[^\s"&|]+(?:"[^"]*"[^\s"&|]*)*', text)
@@ -373,8 +386,7 @@ def cmd_segment_writes(words: list[str]) -> list[str]:
         return targets
     verb = g.program(words[0])
     if verb == "cmd":
-        script = cmd_script(words)
-        return targets + ([unresolved("cmd reading its commands from stdin")] if script is None else cmd_writes(script))
+        return targets + cmd_line_writes(words)
     args = [w for w in words[1:] if not re.match(r"^//?[A-Za-z?]", w) or re.match(r"^/[A-Za-z]/", w)]
     if verb in CMD_ALL:
         targets += args
@@ -515,8 +527,7 @@ def bash_command_writes(words: list[str]) -> list[str]:
         return targets
     verb = g.program(words[0])
     if verb == "cmd":
-        script = cmd_script(words)
-        return targets + ([unresolved("cmd reading its commands from stdin")] if script is None else cmd_writes(script))
+        return targets + cmd_line_writes(words)
     if verb in ("robocopy", "xcopy"):
         return targets + copy_tool_writes(words)
     if verb in BASH_SHORT_VALUED:
@@ -638,10 +649,7 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
             if verb == "pushd":
                 shell.pushes += 1
         elif verb in BASH_POP:
-            if shell.pushes:
-                shell.pushes -= 1
-            else:
-                shell.change_directory(scope, None)
+            shell.pop_location(scope)
         elif verb == "eval":
             if any(marked(w) for w in resolved[1:]):
                 targets.append(unresolved("eval of a string the call does not spell out"))
@@ -736,8 +744,7 @@ def pwsh_command_writes(words: list[str]) -> list[str]:
         return targets
     verb = g.program(unquote(words[0]))
     if verb == "cmd":
-        script = cmd_script([unquote(w) for w in words])
-        return targets + ([unresolved("cmd reading its commands from stdin")] if script is None else cmd_writes(script))
+        return targets + cmd_line_writes([unquote(w) for w in words])
     if verb in ("robocopy", "xcopy"):
         return targets + copy_tool_writes([unquote(w) for w in words])
     if verb == "git":
@@ -880,14 +887,17 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
     members: dict[int, list[str]] = {}
     values: dict[int, str] = {}
 
+    def expanded(word: str) -> str:
+        return substitute(word, lookup, PWSH_VARIABLE, values)
+
     def resolve_word(word: str) -> str | None:
-        value = substitute(word, lookup, PWSH_VARIABLE, values)
+        value = expanded(word)
         if word.count(g.QUOTED) > 1 or marked(value) or g.COMMA in value:
             return None
         return unquote(value)
 
     def add(found: list[str]) -> None:
-        resolved = [unquote(substitute(t, lookup, PWSH_VARIABLE, values)) for t in found]
+        resolved = [unquote(expanded(t)) for t in found]
         for target in resolved:
             lower = target.lower()
             if lower.startswith(("env:", "variable:")) or "::" in lower and lower.split("::")[0].endswith(
@@ -928,7 +938,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
             continue
         while len(words) > 1 and words[0] in (".", "&"):  # dot-source and call operators
             words = words[1:]
-        head = substitute(words[0], lookup, PWSH_VARIABLE, values)
+        head = expanded(words[0])
         # A command name held in a group or a variable runs through `&`, which the lexer has already dropped.
         # `$a -gt 1` and `$f in ...` are expressions, not calls.
         rest = operands(words)[1:]
@@ -970,7 +980,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         if verb in PWSH_CD:
             path = next((items for kind, _, items in arguments if kind == "path"), positional[0] if positional else [])
             if len(path) == 1 and unquote(path[0]) not in ("-", "+"):
-                value = substitute(path[0], lookup, PWSH_VARIABLE, values)
+                value = expanded(path[0])
                 shell.change_directory(scope, None if marked(value) else unquote(value))
             else:
                 shell.change_directory(scope, home if not path else None)
@@ -978,10 +988,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 shell.pushes += 1
             continue
         if verb in PWSH_POP:
-            if shell.pushes:
-                shell.pushes -= 1
-            else:
-                shell.change_directory(scope, None)
+            shell.pop_location(scope)
             continue
         if verb in PWSH_EVAL:
             code = next((items for kind, p, items in arguments if p.startswith("-c")),
@@ -995,15 +1002,13 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         if verb == "start-process":
             file = next((items for kind, _, items in arguments if kind == "path"), positional[0] if positional else [])
             argument_list = next((items for kind, p, items in arguments if p.startswith("-arg")), [])
-            launched = [g.plain(substitute(w, lookup, PWSH_VARIABLE, values)) for w in file + argument_list]
+            launched = [g.plain(expanded(w)) for w in file + argument_list]
             script = g.shell_script(launched) if file else None
             if script is not None:
                 targets += nested_writes(script, shell, scope)
             elif launched and g.program(launched[0]) == "cmd":
-                script_line = cmd_script(launched)
-                targets += [unresolved("cmd reading its commands from stdin")] if script_line is None \
-                    else anchor(cmd_writes(script_line), shell.cwds(scope))
-        script = g.shell_script([g.plain(substitute(w, lookup, PWSH_VARIABLE, values)) for w in words])
+                targets += anchor(cmd_line_writes(launched), shell.cwds(scope))
+        script = g.shell_script([g.plain(expanded(w)) for w in words])
         if script is not None:
             add(redirects(words))
             targets += nested_writes(script, shell, scope)
