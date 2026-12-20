@@ -303,6 +303,8 @@ def test_a_bash_command_inside_the_roots_or_read_only_is_allowed(command):
     "cmd /c \"echo x > C:\\out\\f\"",
     "Remove-Item \\\\?\\C:\\out\\f",
     "Start-Process cmd -ArgumentList '/c', 'echo a > C:\\out\\o'",
+    "$f = 'pwsh'; Start-Process $f -ArgumentList '-c', 'Set-Content C:\\out\\o 1'",
+    "$c = 'Set-Content C:\\out\\o 1'; pwsh -c $c",
 ])
 def test_a_powershell_write_outside_the_roots_is_refused(monkeypatch, command):
     monkeypatch.setenv("OUTSIDE_DIR", "C:\\out")
@@ -345,6 +347,8 @@ def test_a_write_after_a_skipped_region_is_read(tool, command):
     "'x' > C:\\hami\\f.txt 2>&1",
     "[regex]::Replace($s, 'a', 'b')",
     "Push-Location C:\\hami\\a; Pop-Location; 'a' > o",
+    "$g = 'git'; & $g log",
+    "$d = 'C:\\hami\\a'; Set-Location $d; 'a' > o",
 ])
 def test_a_powershell_command_inside_the_roots_or_read_only_is_allowed(command):
     assert decide("PowerShell", command=command) is None
@@ -399,6 +403,8 @@ def test_a_write_to_a_drive_that_holds_no_files_is_allowed_whatever_follows(comm
     ("PowerShell", "Remove-Item \"envx\\$n\"", "envx\\$n"),
     ("Bash", "popd; echo a > o", "$(relative path after a directory change)"),
     ("PowerShell", "Pop-Location; 'a' > o", "$(relative path after a directory change)"),
+    ("Bash", "echo 'echo a > C:\\out\\o' | cmd", "$(cmd reading its commands from stdin)"),
+    ("PowerShell", "cmd /c cmd", "$(cmd reading its commands from stdin)"),
 ])
 def test_a_write_target_the_text_does_not_resolve_is_refused(monkeypatch, tool, command, target):
     monkeypatch.delenv("UNKNOWN_DIR", raising=False)
