@@ -1,0 +1,19 @@
+task_id: ATC-0124
+title: 'Refactor candidates in the hook parsers and three long functions: measure, then recommend'
+repository: yulinnliu/agent-traffic-control
+base_sha: 229ccc898e83c5ad6f63dc34b5c737b48421f07c
+scope: 'An investigation; its deliverable is the design `docs/design/ATC-0124.md`, and no code changes. For each place below, read the code at `main` and state: what it does, the duplication or tangling actually there (measured: shared logic by function and line range, not a guess from length), what a refactor would change (modules, functions, the tests that would move or change), the risk (for the hook parsers: which refusal could be lost silently, and which tests pin it today), and a recommendation (refactor, or leave it) with the reason. The places: - `atc_cli/scripts/shell_words.py`: `bash_parse` and `pwsh_parse`. - `atc_cli/scripts/write_targets.py`, `pwsh_writes` in particular. - `atc_cli/scripts/doctor.py`: `diagnose`. - `atc_cli/scripts/git_preflight.py`: `push_listing` and `merge_preflight`. A place whose code shows nothing worth changing says so in a line. A recommended refactor is a later task on the Owner''s word; it changes no command, option, output line, exit code, file format,
+  refusal or order of checks, as ATC-0107 did.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 229ccc898e83c5ad6f63dc34b5c737b48421f07c
+branch: claude+ATC-0124
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-20: 「開 task 調查重構」 — open an investigation of the refactor candidates the coordinator listed (hook parsers first), a design with measurements and a recommendation per place; no code change in this task.'
