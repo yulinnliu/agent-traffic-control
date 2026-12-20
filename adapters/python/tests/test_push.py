@@ -204,16 +204,42 @@ def pre_push(ws: Path, body: str) -> None:
     hook.chmod(0o755)
 
 
+SHELL_OWN_LINE = re.compile(r"^(?:\S*[/\\])?(?:ba|da|k|z)?sh(?:\.exe)?: ")
+
+
+def without_shell_lines(text: str) -> list[str]:
+    """The lines of ``text`` less those the shell running the hook prints about itself.
+
+    Git Bash, for one, prints `bash.exe: warning: could not find /tmp` when its `/tmp` maps to a removed
+    directory; such a line lands anywhere among the hook's own.
+    """
+    return [line for line in text.splitlines() if not SHELL_OWN_LINE.match(line)]
+
+
+@pytest.mark.parametrize(("line", "own"), [
+    ("bash.exe: warning: could not find /tmp, please create!", True),
+    ("/usr/bin/bash: line 3: x: command not found", True),
+    ("sh: 1: x: not found", True),
+    ("gate: PASS", False),
+    ("STEP gate root 0.1s START 0123456789ab", False),
+    ("pre-push: tests RUN (evidence: NO_RECORD)", False),
+])
+def test_only_the_shells_own_lines_are_set_aside(line: str, own: bool) -> None:
+    assert without_shell_lines(f"gate: before\n{line}\ngate: after\n") == (
+        ["gate: before", "gate: after"] if own else ["gate: before", line, "gate: after"])
+
+
 def test_a_push_reports_each_step_with_its_time_on_stderr(ws: Path, capsys: pytest.CaptureFixture[str],
                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     integrated = integrated_main(ws)
-    pre_push(ws, "echo 'gate: PASS'\n")
+    # The first line stands in for a warning the shell may print before the hook's own output.
+    pre_push(ws, "echo 'bash.exe: warning: could not find /tmp, please create!' >&2\necho 'gate: PASS'\n")
     fetches = []
     real_fetch = gp.fetch_origin
     monkeypatch.setattr(gp, "fetch_origin", lambda repo: fetches.append(repo) or real_fetch(repo))
     assert push.main(["root"], root=ws) == 0
     captured = capsys.readouterr()
-    err = captured.err.splitlines()
+    err = without_shell_lines(captured.err)
     steps = [line for line in err if line.startswith("STEP ")]
     assert [re.sub(r" \d+\.\ds ", " Ts ", line) for line in steps] == [
         "STEP fetch root Ts OK",
