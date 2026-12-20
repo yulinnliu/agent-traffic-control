@@ -153,29 +153,43 @@ uv run --locked python scripts/select_tests.py --explain           # also each s
 uv run --locked python scripts/select_tests.py --json --paths A B  # the test files to run as a JSON array, the whole suite spelled out
 uv run --locked python scripts/select_tests.py --paths A B         # select for workspace-relative paths
 uv run --locked python scripts/select_tests.py --base REF --run -- -x   # another base; pytest arguments after --
+uv run --locked python scripts/select_tests.py --run --workers 4   # the worker count for the stages
+uv run --locked python scripts/select_tests.py --direct            # the changed test files and their direct importers as a JSON array
 ```
 
 The changed paths run from the merge base of `main` and `HEAD` to the working
-tree, untracked files included. The output lists each selected test file with
-the paths that select it, then every path with its rule; the rules are in the
-script's docstring. `conftest.py`, the pytest plugin and everything they
-import, inside a function too, `pyproject.toml`, `uv.lock`, the unmarked baseline and every path no rule
-maps select the full suite.
+tree, untracked files included. The output gives the count, then every path
+with its rule; `--explain` also lists each selected test file with the paths
+that select it. The rules are in the script's docstring. `conftest.py`, the
+pytest plugin and everything they import, inside a function too, both
+`pyproject.toml` files (the adapter's and `atc-testkit/`'s), `uv.lock`, the
+unmarked baseline and every path no rule maps select the full suite.
+`[tool.atc-testkit]` names the `--json --paths` form as the project's
+`selector`, which `atc test` runs, adding `--direct` for its related run;
+the integration verifier imports the script.
 
 The selection sees imports and names written in strings, not globs: a test
-that reads every file of a directory (a package-wide scan, a copy, a digest)
-selects nothing through the graph, so it is declared in `DIRECTORY_READERS`
-in the script, and a new such test is added there.
+that reads a file without importing it (a glob, a copy, a digest, a script
+reading its own checkout) selects nothing through the graph, so it is
+declared in `[tool.atc-testkit.dependents]` of `pyproject.toml`, its key the
+test file relative to this directory and its value the path patterns,
+relative to the workspace root, of what it reads (`docs/TESTKIT.md`
+§ Declared dependents). A new such test is added there; a declared test runs
+when one of its patterns matches a changed path, and a pattern that matches
+no file stops `atc test`, the gate and the verifier with
+`ATC_CONFIG_INVALID`.
 
 The root's guidance and skills (`shared/governance/`, `shared/skills/`, the
 rendered `.claude/skills/`, `.agents/skills/` and `.dsh/skills/`) and every
-Markdown file outside `shared/` (the root's top-level Markdown, `docs/`, this
-README) select only the tests declared in `DIRECTORY_READERS` as reading
-them in this checkout; a file there other than Markdown also selects the
-tests whose reach names it. Guarded Markdown no declared test reads selects
-nothing; the guidance and skills have their own check,
-`uv run --locked atc-maintain validate`, run after touching them. Markdown under
-another `shared/<area>/` selects the tests that read that area.
+Markdown file outside `shared/` and outside a `.venv` environment (the root's
+top-level Markdown, `docs/`, this README) are guarded: they select the tests
+`[tool.atc-testkit.dependents]` declares as reading them in this checkout,
+and a file there other than Markdown also selects the tests whose reach
+names it. Guarded Markdown no such test reads selects nothing, and any other
+guarded file no such test reads selects the full suite; the guidance and
+skills have their own check, `uv run --locked atc-maintain validate`, run
+after touching them. Markdown under another `shared/<area>/` selects the
+tests that read that area.
 `tests/root_reads.py` records each test file's reads of the guarded paths,
 and counts a run of this checkout's `scripts/*.sh` as reading what
 `SCRIPT_READS` names; a session in which a test
