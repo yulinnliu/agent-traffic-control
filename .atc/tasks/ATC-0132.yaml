@@ -1,0 +1,18 @@
+task_id: ATC-0132
+title: The default import edge selects a test that reaches a changed module through a chain of helper modules
+repository: yulinnliu/agent-traffic-control
+base_sha: a0552e9b1b6987842485d08886b5051ff27d04c2
+scope: '- `docs/TESTKIT.md` § Default import edge selects "the changed test files, and the test files whose names hold a changed module, one edge and no closure". A test that imports helper A, where A imports a changed helper B, is left out of `atc test ID`''s related run; only the full candidate run catches it (HQT-0079 measured 85 tests / 357 pairs missed in hami-quant). - Design step first (`docs/design/ATC-0132.md`): which modules the edge follows transitively (test helper modules only, or project modules too), the cost in selection size and time on this repository and on hami-quant, how cycles and `UNPARSED` files are handled, and what the mutant selection of `atc test ID --mutants` takes. The Owner rules on the choice before implementation. - Then implement the ruled design, with the spec section and `docs/development/TESTKIT_INTERNALS.md` updated to it.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: a0552e9b1b6987842485d08886b5051ff27d04c2
+branch: claude+ATC-0132
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-21 「開 task 併行」: reopen the parked one-edge helper limit (parked 11-28) as its own task, in parallel with ATC-0131.'
