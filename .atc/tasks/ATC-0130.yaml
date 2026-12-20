@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-21: 「開 task 一併修」 — before the next release, close the gap ATC-0128''s review left: a test path right after an option without a value (`-x tests/x.py`) is not checked.'
+- 'Owner 12-21: 「併進 ATC-0130 修」 — atc_testkit/lines.py _narrowable and ordered read the item after an option by the same rule as the path check: a path after an option that takes no value, and every item after a bare --, is a test path.'
