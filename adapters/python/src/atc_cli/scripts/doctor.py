@@ -414,11 +414,13 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
 
 
 def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout: Path | None = None,
-             record: object = None) -> list[Check]:
+             record: object = None, readings: dict | None = None) -> list[Check]:
     """``checkout`` is the canonical checkout the guard reads, by default ``root``; ``record`` stands for the
-    installed `direct_url.json` in tests."""
+    installed `direct_url.json` in tests. ``readings``, when given, receives the host readings the lines are built
+    from, under their `--json` field names: `worker_pool`, `verifier_turn`, `memory` and `leftovers`."""
     import release_pin
     environ = environ if environ is not None else dict(os.environ)
+    readings = {} if readings is None else readings
     checks = [Check("workspace root", "READY", str(root.resolve())), checkout_check(checkout or root)]
 
     env_problems = validator.workspace_env_problems(root, environ)
@@ -437,10 +439,13 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
                         + release_pin.install_command("<source>", "<tag>"),
         )
     )
-    checks += worker_pool_checks(environ)
-    checks += verifier_turn_checks(environ)
+    readings["worker_pool"] = worker_pool(environ)
+    checks += worker_pool_checks(environ, readings["worker_pool"])
+    readings["verifier_turn"] = verifier_turn.status(environ)
+    checks += verifier_turn_checks(environ, readings["verifier_turn"])
     checks += environment_checks()
-    checks += memory_checks(environ, memory(environ))
+    readings["memory"] = memory(environ)
+    checks += memory_checks(environ, readings["memory"])
 
     workspace_file = root / "workspace.yaml"
     validator.FAILURES.clear()
@@ -480,7 +485,8 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
 
     if workspace_file.is_file() and not validator.FAILURES:
         checks += hook_checks(workspace_file)
-    checks += leftover_checks(leftover_lists(root, environ))
+    readings["leftovers"] = leftover_lists(root, environ)
+    checks += leftover_checks(readings["leftovers"])
     return apply_skew(checks, *skew_check(root, record))
 
 
@@ -498,7 +504,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     args = build_parser().parse_args(argv)
-    checks = diagnose(root)
+    readings: dict = {}
+    checks = diagnose(root, readings=readings)
     errors = sum(check.status == "ERROR" for check in checks)
     notes = sum(check.status == "NOTE" for check in checks)
     not_initialized = sum(check.status == "NOT_INITIALIZED" for check in checks)
@@ -509,10 +516,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
                           "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
                                       **({"follows": "installed atc"} if c.status == "NOTE" else {})}
                                      for c in checks],
-                          "worker_pool": worker_pool(dict(os.environ)),
-                          "verifier_turn": verifier_turn.status(dict(os.environ)),
-                          "memory": memory(dict(os.environ)),
-                          "leftovers": leftover_lists(root, dict(os.environ))}, indent=2))
+                          "worker_pool": readings["worker_pool"], "verifier_turn": readings["verifier_turn"],
+                          "memory": readings["memory"], "leftovers": readings["leftovers"]}, indent=2))
         return code
     warnings = sum(check.status == "WARN" for check in checks)
     print(f"{'NOT_READY' if errors or notes else 'READY'} doctor: {errors} error(s), {warnings} warning(s), "

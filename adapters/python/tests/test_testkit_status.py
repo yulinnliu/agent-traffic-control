@@ -111,6 +111,6 @@ def test_doctor_memory_refuses_a_bad_threshold_and_says_nothing_where_unknown(tm
 @pytest.mark.unit
 def test_a_doctor_warning_leaves_the_exit_code_alone(monkeypatch: pytest.MonkeyPatch,
                                                      capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(doctor, "diagnose", lambda root: [doctor.Check("memory", "WARN", "low")])
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings=None: [doctor.Check("memory", "WARN", "low")])
     assert doctor.main([]) == 0
     assert "READY doctor: 0 error(s), 1 warning(s), 0 not initialized, 0 note(s)\n" in capsys.readouterr().out

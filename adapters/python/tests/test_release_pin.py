@@ -427,7 +427,8 @@ def test_g63_without_a_skew_drift_stays_an_error() -> None:
 def test_g67_g73_a_note_exits_1_and_is_counted(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
                                                root_line: doctor.Check, extra: doctor.Check, code: int) -> None:
     checks = [doctor.Check("workspace root", "READY", "/w"), root_line, extra]
-    monkeypatch.setattr(doctor, "diagnose", lambda root: checks)
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
+        worker_pool={}, verifier_turn={}, memory=None, leftovers={}) or checks)
     assert doctor.main([]) == code
     out = capsys.readouterr().out
     assert out.splitlines()[0].endswith(f"{int(code)} note(s)")

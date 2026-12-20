@@ -336,7 +336,8 @@ line that old whose directory is gone is dropped (`DROPPED`).
 `atc doctor` names, as `WARN` lines that leave its exit code alone, what
 nothing accounts for; it deletes nothing, and the Owner decides entry by
 entry. `--json` lists every entry under `leftovers` with its `path` and
-`why`, and under `errors` a list that could not be read.
+`why`, and under `errors` a list that could not be read, from the same reading
+as the lines.
 
 - `home`: an entry of `~/.atc` that § Layout does not name and that does not
   hold `<tmp>`.

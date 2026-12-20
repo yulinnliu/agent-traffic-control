@@ -207,10 +207,8 @@ def test_doctor_warns_of_a_turn_it_cannot_read_and_keeps_its_exit_code(tmp_path:
 
 def test_doctor_json_carries_the_turn(monkeypatch: pytest.MonkeyPatch, pool: Path,
                                       capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(doctor, "diagnose", lambda _root: [])
-    monkeypatch.setattr(doctor, "worker_pool", lambda _environ: {})
-    monkeypatch.setattr(doctor, "memory", lambda _environ: {})
-    monkeypatch.setattr(doctor, "leftover_lists", lambda _root, _environ: {})
+    monkeypatch.setattr(doctor, "diagnose", lambda _root, readings: readings.update(
+        worker_pool={}, verifier_turn=verifier_turn.status(dict(os.environ)), memory={}, leftovers={}) or [])
     doctor.main(["--json"])
     assert json.loads(capsys.readouterr().out)["verifier_turn"]["state"] == "free"
 

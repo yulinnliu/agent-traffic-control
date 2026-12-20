@@ -1069,10 +1069,40 @@ def test_doctor_reports_leftovers_and_they_leave_its_exit_code_alone(
     monkeypatch.setattr(leftovers, "collect", lambda _root, _environ: found)
     line = {check.name: check for check in doctor.diagnose(root, {})}["leftovers in <tmp>"]
     assert line.status == "WARN" and "(0cb)" in line.detail
-    monkeypatch.setattr(doctor, "diagnose", lambda _root: doctor.leftover_checks(found))
+    monkeypatch.setattr(doctor, "diagnose", lambda _root, readings: readings.update(
+        worker_pool={}, verifier_turn={}, memory=None, leftovers=found) or doctor.leftover_checks(found))
     assert doctor.main(["--json"], root) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["verdict"] == "READY" and payload["leftovers"] == found
+
+
+@pytest.mark.integration
+def test_doctor_json_reads_each_host_source_once_and_its_fields_are_what_its_lines_show(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """docs/TESTKIT.md § Host worker budget: one reading per source feeds both the field and its lines."""
+    root, _project = make_workspace(tmp_path, tmp_path_factory)
+    calls = {"worker_pool": 0, "verifier_turn": 0, "memory": 0, "leftovers": 0}
+
+    def reading(field: str, value):
+        def read(*_args):
+            calls[field] += 1
+            return value(calls[field])
+        return read
+
+    monkeypatch.setattr(doctor, "worker_pool", reading("worker_pool", lambda n: {"state": "off", "detail": f"off {n}"}))
+    monkeypatch.setattr(doctor.verifier_turn, "status",
+                        reading("verifier_turn", lambda n: {"state": "free", "detail": f"free {n}"}))
+    monkeypatch.setattr(doctor, "memory", reading("memory", lambda n: {"detail": f"memory {n}", "warnings": []}))
+    monkeypatch.setattr(doctor, "leftover_lists", reading("leftovers", lambda n: found_leftovers(errors=[f"read {n}"])))
+    doctor.main(["--json"], root)
+    payload = json.loads(capsys.readouterr().out)
+    assert calls == {"worker_pool": 1, "verifier_turn": 1, "memory": 1, "leftovers": 1}
+    assert (payload["worker_pool"]["detail"], payload["verifier_turn"]["detail"], payload["memory"]["detail"],
+            payload["leftovers"]["errors"]) == ("off 1", "free 1", "memory 1", ["read 1"])
+    lines = {check["name"]: check["detail"] for check in payload["checks"]}
+    assert (lines["worker pool"], lines["verifier turn"], lines["memory"], lines["leftovers"]) == (
+        "off 1", "free 1", "memory 1", "not read: read 1")
 
 
 def run_doctor(scripts: Path, workspace_root: Path, *args: str) -> subprocess.CompletedProcess:

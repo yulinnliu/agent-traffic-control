@@ -141,9 +141,9 @@ def test_a_removed_form_is_an_argparse_usage_error(argv: list[str], capsys: pyte
 def test_doctor_takes_json_and_refuses_unknown_arguments(monkeypatch: pytest.MonkeyPatch,
                                                          capsys: pytest.CaptureFixture[str]) -> None:
     import doctor
-    monkeypatch.setattr(doctor, "diagnose", lambda root, environ=None, checkout=None: [doctor.Check("x", "ERROR", "d")])
-    monkeypatch.setattr(doctor, "worker_pool", lambda environ: {"state": "off", "detail": "off"})
-    monkeypatch.setattr(doctor, "memory", lambda environ: None)
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
+        worker_pool={"state": "off", "detail": "off"}, verifier_turn={}, memory=None, leftovers={}) or [
+        doctor.Check("x", "ERROR", "d")])
     assert doctor.main(["--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert (result["verdict"], result["errors"]) == ("NOT_READY", 1)

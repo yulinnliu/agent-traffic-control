@@ -439,7 +439,7 @@ def test_maintainer_unknown_command_is_a_usage_error(capsys: pytest.CaptureFixtu
 def test_doctor_verdict_line_counts_and_lists_only_what_is_not_ready(monkeypatch: pytest.MonkeyPatch,
                                                                      capsys: pytest.CaptureFixture[str]) -> None:
     import doctor
-    monkeypatch.setattr(doctor, "diagnose", lambda root, environ=None, checkout=None: [
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings=None: [
         doctor.Check("a", "READY", "ok"), doctor.Check("b", "WARN", "w"), doctor.Check("c", "NOT_INITIALIZED", "n")])
     assert doctor.main([], root=NOT_CANONICAL) == 0
     lines = capsys.readouterr().out.splitlines()
@@ -452,7 +452,7 @@ def test_doctor_verbose_lists_every_check_and_the_worker_pool(monkeypatch: pytes
                                                               capsys: pytest.CaptureFixture[str]) -> None:
     import doctor
     from atc_testkit import status as pool_status
-    monkeypatch.setattr(doctor, "diagnose", lambda root, environ=None, checkout=None: [doctor.Check("a", "READY", "ok")])
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings=None: [doctor.Check("a", "READY", "ok")])
     monkeypatch.setattr(pool_status, "collect", lambda environ: {})
     monkeypatch.setattr(pool_status, "lines", lambda state: ["pool-line"])
     assert doctor.main(["-v"], root=NOT_CANONICAL) == 0
@@ -464,7 +464,7 @@ def test_doctor_verbose_lists_every_check_and_the_worker_pool(monkeypatch: pytes
 def test_doctor_error_is_not_ready_and_stops_on_stderr(monkeypatch: pytest.MonkeyPatch,
                                                        capsys: pytest.CaptureFixture[str]) -> None:
     import doctor
-    monkeypatch.setattr(doctor, "diagnose", lambda root, environ=None, checkout=None: [doctor.Check("x", "ERROR", "bad")])
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings=None: [doctor.Check("x", "ERROR", "bad")])
     assert doctor.main([], root=NOT_CANONICAL) == 1
     captured = capsys.readouterr()
     assert captured.out.startswith("NOT_READY doctor: 1 error(s), 0 warning(s), 0 not initialized, 0 note(s)\n")
