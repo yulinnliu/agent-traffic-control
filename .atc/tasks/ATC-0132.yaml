@@ -16,3 +16,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-21 「開 task 併行」: reopen the parked one-edge helper limit (parked 11-28) as its own task, in parallel with ATC-0131.'
+- 'Owner 12-21 design § 3: 3.1 A (chains of helper modules); 3.2 as written (an unparsed helper on a chain reaches every changed module, UNPARSED once); 3.3 the mutant selection takes the same edge; 3.4 select_tests.py included.'
