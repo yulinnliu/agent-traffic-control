@@ -1,0 +1,19 @@
+task_id: ATC-0129
+title: doctor --json reads the host once, so its fields and its checks agree
+repository: yulinnliu/agent-traffic-control
+base_sha: f0dfc89bbfaa4664cb0438c47dda4320b512597a
+scope: '`atc doctor --json` builds its checks with `diagnose`, which reads the worker pool, the verifier turn, memory and the leftovers, and then `main` reads those four again for the `worker_pool`, `verifier_turn`, `memory` and `leftovers` fields (`adapters/python/src/atc_cli/scripts/doctor.py`, `main`). One run reads the host twice, so a field can disagree with the check line built from the same source (ATC-0124 design § 3.2, read with `git show 722ebc3:docs/design/ATC-0124.md`). Read each of the four once per run: the JSON fields and the check lines come from the same reading. `diagnose` keeps its current callers working unchanged (its existing parameters and its `list[Check]` result); the text output, the JSON shape and field names, the line order and the exit codes stay as they are. A test shows that one `--json` run reads each source once and that each field equals what its check lines were built from. Specs that describe `doctor --json`''s fields or when they are read agree with the
+  code.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: f0dfc89bbfaa4664cb0438c47dda4320b512597a
+branch: claude+ATC-0129
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-21: 「開 task 修 doctor --json 讀兩次」 — read the host once per `doctor --json` run, so the JSON fields and the checks agree (design § 3.2).'
