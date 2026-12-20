@@ -247,6 +247,7 @@ def test_a_bash_write_outside_the_roots_is_refused(monkeypatch, command):
     "curl -o /c/hami/f https://example.invalid",
     "ls 2>&1 | head",
     'cmd //c "dir C:\\\\out > nul"',
+    "pushd /c/hami/a; popd; echo a > o",
 ])
 def test_a_bash_command_inside_the_roots_or_read_only_is_allowed(command):
     assert decide("Bash", command=command) is None
@@ -301,10 +302,21 @@ def test_a_bash_command_inside_the_roots_or_read_only_is_allowed(command):
     "bash -c 'echo x > /c/out/f'",
     "cmd /c \"echo x > C:\\out\\f\"",
     "Remove-Item \\\\?\\C:\\out\\f",
+    "Start-Process cmd -ArgumentList '/c', 'echo a > C:\\out\\o'",
 ])
 def test_a_powershell_write_outside_the_roots_is_refused(monkeypatch, command):
     monkeypatch.setenv("OUTSIDE_DIR", "C:\\out")
     assert "outside the directories" in decide("PowerShell", command=command)
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", "cat <<'EOF'\nhi\nEOF\nrm -rf /c/out"),
+    ("Bash", "# note\nrm -rf /c/out"),
+    ("PowerShell", "<# a\nb #> Remove-Item C:\\out"),
+    ("PowerShell", "$s = @'\nhi\n'@\nRemove-Item C:\\out"),
+])
+def test_a_write_after_a_skipped_region_is_read(tool, command):
+    assert "outside the directories" in decide(tool, command=command)
 
 
 @pytest.mark.parametrize("command", [
@@ -332,6 +344,7 @@ def test_a_powershell_write_outside_the_roots_is_refused(monkeypatch, command):
     "Copy-Item C:\\out\\a",
     "'x' > C:\\hami\\f.txt 2>&1",
     "[regex]::Replace($s, 'a', 'b')",
+    "Push-Location C:\\hami\\a; Pop-Location; 'a' > o",
 ])
 def test_a_powershell_command_inside_the_roots_or_read_only_is_allowed(command):
     assert decide("PowerShell", command=command) is None
@@ -384,6 +397,8 @@ def test_a_write_to_a_drive_that_holds_no_files_is_allowed_whatever_follows(comm
     ("PowerShell", "Remove-Item \"Microsoft.PowerShell.Core\\FileSystem::C:\\$x\"",
      "Microsoft.PowerShell.Core\\FileSystem::C:\\$x"),
     ("PowerShell", "Remove-Item \"envx\\$n\"", "envx\\$n"),
+    ("Bash", "popd; echo a > o", "$(relative path after a directory change)"),
+    ("PowerShell", "Pop-Location; 'a' > o", "$(relative path after a directory change)"),
 ])
 def test_a_write_target_the_text_does_not_resolve_is_refused(monkeypatch, tool, command, target):
     monkeypatch.delenv("UNKNOWN_DIR", raising=False)

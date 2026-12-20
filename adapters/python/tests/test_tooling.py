@@ -673,6 +673,23 @@ def test_doctor_distinguishes_not_initialized_from_error(tmp_path: Path, tmp_pat
     assert by_name["verifier turn"] == "READY"  # docs/TESTKIT.md § Host worker budget: `atc doctor -v` shows the turn
 
 
+@pytest.mark.integration
+def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory)
+    sync_project.apply_plan(sync_project.build_plan(project, root), "sync")
+    write(project / "vendor" / "atc-testkit.json", "{}\n")  # testkit_contract.RECORD: the testkit line appears
+    write(root / "workspace.yaml", (root / "workspace.yaml").read_text(encoding="utf-8")
+          + "  absent:\n    repo: projects/absent\n    worktrees: worktrees/absent\n    state: state/absent-data\n")
+    names = [check.name for check in doctor.diagnose(root, {})]
+    assert names[names.index("atc-worktree"):names.index("pretooluse entries") + 1] == [
+        "atc-worktree",
+        "projects.demo.pin", "projects.demo.repo", "projects.demo.worktrees", "projects.demo.state",
+        "projects.demo.testkit", "projects.demo.integration",
+        "projects.absent.repo", "projects.absent.worktrees", "projects.absent.state",
+        "pretooluse entries",
+    ]
+
+
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     write(root / validator.POLICY_RELATIVE, "# INDEX.md\n")
