@@ -52,8 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
         "    apply each mutant of FILE alone to an export of SHA (default: the branch tip) and run its tests:\n"
         "    the TESTs after --, else of the tests the tree's selector picks for its edited paths plus its own\n"
         "    tests those the baseline saw run its edited lines (NOT_COVERED when none did); a mutant's kill_rule\n"
-        "    is failure or assertion. The baseline runs on the host's workers, and a later run on the same SHA,\n"
-        "    tests, recorder and testkit reuses it; one --mutants run uses a scratch at a time\n"
+        "    is failure or assertion. TESTs, a mutant's tests and its edit paths are relative to the repository\n"
+        "    root, unlike the tests of atc test ID --: one that names no path there is TEST_PATH_NOT_FOUND. The\n"
+        "    baseline runs on the host's workers, and a later run on the same SHA, tests, recorder and testkit\n"
+        "    reuses it; one --mutants run uses a scratch at a time\n"
         "atc test ID --candidate [--sha SHA]\n"
         "    the integration verifier on the candidate atc integrate ID would build (default SHA: the branch tip)\n"
         "atc test ID --clean      delete the task's scratches\n"
@@ -201,6 +203,33 @@ def run_tests(task: Task, args: argparse.Namespace, pytest_args: list[str], envi
     return testrun.run([*argv, *(["--", *pytest_args] if pytest_args else [])], environ)
 
 
+def test_paths(arguments: list[str]) -> list[tuple[str, str]]:
+    """Each judging test that names a path, with its file part (the text before ``::``): no option, no value right
+    after an option without ``=`` (testrun.distinct_tests's rule) and no ``@argfile``."""
+    return [(item, item.partition("::")[0]) for index, item in enumerate(arguments)
+            if not item.startswith(("-", "@"))
+            and not (index > 0 and arguments[index - 1].startswith("-") and "=" not in arguments[index - 1])]
+
+
+def check_test_paths(tests: list[str], entries: list[dict], directory: Path, commit: str) -> None:
+    """Every judging test given after ``--`` or in a mutant's ``tests`` names a file or directory of the export,
+    relative to its repository root (docs/TESTKIT.md § ``atc test ID --mutants FILE``); else
+    ``TEST_PATH_NOT_FOUND``, whose hint gives the root-relative form of a path written from the test directory."""
+    top = repository_top(directory, None)
+    prefix = directory.relative_to(top).as_posix()
+    given = [("after --", tests), *((f"in the tests of the mutant {entry['label']}", entry.get("tests", []))
+                                    for entry in entries)]
+    for where, arguments in given:
+        for item, path in test_paths(arguments):
+            if (top / path).exists():
+                continue
+            hint = "name the judging tests relative to the repository root"
+            if prefix != "." and (directory / path).exists():
+                hint = f"write {prefix}/{item}: judging tests are relative to the repository root, not to {prefix}"
+            raise Refusal("TEST_PATH_NOT_FOUND", f"{path} ({where}) names no file or directory of the export of "
+                                                 f"{commit[:checkout.SHORT_SHA]}", hint, code=9)
+
+
 def selected_mutants(entries: list[dict], directory: Path, place: Path,
                      environ: dict[str, str]) -> tuple[Path, list[str]]:
     """Each mutant judged by the tests the tree's selector picks for its edited paths, then its own ``tests``,
@@ -239,6 +268,7 @@ def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ:
     narrow = not tests
     place = locations.locate(environ).tmp / name
     with scratch.mutants_lock(place):
+        check_test_paths(tests, entries, directory, commit)
         if narrow:
             listing, tests = selected_mutants(entries, directory, place, environ)
         # The export's own verifier classifies its commit's input set.

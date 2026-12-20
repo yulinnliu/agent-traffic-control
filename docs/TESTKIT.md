@@ -1220,6 +1220,17 @@ not hold the pool for the small ones.
 - A mutant is a label, a list of edits `{path, old, new}` and optional
   `tests`, the pytest arguments that judge it in place of `--tests`, and
   `kill_rule`; edit paths and tests are relative to the repository root. A
+  run's pytest starts at the export's root, so the `TEST...` after `--` and
+  a mutant's `tests` are written from there (`adapters/python/tests/...`
+  where the tests live in `adapters/python`), unlike the `TEST...` of `atc
+  test ID --`, which run in the test directory. Under the scratch's lock,
+  before the selection and the baseline, the file part (before `::`) of each
+  of them that is no option, no value right after an option without `=` and
+  no `@argfile` must name a file or directory of the export: one that does
+  not stops the command with `STOP TEST_PATH_NOT_FOUND: <path> (after --)
+  names no file or directory of the export of <sha7>`, or `(in the tests of
+  the mutant <label>)` (exit 9), whose `hint:` writes the argument from the root when it names a
+  path of the test directory. A
   file that cannot be read, is not JSON or breaks that shape stops the
   command with `STOP MUTANTS_INVALID` and a `hint:` showing the shape, before
   the export or the scratch is touched. An `old` that does not occur exactly

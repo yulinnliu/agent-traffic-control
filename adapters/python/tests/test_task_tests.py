@@ -228,7 +228,8 @@ def test_mutants_judge_the_branch_tip_by_default_each_by_its_selected_and_own_te
     environment runs no selector, so a changed test file picks itself) and its own tests; a test file the branch
     changed that no mutant reaches stays out, so the baseline is never the task's related tests."""
     put(workspace.worktree, {"tests/test_value.py": "def test_value():\n    assert 2 == 2\n",
-                             "tests/test_other.py": "def test_other():\n    assert True\n"}, "test the widget")
+                             "tests/test_other.py": "def test_other():\n    assert True\n",
+                             "tests/test_own.py": "def test_own():\n    assert True\n"}, "test the widget")
     listing = write_mutants(tmp_path, [
         {"label": "a", "edits": DEMO_EDIT, "tests": ["tests/test_own.py"], "kill_rule": "assertion"},
         {"label": "b", "edits": TEST_EDIT}])
@@ -273,6 +274,43 @@ def test_tests_after_dashes_judge_every_mutant_from_the_given_file(
     assert Path(argv[3]) == listing.resolve() and "tests" not in entries[0]
     assert argv[argv.index("--tests") + 1:] == ["tests/test_value.py"] and "--lines" not in argv
     assert "--verifier-argv" not in argv  # the worktree's AGENTS.md names no verifier
+
+
+def test_a_judging_test_that_names_no_path_of_the_export_stops_before_the_run(
+        workspace: Workspace, calls: dict[str, list], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """docs/TESTKIT.md § ``atc test ID --mutants FILE``: the judging tests after -- and in a mutant's tests are
+    relative to the export's repository root; one naming no file or directory there is refused before the baseline,
+    while an option's value, a node ID's test part and an existing directory pass."""
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
+    assert workspace.run(TASK, "--mutants", str(listing), "--", "-k", "nothing/here", "--tb=short",
+                         "tests/test_value.py::test_value", "tests") == 0
+    assert workspace.run(TASK, "--mutants", str(listing), "--", "tests/test_absent.py::test_x") == 9
+    err = capsys.readouterr().err.splitlines()
+    tip = git(workspace.worktree, "rev-parse", "HEAD")
+    assert err[0] == (f"STOP TEST_PATH_NOT_FOUND: tests/test_absent.py (after --) names no file or directory of the "
+                      f"export of {tip[:7]}")
+    assert err[1] == "hint: name the judging tests relative to the repository root"
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT, "tests": ["tests/test_absent.py"]}])
+    assert workspace.run(TASK, "--mutants", str(listing)) == 9
+    assert "tests/test_absent.py (in the tests of the mutant a) names no file" in capsys.readouterr().err
+    assert len(calls["mutants"]) == 1
+
+
+def test_a_judging_test_written_from_the_test_directory_is_refused_with_its_root_relative_form(
+        workspace: Workspace, calls: dict[str, list], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A tree whose tests run in ``sub``: ``tests/...``, as ``atc test ID --`` takes it, names nothing at the
+    export's root, and the hint writes it from the root."""
+    git(workspace.worktree, "rm", "-q", "pyproject.toml", "tests/test_value.py")
+    put(workspace.worktree, {"sub/pyproject.toml": TESTKIT, "sub/tests/test_value.py": "def test_value():\n    pass\n"},
+        "move the tests into sub")
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
+    assert workspace.run(TASK, "--mutants", str(listing), "--", "tests/test_value.py::test_value") == 9
+    err = capsys.readouterr().err.splitlines()
+    assert err[0].startswith("STOP TEST_PATH_NOT_FOUND: tests/test_value.py (after --) names no file")
+    assert err[1] == ("hint: write sub/tests/test_value.py::test_value: judging tests are relative to the repository "
+                      "root, not to sub")
+    assert workspace.run(TASK, "--mutants", str(listing), "--", "sub/tests/test_value.py::test_value") == 0
+    assert calls["mutants"][0][0][-1] == "sub/tests/test_value.py::test_value"
 
 
 def test_an_export_names_its_own_verifier_argv_file_never_the_worktrees(

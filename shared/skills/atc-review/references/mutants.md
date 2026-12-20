@@ -14,6 +14,13 @@ Every `old` occurs exactly once in its file; one that does not aborts the
 run. Edits follow the file's line endings. A mutant's own `tests` are the
 pytest arguments that judge it in place of the default tests.
 
+Edit paths, the tests after `--` and a mutant's own `tests` are relative to
+the export's repository root, where its pytest starts:
+`adapters/python/tests/...` for tests in `adapters/python`, not the
+`tests/...` that `atc test <task> --` takes. A test path that names no file
+or directory of the export stops the command before the baseline with
+`TEST_PATH_NOT_FOUND` (exit 9); its `hint:` gives the root-relative form.
+
 ## Kill rule
 
 - `failure` (default): a mutated run that exits 1 with a `FAILED` line kills
@@ -28,9 +35,9 @@ pytest arguments that judge it in place of the default tests.
 
 - The scratch is registered to the task; a scratch registered to another
   task stops with `SCRATCH_TASK_MISMATCH` (exit 9).
-- The tests run with the export's own `.venv`, in the directory under the
-  tree whose `pyproject.toml` has `[tool.atc-testkit]`; without one,
-  `VENV_MISSING` (exit 9). An interpreter whose environment installs the
+- The tests run from the export's root with the `.venv` of the directory
+  under the tree whose `pyproject.toml` has `[tool.atc-testkit]`; without
+  one, `VENV_MISSING` (exit 9). An interpreter whose environment installs the
   tree's packages from another checkout stops with `COPY_IMPORT_MISMATCH`
   (exit 8), naming them.
 - `<sha>` must name a commit of the task's repository: otherwise
