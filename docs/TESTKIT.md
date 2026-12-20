@@ -640,7 +640,9 @@ less the test directory's prefix; a path outside it adds nothing.
   changed `.py` file beside a `test_*.py` in a directory with no
   `__init__.py` is also a helper module, named by its stem, for the test
   files of that directory alone. Other files name none; declared
-  dependents cover them (§ Declared dependents).
+  dependents cover them (§ Declared dependents). A helper module is a
+  module whose deepest root is neither a `packages/*/src` nor `src`, other
+  than a `test_*.py` or `conftest.py` file, or a directory's helper module.
 - **Test files.** Every `test_*.py` of the test directory, outside
   directories whose names start with `.` or `_` and `node_modules`, at any
   depth. Every import counts, inside functions too: `import a.b.c` and
@@ -650,11 +652,16 @@ less the test directory's prefix; a path outside it adds nothing.
   or `from P.m import X`, one hop, explicit names only. A test file that does
   not parse under the testkit's interpreter is selected with the line
   `UNPARSED <test path>`.
-- **Selection.** The changed test files, and the test files whose names
-  hold a changed module, one edge and no closure. A changed `conftest.py`
+- **Selection.** The changed test files, and the test files that import a
+  changed module directly or through a chain of helper modules: the walk
+  follows each helper module's imports, read as a test file's are, and stops
+  at a module of `packages/*/src` or `src`. When the paths name a changed
+  module, every helper module that does not parse is taken to reach it, with
+  the line `UNPARSED <path>` once per such module. A changed `conftest.py`
   below the test directory selects its directory, and a selected path below
-  it is dropped; a module a `conftest.py` imports or names in
-  `pytest_plugins` counts as that `conftest.py`. A changed `conftest.py` at
+  it is dropped; a module a `conftest.py` reaches, by an import or a
+  `pytest_plugins` name and then through helper modules, counts as that
+  `conftest.py`. A changed `conftest.py` at
   the test directory itself runs the full suite: pytest gets no path, as
   under `--all`, with the line `FULL conftest.py at the tree root`, and the
   `RELATED` line reads `all test paths`.
@@ -1045,8 +1052,8 @@ command of the root's `AGENTS.md`.
 
 One isolated pytest run for the task `ID` after the lint stage
 (§ Lint stage), its output kept in a log. By default it runs the related tests, the test files changed since the record's
-`base_sha`, the test files that import a changed module directly, one edge
-and no closure, and the declared dependents of the changed paths
+`base_sha`, the test files that reach a changed module directly or through
+helper modules (§ Default import edge), and the declared dependents of the changed paths
 (§ Declared dependents), in the task's worktree, in the scratch `<ID>`
 (`ATC_HOME.md` § Test scratch). `--sha SHA` runs them in an export of `SHA`,
 in the scratch `<ID>-<sha7>`, whose environment is built once; `--all` runs
@@ -1078,8 +1085,8 @@ scratch entries. In order:
 2. Unless `--all` or pytest arguments are given, the related tests come
    from the tree's `[tool.atc-testkit]` `selector`, a list of strings: the
    argv of a command that takes changed paths as arguments and, with `--direct` after them,
-   prints the changed test files and the test files one import from a changed
-   module as a JSON array on its last line. It runs with the run's Python and
+   prints the changed test files and the test files that reach a changed
+   module by the rule of § Default import edge as a JSON array on its last line. It runs with the run's Python and
    the tree as its working directory. The changed paths are
    `git diff --name-only <base_sha>` and the untracked files of the tree's
    working tree, relative to its top; for an export, the diff from
@@ -1412,7 +1419,7 @@ In `[tool.atc-testkit]`; the first seven keys are required:
 | `ci_platforms` | the CI platform matrix |
 | `ci_init` | the CI runner's initialization function, as `module:function` |
 | `ignore` | `--ignore` paths appended to a stage, under `nt` and `posix` |
-| `selector` | the argv of the command the related-test selection of `atc test ID` runs; with `--direct` after the changed paths it prints only the changed test files and the test files one import from a changed module, which `atc test ID` runs with the declared dependents (§ Commands); without it the testkit's default import edge serves (§ Default import edge) |
+| `selector` | the argv of the command the related-test selection of `atc test ID` runs; with `--direct` after the changed paths it prints only the changed test files and the test files that reach a changed module by the rule of § Default import edge, which `atc test ID` runs with the declared dependents (§ Commands); without it the testkit's default import edge serves (§ Default import edge) |
 | `dependents` | a table of test files or directories, each with the path patterns of the files it reads without importing them (§ Declared dependents) |
 | `toolchain` | the toolchain's name, `python` when absent (§ Toolchain) |
 | `worker_memory_mib` | the memory one test worker is counted to need, an integer from 1 to 65536; when absent, the project's recorded cost on a host, else 256 (§ Stages); any other value stops a run with `ATC_CONFIG_INVALID` (exit 9) |

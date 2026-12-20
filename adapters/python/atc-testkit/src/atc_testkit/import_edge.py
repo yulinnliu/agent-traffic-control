@@ -1,5 +1,5 @@
-"""The related tests of a tree that declares no ``selector``: the test files one import from a changed module
-(docs/TESTKIT.md § Default import edge). Read with ``ast``; no project code is imported."""
+"""The related tests of a tree that declares no ``selector``: the test files that reach a changed module directly or
+through helper modules (docs/TESTKIT.md § Default import edge). Read with ``ast``; no project code is imported."""
 from __future__ import annotations
 
 import ast
@@ -98,15 +98,25 @@ def roots(tree: Path) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _deepest_root(path: str, module_roots: Sequence[str]) -> str | None:
+    holding = [root for root in module_roots if root == "" or path.startswith(f"{root}/")]
+    return max(holding, key=len) if holding else None
+
+
+def _source_root(root: str) -> bool:
+    """Whether ``root`` is ``src`` or a ``packages/*/src``: a helper chain stops at its modules."""
+    parts = root.split("/")
+    return root == "src" or (len(parts) == 3 and parts[0] == "packages" and parts[2] == "src")
+
+
 def module_name(path: str, module_roots: Sequence[str]) -> str | None:
     """The module a ``.py`` path under the deepest of ``module_roots`` names (its package for ``__init__.py``)."""
     pure = PurePosixPath(path)
     if pure.suffix != ".py":
         return None
-    holding = [root for root in module_roots if root == "" or path.startswith(f"{root}/")]
-    if not holding:
+    root = _deepest_root(path, module_roots)
+    if root is None:
         return None
-    root = max(holding, key=lambda item: len(item))
     parts = list(pure.relative_to(root).parts) if root else list(pure.parts)
     parts[-1] = pure.stem
     if parts[-1] == "__init__":
@@ -169,6 +179,73 @@ class _Reexports:
         return {}
 
 
+def _names(tree: Path, relative: str, reexports: _Reexports) -> set[str]:
+    """The modules a file imports, with the submodule a package's ``__init__.py`` takes each ``from`` name from.
+    A file that does not parse raises."""
+    source = _parse(tree, relative)
+    names = set(source.names)
+    for base, taken in source.imports:
+        names |= {origin for name, origin in reexports.of(base).items() if name in taken} if base else set()
+    return names
+
+
+def _helper_files(tree: Path, module_roots: Sequence[str],
+                  test_directories: Iterable[str]) -> dict[str, list[str | tuple[str, str]]]:
+    """Each helper module's file, relative to the tree, with the names it goes by: its module name when its deepest
+    root is no ``src`` or ``packages/*/src``, and ``(directory, stem)`` when it is a directory's helper module."""
+    files: dict[str, list[str | tuple[str, str]]] = {}
+    for root in module_roots:
+        if _source_root(root):
+            continue
+        for directory, names, filenames in os.walk(tree / root if root else tree):
+            names[:] = sorted(name for name in names
+                              if not name.startswith((".", "_")) and name != SKIPPED_DIRECTORY)
+            for filename in sorted(filenames):
+                if filename.startswith("test_") or filename == CONFTEST:
+                    continue
+                path = (Path(directory) / filename).relative_to(tree).as_posix()
+                name = module_name(path, module_roots)
+                deepest = _deepest_root(path, module_roots)
+                if name is not None and deepest is not None and not _source_root(deepest):
+                    files.setdefault(path, []).append(name)
+    for directory in sorted(set(test_directories)):
+        if (tree / directory / "__init__.py").is_file():
+            continue
+        for file in sorted((tree / directory).glob("*.py")):
+            if not file.name.startswith("test_") and file.name != CONFTEST:
+                files.setdefault(file.relative_to(tree).as_posix(), []).append((directory, file.stem))
+    return files
+
+
+def _reaching(tree: Path, module_roots: Sequence[str], test_directories: Iterable[str], changed: set[str],
+              helpers: set[tuple[str, str]], reexports: _Reexports
+              ) -> tuple[set[str], set[tuple[str, str]], list[str]]:
+    """The helper modules (by name) and directory helpers (``(directory, stem)``) from which a changed module or
+    changed directory helper is reached through helper modules, and the paths of the helper modules that do not parse,
+    each taken to reach every changed module (docs/TESTKIT.md § Default import edge)."""
+    importers: dict[str | tuple[str, str], set[str | tuple[str, str]]] = {}
+    unparsed: list[str] = []
+    reached: set[str | tuple[str, str]] = {*changed, *helpers}
+    for path, keys in _helper_files(tree, module_roots, test_directories).items():
+        try:
+            names = _names(tree, path, reexports)
+        except (OSError, SyntaxError, ValueError):
+            unparsed.append(path)
+            reached |= set(keys)
+            continue
+        directory = _directory(path)
+        for target in {*names, *((directory, name) for name in names)}:
+            importers.setdefault(target, set()).update(keys)
+    stack = list(reached)
+    while stack:
+        for importer in importers.get(stack.pop(), ()):
+            if importer not in reached:
+                reached.add(importer)
+                stack.append(importer)
+    return ({key for key in reached if isinstance(key, str)},
+            {key for key in reached if isinstance(key, tuple)}, sorted(unparsed))
+
+
 def changed_tests(tree: Path, paths: Iterable[str]) -> list[str]:
     """The ``test_*.py`` files among ``paths`` (relative to the tree) that exist in it."""
     return [path for path in paths if PurePosixPath(path).name.startswith("test_") and path.endswith(".py")
@@ -176,8 +253,8 @@ def changed_tests(tree: Path, paths: Iterable[str]) -> list[str]:
 
 
 def direct(tree: Path, paths: Iterable[str]) -> Edge:
-    """The changed test files, the test files one import from a changed module and the directories of changed
-    ``conftest.py`` files, for ``paths`` relative to the tree (docs/TESTKIT.md § Default import edge)."""
+    """The changed test files, the test files that reach a changed module directly or through helper modules and the
+    directories of changed or reaching ``conftest.py`` files, for ``paths`` relative to the tree (docs/TESTKIT.md § Default import edge)."""
     paths = [path.replace("\\", "/") for path in paths]
     module_roots = roots(tree)
     tests, conftests = scan(tree)
@@ -194,22 +271,25 @@ def direct(tree: Path, paths: Iterable[str]) -> Edge:
                 and directory in test_directories and not (tree / directory / "__init__.py").is_file()):
             helpers.add((directory, pure.stem))
     reexports = _Reexports(tree, module_roots)
+    unparsed: list[str] = []
+    if changed or helpers:
+        reached, reached_helpers, unparsed = _reaching(tree, module_roots, test_directories, changed, helpers,
+                                                       reexports)
+        changed, helpers = changed | reached, helpers | reached_helpers
     chosen = changed_tests(tree, paths)
     notes = [DEFAULT_NOTE]
     for test in tests:
         if test in chosen:
             continue
         try:
-            source = _parse(tree, test)
+            names = _names(tree, test, reexports)
         except (OSError, SyntaxError, ValueError):
             chosen.append(test)
             notes.append(f"{UNPARSED} {test}")
             continue
-        names = set(source.names)
-        for base, taken in source.imports:
-            names |= {origin for name, origin in reexports.of(base).items() if name in taken} if base else set()
         if names & changed or any(directory == _directory(test) and stem in names for directory, stem in helpers):
             chosen.append(test)
+    notes += [f"{UNPARSED} {path}" for path in unparsed]
     affected = {path for path in paths if PurePosixPath(path).name == CONFTEST}
     for conftest in conftests:
         if conftest in affected:

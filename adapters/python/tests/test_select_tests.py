@@ -429,7 +429,7 @@ def test_the_declared_selector_prints_the_json_form():
     assert "tests/test_testkit_release.py" in json.loads(done.stdout)
 
 
-def test_direct_is_the_changed_tests_and_the_tests_one_edge_from_a_changed_module(graph, capsys):
+def test_direct_is_the_changed_tests_and_the_tests_a_changed_module_reaches_through_helpers(graph, capsys):
     preflight = f"{ADAPTER}/src/atc_cli/scripts/git_preflight.py"
     assert "tests/test_git_preflight.py" in select_tests.direct([preflight], graph)
     assert set(select_tests.direct([preflight], graph)) < set(chosen(graph, preflight))
@@ -437,6 +437,15 @@ def test_direct_is_the_changed_tests_and_the_tests_one_edge_from_a_changed_modul
         "tests/test_tooling.py"]
     assert select_tests.main(["--json", "--paths", f"{ADAPTER}/scripts/build_testkit_release.py", "--direct"]) == 0
     assert json.loads(capsys.readouterr().out) == ["tests/test_testkit_release.py"]
+
+
+def test_direct_follows_test_helper_modules_and_no_other_module(tmp_path, monkeypatch):
+    graph = small_graph(tmp_path, monkeypatch, {
+        "tests/conftest.py": "", "tests/aid.py": "import changed\n", "scripts/changed.py": "",
+        "scripts/wrapper.py": "import changed\n", "tests/test_aid.py": "import aid\n",
+        "tests/test_wrapper.py": "import wrapper\n",
+    })
+    assert select_tests.direct([f"{ADAPTER}/scripts/changed.py"], graph) == ["tests/test_aid.py"]
 
 
 class _ReadCounter(list):

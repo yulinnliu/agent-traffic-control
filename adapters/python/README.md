@@ -154,7 +154,7 @@ uv run --locked python scripts/select_tests.py --json --paths A B  # the test fi
 uv run --locked python scripts/select_tests.py --paths A B         # select for workspace-relative paths
 uv run --locked python scripts/select_tests.py --base REF --run -- -x   # another base; pytest arguments after --
 uv run --locked python scripts/select_tests.py --run --workers 4   # the worker count for the stages
-uv run --locked python scripts/select_tests.py --direct            # the changed test files and their direct importers as a JSON array
+uv run --locked python scripts/select_tests.py --direct            # the changed test files and the test files that import a changed module directly or through a test helper module, as a JSON array
 ```
 
 The changed paths run from the merge base of `main` and `HEAD` to the working

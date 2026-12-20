@@ -402,9 +402,16 @@ def describe(selection: TestSelection, explain: bool = False) -> str:
 
 
 def direct(paths: Iterable[str], graph: Graph | None = None) -> list[str]:
-    """The changed test files and the test files that import or name a changed module directly (one edge, not the
-    closure), relative to the adapter: ``atc test ID``'s related subset."""
+    """The changed test files and the test files that import or name a changed module directly or through ``tests/``
+    helper modules (not the closure), relative to the adapter: ``atc test ID``'s related subset."""
     graph = graph or Graph()
+    helpers = {name for name, module in graph.modules.items()
+               if module.path.startswith(f"{TESTS}/") and not PurePosixPath(module.path).name.startswith("test_")}
+    reached = {test: graph._closure_over(graph.edges[graph.by_path[test].name] & helpers,
+                                         lambda name: graph.edges[name] & helpers)
+               for test in graph.tests}
+    edges = {test: graph.edges[graph.by_path[test].name].union(*(graph.edges[name] for name in reached[test]))
+             for test in graph.tests}
     chosen: set[str] = set()
     for path in (path.replace("\\", "/") for path in paths):
         if path in graph.tests:
@@ -412,7 +419,7 @@ def direct(paths: Iterable[str], graph: Graph | None = None) -> list[str]:
             continue
         named = module_name(path)
         if named is not None and named[0] in graph.modules:
-            chosen |= {test for test in graph.tests if named[0] in graph.edges[graph.by_path[test].name]}
+            chosen |= {test for test in graph.tests if named[0] in edges[test]}
     return sorted(test.removeprefix(f"{ADAPTER}/") for test in chosen)
 
 
@@ -439,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workers", help="worker count for --run, checked by the stage runner")
     parser.add_argument("--direct", action="store_true",
                         help="print as a JSON array only the changed test files and the test files that import a "
-                             "changed module directly")
+                             "changed module directly or through a test helper module")
     shown = parser.add_mutually_exclusive_group()
     shown.add_argument("--explain", action="store_true", help="also list each selected test file with its cause")
     shown.add_argument("--json", action="store_true",

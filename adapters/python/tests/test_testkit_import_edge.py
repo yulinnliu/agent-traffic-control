@@ -83,6 +83,51 @@ def test_a_changed_module_selects_the_test_files_one_import_from_it(tmp_path: Pa
     assert (edge.tests, edge.full, edge.notes) == (expected, False, (import_edge.DEFAULT_NOTE,))
 
 
+CHAINS = {
+    "pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["scripts"]\n',
+    "src/pkg/__init__.py": "", "src/pkg/ledger.py": "", "src/pkg/other.py": "from pkg import ledger\n",
+    "scripts/helper_a.py": "import helper_b\n", "scripts/helper_b.py": "from pkg import ledger\nimport helper_a\n",
+    "tests/test_chain.py": "import helper_a\n", "tests/test_other.py": "from pkg import other\n",
+    "tests/local_a.py": "import local_b\n", "tests/local_b.py": "from pkg import ledger\n",
+    "tests/test_local.py": "import local_a\n", "tests/test_none.py": "import json\n",
+}
+
+
+@pytest.mark.parametrize(("changed", "expected"), [
+    (["src/pkg/ledger.py"], ["tests/test_chain.py", "tests/test_local.py"]),
+    (["scripts/helper_b.py"], ["tests/test_chain.py"]),
+    (["tests/local_b.py"], ["tests/test_local.py"]),
+    (["src/pkg/other.py"], ["tests/test_other.py"]),
+])
+def test_a_changed_module_selects_the_test_files_that_reach_it_through_helper_modules(
+        tmp_path: Path, changed: list[str], expected: list[str]) -> None:
+    """A chain of helper modules, a cycle among them and a chain of directory helpers reach; the walk stops at a
+    module of ``src``, so ``src/pkg/other.py`` importing the changed module brings in no test of its own."""
+    edge = import_edge.direct(make(tmp_path / "tree", CHAINS), changed)
+    assert (edge.tests, edge.full, edge.notes) == (expected, False, (import_edge.DEFAULT_NOTE,))
+
+
+def test_a_helper_module_that_does_not_parse_reaches_every_changed_module(tmp_path: Path) -> None:
+    tree = make(tmp_path / "tree", {**CHAINS, "scripts/bad.py": "def (\n", "tests/test_bad.py": "import bad\n"})
+    edge = import_edge.direct(tree, ["src/pkg/other.py"])
+    assert edge.tests == ["tests/test_bad.py", "tests/test_other.py"]
+    assert edge.notes == (import_edge.DEFAULT_NOTE, "UNPARSED scripts/bad.py")
+    edge = import_edge.direct(tree, ["tests/test_none.py", "README.md"])
+    assert (edge.tests, edge.notes) == (["tests/test_none.py"], (import_edge.DEFAULT_NOTE,))
+
+
+def test_a_pythonpath_at_the_tree_root_stops_the_walk_at_src(tmp_path: Path) -> None:
+    """A module is a helper by its deepest root, so ``src/pkg/other.py`` under root ``""`` is not one; nor is a
+    ``conftest.py``."""
+    tree = make(tmp_path / "tree", {
+        **CHAINS, "pyproject.toml": '[tool.pytest.ini_options]\npythonpath = [".", "scripts"]\n',
+        "scripts/conftest.py": "from pkg import ledger\n", "tests/test_conf.py": "import conftest\n"})
+    edge = import_edge.direct(tree, ["src/pkg/ledger.py"])
+    assert "tests/test_chain.py" in edge.tests
+    assert "tests/test_other.py" not in edge.tests
+    assert "tests/test_conf.py" not in edge.tests
+
+
 def test_a_test_file_that_does_not_parse_is_selected_with_a_line(tmp_path: Path) -> None:
     tree = make(tmp_path / "tree", {**PACKAGE, "tests/test_broken.py": "def (\n"})
     edge = import_edge.direct(tree, ["src/pkg/other.py"])
@@ -101,6 +146,8 @@ CONFTESTS = {
 @pytest.mark.parametrize(("files", "changed", "expected"), [
     ({"tests/sub/conftest.py": ""}, ["tests/sub/conftest.py", "tests/sub/test_a.py"], ["tests/sub"]),
     ({}, ["src/pkg/ledger.py"], ["tests/fixtures"]),
+    ({"tests/fixtures/conftest.py": "import guard\n", "scripts/guard.py": "from pkg import ledger\n"},
+     ["src/pkg/ledger.py"], ["tests/fixtures"]),
     ({}, ["gone/conftest.py"], []),
 ])
 def test_a_changed_subdirectory_conftest_selects_its_directory(tmp_path: Path, files: dict[str, str],
@@ -116,10 +163,11 @@ def test_a_changed_subdirectory_conftest_selects_its_directory(tmp_path: Path, f
     ("", ["conftest.py"]),
     ("pytest_plugins = ('atc_testkit.plugin', 'guard')\n", ["scripts/guard.py"]),
     ("pytest_plugins = 'guard'\n", ["scripts/guard.py"]),
+    ("pytest_plugins = 'chained'\n", ["src/pkg/ledger.py"]),
 ])
 def test_the_tree_root_conftest_and_the_modules_it_loads_run_the_full_suite(tmp_path: Path, root: str,
                                                                             changed: list[str]) -> None:
-    tree = make(tmp_path / "tree", {**CONFTESTS, "conftest.py": root})
+    tree = make(tmp_path / "tree", {**CONFTESTS, "conftest.py": root, "scripts/chained.py": "import pkg.ledger\n"})
     edge = import_edge.direct(tree, changed)
     assert (edge.tests, edge.full) == ([], True)
     assert edge.notes == (import_edge.DEFAULT_NOTE, import_edge.FULL_NOTE)
