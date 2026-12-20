@@ -204,11 +204,10 @@ def run_tests(task: Task, args: argparse.Namespace, pytest_args: list[str], envi
 
 
 def test_paths(arguments: list[str]) -> list[tuple[str, str]]:
-    """Each judging test that names a path, with its file part (the text before ``::``): no option, no value right
-    after an option without ``=`` (testrun.distinct_tests's rule) and no ``@argfile``."""
+    """Each judging test that names a path, with its file part (the text before ``::``): no option, no value of an
+    option that takes one (``testrun.is_test``) and no ``@argfile``."""
     return [(item, item.partition("::")[0]) for index, item in enumerate(arguments)
-            if not item.startswith(("-", "@"))
-            and not (index > 0 and arguments[index - 1].startswith("-") and "=" not in arguments[index - 1])]
+            if testrun.is_test(arguments, index) and not item.startswith("@")]
 
 
 def check_test_paths(tests: list[str], entries: list[dict], directory: Path, commit: str) -> None:

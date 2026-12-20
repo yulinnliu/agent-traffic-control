@@ -264,6 +264,14 @@ def test_a_runs_recorded_workers_are_its_last_worker_option(arguments: list[str]
      ["tests", "--deselect", "tests/a.py::t", "--deselect", "tests/b.py::u"]),
     (["-p", "a", "-p", "b"], ["-p", "a", "-p", "b"]),
     ([".", "-x"], [".", "-x"]),
+    # an option that takes no value leaves the path after it a test; an unknown option takes one
+    (["-x", "tests", "tests/test_a.py"], ["-x", "tests"]),
+    (["--lf", "tests", "tests/test_a.py"], ["--lf", "tests"]),
+    (["-xvs", "tests", "tests/test_a.py"], ["-xvs", "tests"]),
+    (["-xk", "tests", "tests/test_a.py"], ["-xk", "tests", "tests/test_a.py"]),
+    (["-kfoo", "tests", "tests/test_a.py"], ["-kfoo", "tests"]),
+    (["--plugin-option", "tests", "tests/test_a.py"], ["--plugin-option", "tests", "tests/test_a.py"]),
+    (["--", "tests", "tests/test_a.py"], ["--", "tests"]),  # every item after a bare -- is a path
 ])
 def test_each_test_path_runs_once_and_a_path_below_another_is_left_out(arguments: list[str],
                                                                        expected: list[str]) -> None:

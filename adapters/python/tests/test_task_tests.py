@@ -296,6 +296,25 @@ def test_a_judging_test_that_names_no_path_of_the_export_stops_before_the_run(
     assert len(calls["mutants"]) == 1
 
 
+def test_a_test_path_after_an_option_that_takes_no_value_is_checked_and_a_value_never_is(
+        workspace: Workspace, calls: dict[str, list], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """docs/TESTKIT.md § ``atc test ID --mutants FILE``: the item after ``-x``, ``-vs``, ``--lf`` or a bare ``--`` is
+    a judging test and must name a path of the export; the value of ``-k``, ``--basetemp``, ``-p`` or an option
+    pytest does not list as taking none passes, a path that does not exist included."""
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
+    assert workspace.run(TASK, "--mutants", str(listing), "--", "-k", "absent/k", "--basetemp", "absent/base",
+                         "-p", "absent.plugin", "--plugin-option", "absent/value", "-xk", "absent/cluster",
+                         "tests/test_value.py") == 0
+    for flag in ("-x", "-vs", "--lf", "--"):
+        assert workspace.run(TASK, "--mutants", str(listing), "--", flag, "tests/test_absent.py") == 9
+        assert capsys.readouterr().err.startswith(
+            "STOP TEST_PATH_NOT_FOUND: tests/test_absent.py (after --) names no file")
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT, "tests": ["-x", "tests/test_absent.py"]}])
+    assert workspace.run(TASK, "--mutants", str(listing)) == 9
+    assert "tests/test_absent.py (in the tests of the mutant a) names no file" in capsys.readouterr().err
+    assert len(calls["mutants"]) == 1
+
+
 def test_a_judging_test_written_from_the_test_directory_is_refused_with_its_root_relative_form(
         workspace: Workspace, calls: dict[str, list], tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A tree whose tests run in ``sub``: ``tests/...``, as ``atc test ID --`` takes it, names nothing at the

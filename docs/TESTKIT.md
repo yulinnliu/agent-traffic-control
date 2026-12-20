@@ -1184,8 +1184,15 @@ stops the command with `NO_TESTS` before the baseline. That list goes to
 the baseline runs their union, never the task's related tests. Each run is pytest with `-x` and a
 900-second timeout, its tests naming each path once: a path or node ID equal
 to or below another among them is left out, since pytest given a directory
-and a path in it collects only the narrower; an option and the item right
-after an option without `=` stay in place. Before the baseline the command takes the host worker
+and a path in it collects only the narrower; an option and the value of an
+option that takes one stay in place. An option takes a value unless it
+carries it (after `=`, or after its letter in a group of short options, as
+`-kfoo`) or it is one of the options of pytest and pytest-xdist that take
+none (`-x`, `-q`, `-v`, `-s`, `-l`, `--lf`, `--ff`, `--sw`, `--pdb` and the
+like); a group of short options takes one when its first letter that is
+not such an option ends it (`-xk`). Any other option, another plugin's or a
+conftest's, counts as taking a value. Every item after a bare `--` is a
+test path, as pytest reads it. Before the baseline the command takes the host worker
 tokens `atc test ID` takes for those tests (§ Commands, `atc test ID` step
 6: the default count, at most one worker per 8 collected tests and at
 least 2, or an `-n K` among them as a flag), also when it reuses the
@@ -1227,8 +1234,8 @@ not hold the pool for the small ones.
   where the tests live in `adapters/python`), unlike the `TEST...` of `atc
   test ID --`, which run in the test directory. Under the scratch's lock,
   before the selection and the baseline, the file part (before `::`) of each
-  of them that is no option, no value right after an option without `=` and
-  no `@argfile` must name a file or directory of the export: one that does
+  of them that is no option, no value of an option that takes one (as the
+  run's tests read them, above) and no `@argfile` must name a file or directory of the export: one that does
   not stops the command with `STOP TEST_PATH_NOT_FOUND: <path> (after --)
   names no file or directory of the export of <sha7>`, or `(in the tests of
   the mutant <label>)` (exit 9), whose `hint:` writes the argument from the root when it names a

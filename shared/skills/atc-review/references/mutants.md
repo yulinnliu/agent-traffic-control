@@ -20,6 +20,10 @@ the export's repository root, where its pytest starts:
 `tests/...` that `atc test <task> --` takes. A test path that names no file
 or directory of the export stops the command before the baseline with
 `TEST_PATH_NOT_FOUND` (exit 9); its `hint:` gives the root-relative form.
+The item after an option that takes no value (`-x`, `-q`, `-v`, `--lf`, ...)
+is such a test path, and so is every item after a bare `--`; the value of
+an option that takes one (`-k`, `-m`, `-p`, `--basetemp`, any option of
+another plugin or a conftest) is never checked.
 
 ## Kill rule
 
