@@ -364,6 +364,55 @@ def apply_skew(checks: list[Check], root_line: Check, state: str | None) -> list
     return [*head, root_line, *notes, *others]
 
 
+def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
+                   workspace_file: Path) -> list[Check]:
+    """One registered project's lines: its pin, its repo, worktrees and state directories, its testkit contract
+    and its integration plan; a project whose repository is missing ends after its directories."""
+    checks: list[Check] = []
+    project_path = (root / entry["repo"]).resolve()
+    if project_path.is_dir():
+        checks.append(pin_check(SimpleNamespace(name=name, repo=str(project_path)), installed, history))
+    for field in ("repo", "worktrees", "state"):
+        path = (root / entry[field]).resolve()
+        exists = path.is_dir()
+        if field == "repo":
+            status = "READY" if exists else "ERROR"
+        else:
+            status = "READY" if exists else "NOT_INITIALIZED"
+        checks.append(Check(f"projects.{name}.{field}", status, str(path)))
+    if not project_path.is_dir():
+        return checks
+    import testkit_contract
+    if testkit_contract.record(project_path) is not None:
+        problems = testkit_contract.problems(project_path, hooks=True)
+        checks.append(Check(f"projects.{name}.testkit", "ERROR" if problems else "READY",
+                            '; '.join(problems) if problems else 'version, artifact, hook and CI contract current'))
+    try:
+        plan = sync_project.build_plan(project_path, root,
+                                       tool_dirs=validator.load_skill_harnesses(workspace_file).get(name, validator.TOOL_DIRS))
+    except ValueError as exc:
+        checks.append(Check(f"projects.{name}.integration", "ERROR", str(exc)))
+        return checks
+    collisions = [item for item in plan if item.action == "collision"]
+    drift = [item for item in plan if item.action in ("create", "update")]
+    if collisions:
+        checks.append(
+            Check(
+                f"projects.{name}.integration",
+                "ERROR",
+                f"{len(collisions)} ownership/policy collisions",
+            )
+        )
+    elif drift:
+        checks.append(
+            Check(f"projects.{name}.integration", "ERROR", f"{len(drift)} missing or drifted items")
+        )
+    else:
+        managed = sum(1 for item in plan if "managed adapter" in item.detail)
+        checks.append(Check(f"projects.{name}.integration", "READY", f"{managed} managed adapters current"))
+    return checks
+
+
 def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout: Path | None = None,
              record: object = None) -> list[Check]:
     """``checkout`` is the canonical checkout the guard reads, by default ``root``; ``record`` stands for the
@@ -427,48 +476,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     history = release_pin.history(root)
     installed = release_pin.installed(repo=lambda: history)
     for name, entry in projects.items():
-        project_path = (root / entry["repo"]).resolve()
-        if project_path.is_dir():
-            checks.append(pin_check(SimpleNamespace(name=name, repo=str(project_path)), installed, history))
-        for field in ("repo", "worktrees", "state"):
-            path = (root / entry[field]).resolve()
-            exists = path.is_dir()
-            if field == "repo":
-                status = "READY" if exists else "ERROR"
-            else:
-                status = "READY" if exists else "NOT_INITIALIZED"
-            checks.append(Check(f"projects.{name}.{field}", status, str(path)))
-        project_path = (root / entry["repo"]).resolve()
-        if not project_path.is_dir():
-            continue
-        import testkit_contract
-        if testkit_contract.record(project_path) is not None:
-            problems = testkit_contract.problems(project_path, hooks=True)
-            checks.append(Check(f"projects.{name}.testkit", "ERROR" if problems else "READY",
-                                '; '.join(problems) if problems else 'version, artifact, hook and CI contract current'))
-        try:
-            plan = sync_project.build_plan(project_path, root,
-                                           tool_dirs=validator.load_skill_harnesses(workspace_file).get(name, validator.TOOL_DIRS))
-        except ValueError as exc:
-            checks.append(Check(f"projects.{name}.integration", "ERROR", str(exc)))
-            continue
-        collisions = [item for item in plan if item.action == "collision"]
-        drift = [item for item in plan if item.action in ("create", "update")]
-        if collisions:
-            checks.append(
-                Check(
-                    f"projects.{name}.integration",
-                    "ERROR",
-                    f"{len(collisions)} ownership/policy collisions",
-                )
-            )
-        elif drift:
-            checks.append(
-                Check(f"projects.{name}.integration", "ERROR", f"{len(drift)} missing or drifted items")
-            )
-        else:
-            managed = sum(1 for item in plan if "managed adapter" in item.detail)
-            checks.append(Check(f"projects.{name}.integration", "READY", f"{managed} managed adapters current"))
+        checks += project_checks(name, entry, root, installed, history, workspace_file)
 
     if workspace_file.is_file() and not validator.FAILURES:
         checks += hook_checks(workspace_file)
