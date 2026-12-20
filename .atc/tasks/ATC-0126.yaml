@@ -1,0 +1,18 @@
+task_id: ATC-0126
+title: The PowerShell write model reads cmd /c, a location pop and a substitution through one helper each
+repository: yulinnliu/agent-traffic-control
+base_sha: 8083f404734c1e3e95842e0c30e83c0368805e61
+scope: 'Step 2 of ATC-0124''s design (`git show 722ebc3e79ac26fd64352d36dcb575a369072273:docs/design/ATC-0124.md` § 2.3; the design is not in the working tree): in `adapters/python/src/atc_cli/scripts/write_targets.py`, replace the copies of the `cmd /c` reading, the location pop and the substitution with the helpers § 2.3 gives (`cmd_line_writes`, `Shell.pop_location`, `expanded`), at every site it names and with the final text it gives. The argument lookups stay as they are. A refactor: no command, refusal, message, output line, exit code or order of checks changes, and no test changes; the pinning cases ATC-0125 added and the existing hook tests must pass unchanged. Line numbers in § 2.3 are of base `229ccc8`; ATC-0125 changed tests only, so they still hold for the code.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 8083f404734c1e3e95842e0c30e83c0368805e61
+branch: claude+ATC-0126
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-20: 「開 task 做第 2 步」 — step 2 of ATC-0124 § Recommended work, the `write_targets` helpers; step 3 (`doctor` project checks) waits for the Owner''s word.'
