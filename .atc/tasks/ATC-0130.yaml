@@ -1,0 +1,19 @@
+task_id: ATC-0130
+title: The mutant run's path check also reads a test path that follows an option taking no value
+repository: yulinnliu/agent-traffic-control
+base_sha: f0dfc89bbfaa4664cb0438c47dda4320b512597a
+scope: '`task_tests.test_paths` (`adapters/python/src/atc_cli/scripts/task_tests.py`) skips every argument right after an option written without `=`, the rule of `testrun.distinct_tests`, so in `-x tests/absent.py` the path is never checked and the run still ends in a silent red baseline. Skip only the value of an option that takes one: an argument after an option that takes no value (`-x`, `-q`, `-v`, `--lf`, ...) is checked as a judging test. A value of an option that takes one (`-k`, `-m`, `-n`, `-p`, `--basetemp`, ...) is never refused, including a path-valued one that does not exist. The step report states how the code decides whether an option takes a value, and why that holds for the options the export''s pytest and its plugins accept. Where `testrun.distinct_tests` shares the rule and the same fix applies, the two read one helper. docs/TESTKIT.md § `atc test ID --mutants FILE` and the atc-review skill''s `references/mutants.md` (canonical under `shared/skills/`) state the rule the
+  code follows.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: f0dfc89bbfaa4664cb0438c47dda4320b512597a
+branch: claude+ATC-0130
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-21: 「開 task 一併修」 — before the next release, close the gap ATC-0128''s review left: a test path right after an option without a value (`-x tests/x.py`) is not checked.'
