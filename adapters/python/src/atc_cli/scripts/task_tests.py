@@ -15,7 +15,8 @@ import os
 import sys
 from pathlib import Path
 
-from atc_testkit import checkout, desktop, locations, mutant_run, scratch, testrun, toolchain as toolchains
+from atc_testkit import checkout, desktop, locations, mutant_run, pytest_options, scratch, testrun, \
+    toolchain as toolchains
 from atc_testkit.config import tool_table
 
 import cli_conventions
@@ -205,9 +206,9 @@ def run_tests(task: Task, args: argparse.Namespace, pytest_args: list[str], envi
 
 def test_paths(arguments: list[str]) -> list[tuple[str, str]]:
     """Each judging test that names a path, with its file part (the text before ``::``): no option, no value of an
-    option that takes one (``testrun.is_test``) and no ``@argfile``."""
+    option that takes one (``pytest_options.is_test``) and no ``@argfile``."""
     return [(item, item.partition("::")[0]) for index, item in enumerate(arguments)
-            if testrun.is_test(arguments, index) and not item.startswith("@")]
+            if pytest_options.is_test(arguments, index) and not item.startswith("@")]
 
 
 def check_test_paths(tests: list[str], entries: list[dict], directory: Path, commit: str) -> None:

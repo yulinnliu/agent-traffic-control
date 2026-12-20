@@ -23,7 +23,10 @@ or directory of the export stops the command before the baseline with
 The item after an option that takes no value (`-x`, `-q`, `-v`, `--lf`, ...)
 is such a test path, and so is every item after a bare `--`; the value of
 an option that takes one (`-k`, `-m`, `-p`, `--basetemp`, any option of
-another plugin or a conftest) is never checked.
+another plugin or a conftest) is never checked. The narrowing reads its
+tests the same way: a file or directory among them narrows and a node ID
+among them runs first, also after `-x` or a bare `--`, while an option's
+value stays as given.
 
 ## Kill rule
 

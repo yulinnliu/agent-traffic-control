@@ -173,7 +173,7 @@ From the baseline's line records (§ Line recorder):
 
 - The tests of a mutant are then the tests that executed a line it changes,
   ordered to reach a kill soonest under `-x`: the node IDs named among its own
-  tests first, then the others fastest first, in collection order among equal
+  tests first (a node ID that is an option's value is not named), then the others fastest first, in collection order among equal
   times and with a test without a time last, then its other items in place.
   For a mutant that names its own `tests` they are only those inside the
   files and directories of its file-level tests; for one that names none

@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 
 from . import scratch
+from .pytest_options import is_test
 from .locations import Refusal
 
 DIRECTORY = "lines"
@@ -595,13 +596,9 @@ def _ranges(lines: Iterable[int]) -> list[list[int]]:
 
 
 def _narrowable(tree: Path, tests: Sequence[str]) -> list[bool]:
-    """Which items of ``tests`` are a file or directory of the tree, not the value of an option before them."""
-    flags = []
-    for index, item in enumerate(tests):
-        after_option = index > 0 and tests[index - 1].startswith("-") and "=" not in tests[index - 1]
-        flags.append(not item.startswith("-") and "::" not in item and not after_option
-                     and (tree / item).exists())
-    return flags
+    """Which items of ``tests`` are a test path (``is_test``) without ``::`` that names a file or directory of the
+    tree."""
+    return [is_test(tests, index) and "::" not in item and (tree / item).exists() for index, item in enumerate(tests)]
 
 
 def _within(name: str, item: str) -> bool:
@@ -655,9 +652,9 @@ def choose(mutant: Mapping, tests: Sequence[str], tree: Path, prepared: Prepared
 def ordered(narrowed: Sequence[str], kept: Sequence[str], seconds: Mapping[str, float]) -> list[str]:
     """A mutant's tests in the order that reaches a kill soonest under ``-x``: the node IDs named among its own tests
     first, then the narrowed tests fastest first (collection order among equals, a test without a time last), then
-    the other kept items, an option and its value in place."""
-    leading = {index for index, item in enumerate(kept) if "::" in item and not item.startswith("-")
-               and not (index > 0 and kept[index - 1].startswith("-") and "=" not in kept[index - 1])}
+    the other kept items, an option and its value in place. Narrowing takes out only test paths, never an option or
+    its value, so ``is_test`` reads ``kept`` as it reads the whole list."""
+    leading = {index for index, item in enumerate(kept) if "::" in item and is_test(kept, index)}
     named = [kept[index] for index in sorted(leading)]
     rest = [item for index, item in enumerate(kept) if index not in leading]
     fastest = sorted(range(len(narrowed)), key=lambda index: (seconds.get(narrowed[index], float("inf")), index))

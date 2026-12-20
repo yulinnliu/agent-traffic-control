@@ -122,6 +122,10 @@ def test_a_mutants_named_tests_run_first_then_the_rest_fastest_first(tree: Path,
                           record)
     # the named test first, then B1 (0.5 s) before A1 (no time), and an option's value stays after its option
     assert choice.tests == [A2, B1, A1, "--deselect", A1]
+    # a node ID after an option that takes no value, or after a bare --, is named and runs first
+    for given in ([*FILES, "-x", A2], [*FILES, "-p", "x", "--", A2]):
+        choice = lines.choose(mutant("or _within(link, directory))"), given, tree, prepared, record)
+        assert choice.tests == [A2, B1, A1, *given[2:-1]]
 
 
 @pytest.mark.unit
@@ -185,8 +189,12 @@ def test_a_mutant_names_no_tests_when_it_has_none_or_only_the_selections(entry: 
 def test_files_and_directories_narrow_and_other_items_stay(tree: Path, tmp_path: Path) -> None:
     prepared = lines.prepare(tmp_path, tree, [mutant("    if link: return 1")])
     record = record_of(tree, tmp_path, [(A1, 12), (B1, 12)], [A1, B1])
-    choice = lines.choose(mutant("    if link: return 1"), ["tests", "-x", "tests/test_b.py"], tree, prepared, record)
-    assert choice.tests == [A1, B1, "-x", "tests/test_b.py"]  # a path after an option stays as given
+    choice = lines.choose(mutant("    if link: return 1"), ["tests", "-p", "tests/test_b.py"], tree, prepared, record)
+    assert choice.tests == [A1, B1, "-p", "tests/test_b.py"]  # the value of an option that takes one stays as given
+    # a path after an option that takes no value, and every item after a bare --, is a test path and narrows
+    for given in (["-x", "tests/test_b.py"], ["-vs", "tests/test_b.py"], ["-p", "x", "--", "tests/test_b.py"]):
+        narrowed = lines.choose(mutant("    if link: return 1"), given, tree, prepared, record)
+        assert narrowed.tests == [B1, *given[:-1]]
     only_b = lines.choose(mutant("    if link: return 1"), ["tests/test_b.py"], tree, prepared, record)
     assert only_b.tests == [B1]
     gone = lines.choose(mutant("    if link: return 1"), ["tests/test_absent_from_tree.py", "tests/test_b.py"], tree, prepared,

@@ -1287,8 +1287,11 @@ not hold the pool for the small ones.
   of it, the xdist controller and every worker, started its recorder. Only
   the baseline records, together with each test's seconds from its setup
   to its teardown. The tests of a mutant are then the tests that executed a line it changes, ordered to reach a kill soonest under `-x` (`docs/development/TESTKIT_INTERNALS.md` § Choosing a mutant's tests). A file or directory among its file-level tests narrows
-  to those tests; a node ID, an option and a path right after an option stay
-  among them, unchanged. A mutant that names no `tests` of its own (none in
+  to those tests; a node ID, an option and an option's value stay among
+  them, unchanged. Which item is a test path and which is an option's value
+  follows the rule the run's tests are read by (above): a path after an
+  option that takes no value (`-x tests/test_a.py`) and every item after a
+  bare `--` is a test path, which narrows, and a node ID there is named. A mutant that names no `tests` of its own (none in
   its entry, or `selected: true`) also gets every recorded test that executed
   a line it changes from outside those files and directories: a test that
   reaches the edited module only through a helper, which the import edge
