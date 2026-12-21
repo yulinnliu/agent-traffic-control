@@ -1,0 +1,19 @@
+task_id: ATC-0134
+title: A test run never moves the host's Git Bash /tmp into its scratch
+repository: yulinnliu/agent-traffic-control
+base_sha: 00fe8e3917c583f97cfac67d59339cdc68c0d1a6
+scope: '- Cause, reproduced 12-21 in an isolated copy of Git Bash: `etc/fstab` mounts `/tmp` as `usertemp`; the first msys process of the installation resolves it from its own `TEMP`, and every msys process of the user shares that mapping until the last one ends. A run gives its children a scratch `TEMP`, so a bash it starts while no other msys process runs moves `/tmp` of every session on the host into the scratch. Once the scratch is deleted, each bash prints `bash.exe: warning: could not find /tmp, please create!`, and files other sessions wrote to `/tmp` can go with the scratch. - Proposed fix: on Windows, before a run starts its first child with a scratch `TEMP`, it starts one idle msys process of the host''s Git Bash with the host''s own temporary directory and keeps it until the run''s children have ended. It covers every entry that gives children a scratch `TEMP`: `atc test` in each form, mutant runs, the candidate and the `atc integrate` verifier. A nested run, whose own `TEMP`
+  is already a scratch, still uses the host''s directory or relies on the outer run''s process. - The process ends with its run, also when the run is killed or times out; it holds no scratch, worktree or environment directory open, and is not reported as a leftover child. A host without Git Bash, and every other platform, runs as today. No change to the host''s Git installation, `fstab` or user environment. - A test shows the mapping holds, on an isolated copy of the msys files in the test''s scratch (its shared mapping is separate from the host''s), and fails without the fix; it skips where Git Bash is absent. If the proposed fix does not hold, stop and report the evidence with the alternative. - `docs/TESTKIT.md` states the behaviour where it describes the run''s temporary directory.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 00fe8e3917c583f97cfac67d59339cdc68c0d1a6
+branch: claude+ATC-0134
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-21 「先修再發版」: fix the cause of the `/tmp` warning in its own task, before the next release.'
