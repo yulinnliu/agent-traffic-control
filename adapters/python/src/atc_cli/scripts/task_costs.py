@@ -36,7 +36,9 @@ HIGH_LEAST = 5
 HIGH_FACTOR = 2
 TOKENS = ("input", "cache_read", "cache_write", "cache_write_1h", "output")
 COUNTS = ("sessions", "calls", *TOKENS, "max_context", "last_context", "rewritten", "large_results", "rounds", "unsure")
-FIELDS = ("until", "task", "project", "role", "atc_version", *COUNTS)
+NAMES = ("until", "task", "project", "role", "atc_version")
+FIELDS = (*NAMES, *COUNTS)
+NULLABLE = ("rounds", "unsure")
 
 
 class Unrecorded(Exception):
@@ -82,7 +84,8 @@ class Reader:
             with path.open(encoding="utf-8", errors="replace") as handle:
                 for line in handle:
                     if time.monotonic() > self.deadline:
-                        raise Unrecorded(f"reading took more than {READ_LIMIT:.0f} s")
+                        raise Unrecorded(f"reading took more than {READ_LIMIT:.0f} s; run the same close again to "
+                                         "record it")
                     yield line
         except FileNotFoundError:
             return
@@ -300,14 +303,35 @@ def records(path: Path) -> list[dict]:
         text = path.read_text(encoding="utf-8", errors="replace")
     except FileNotFoundError:
         return []
-    return [entry for entry in map(_entry, text.splitlines())
-            if set(FIELDS) <= set(entry) and entry["role"] in ROLES and isinstance(entry["until"], str)]
+    return [entry for entry in map(_entry, text.splitlines()) if _is_record(entry)]
+
+
+def _is_record(entry: dict) -> bool:
+    """Whether a line has every field with a value of its kind: text for a name, a number for a count."""
+    return (all(isinstance(entry.get(name), str) for name in NAMES) and entry["role"] in ROLES
+            and all((entry[name] is None and name in NULLABLE)
+                    or (isinstance(entry[name], (int, float)) and not isinstance(entry[name], bool))
+                    for name in COUNTS if name in entry) and set(COUNTS) <= set(entry))
+
+
+def _torn(path: Path) -> bool:
+    """Whether the file ends inside a line, as a write that was cut off leaves it."""
+    try:
+        with path.open("rb") as handle:
+            if handle.seek(0, os.SEEK_END) == 0:
+                return False
+            handle.seek(-1, os.SEEK_END)
+            return handle.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
 
 
 def _append(path: Path, rows: list[dict]) -> None:
-    """The task's lines, written in a single call."""
+    """The task's lines, written in a single call and never onto a torn last line."""
     path.parent.mkdir(parents=True, exist_ok=True)
     data = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows).encode("utf-8")
+    if _torn(path):
+        data = b"\n" + data
     descriptor = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
     try:
         os.write(descriptor, data)

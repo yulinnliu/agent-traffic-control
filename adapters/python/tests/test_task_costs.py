@@ -282,6 +282,51 @@ def test_a_refused_item_records_nothing(closing, monkeypatch: pytest.MonkeyPatch
     assert (code, payload["cost"], payload["cost_lines"], host.store.exists()) == (3, None, [], False)
 
 
+@pytest.mark.parametrize("field, value", [
+    ("output", "12"), ("input", None), ("calls", True), ("unsure", "0.5"), ("rounds", [1]), ("task", 5), ("until", None),
+])
+def test_a_stored_line_with_a_value_of_another_kind_is_skipped(closing, field: str, value: object,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    host, environ = closing
+    host.run.mkdir()
+    good = row(OTHER, "writer", input=3000)
+    host.store.write_text("".join(json.dumps(entry) + "\n" for entry in (
+        {**row("DEMO-0009", "writer"), field: value}, good)), encoding="utf-8")
+    assert task_costs.records(host.store) == [good]
+    code, payload = close(host.ws, environ, capsys)
+    assert code == 0 and payload["cost_lines"] == ["cost 2k: writers 1k, reviewers 1k"]
+    assert task_command.main(["cost"], root=host.ws.root, environ=environ, cwd=str(host.ws.repo)) == 0
+    assert [line.split()[0] for line in capsys.readouterr().out.splitlines()] == [
+        "task", TASK, OTHER, "mean"]
+
+
+@pytest.mark.parametrize("torn", ['{"task": "DEMO-0009", "ro', "", "whole\n"], ids=["cut", "empty", "whole"])
+def test_a_record_after_a_line_that_was_cut_off_stays_whole(closing, torn: str,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+    host, environ = closing
+    host.run.mkdir()
+    host.store.write_text(torn, encoding="utf-8", newline="\n")
+    stored = close(host.ws, environ, capsys)[1]["cost"]
+    assert len(stored) == 2 and task_costs.records(host.store) == stored
+    text = host.store.read_text(encoding="utf-8")
+    assert text.startswith(torn) and "\n\n" not in text and not text.startswith("\n")
+
+
+@pytest.mark.parametrize("argv", [(), ("--abandon",)], ids=["integrated", "abandoned"])
+def test_the_same_close_run_again_records_what_the_limit_cut_off(closing, argv: tuple[str, ...],
+                                                                 monkeypatch: pytest.MonkeyPatch,
+                                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    host, environ = closing
+    if argv:
+        (host.ws.repo / ".git" / "atc" / "integrations.jsonl").unlink()
+    with monkeypatch.context() as limited:
+        limited.setattr(task_costs, "READ_LIMIT", -1.0)
+        code, payload = close(host.ws, environ, capsys, *argv)
+    assert code == 0 and payload["cost_lines"][0].endswith("; run the same close again to record it)"), payload
+    code, payload = close(host.ws, environ, capsys, *argv)
+    assert code == 0 and [entry["role"] for entry in payload["cost"]] == ["writer", "reviewer"]
+
+
 def test_cost_lists_tasks_and_roles(host: Host, capsys: pytest.CaptureFixture[str]) -> None:
     def cost(*argv: str) -> tuple[int, str, str]:
         code = task_command.main(["cost", *argv], root=host.ws.root, environ=host.environ, cwd=str(host.ws.repo))

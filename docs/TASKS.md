@@ -375,7 +375,10 @@ exit code or what the close deletes.
 - A call is one message `id` of type `assistant` with `usage` that is not all
   0, counted once over all the task's files, with the largest `output_tokens`
   its lines give. A line that is not JSON is skipped.
-- Reading stops after 20 seconds, and nothing is recorded.
+- Reading stops after 20 seconds, and nothing is recorded. A task that was open
+  for weeks on a host with thousands of transcripts can reach that limit when
+  their files are not in the system's file cache; the first run puts them there,
+  so the same close, run again, normally records the task.
 
 ### What is stored
 
@@ -414,7 +417,8 @@ instead. `--json` has `cost`, the list of the lines appended or `null`, and
 ### `atc task cost`
 
 `atc task cost [ID] [--project P] [--since DATE] [--json]` reads the store alone
-and writes nothing. A line that is not a record is skipped; a store that cannot
+and writes nothing. A line without every field of the table above, or with a
+value of another kind, is skipped, here and by the close; a store that cannot
 be read stops with `ERROR COST_STORE` (exit 2).
 
 - Without `ID`: one row per task recorded in the project, the last 20 or all
