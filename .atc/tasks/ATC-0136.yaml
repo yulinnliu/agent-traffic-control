@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-21 「發版後開task 但你的建議和計劃也要再經過獨立審核和優化」: the coordinator''s proposals are input, not rulings; the design optimizes them and is reviewed independently before the Owner rules.'
+- 'Owner 12-21, on design section 3 after the independent reading passed: 3.1 A bounded foreground waits; 3.2 A the atc-reviewer agent type, in this repository only; 3.3 A nothing in this task, a separate measurement first.'
