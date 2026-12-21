@@ -211,7 +211,9 @@ is sent back.
   `$f='<output>'; $n=0; while ($n++ -lt 32 -and -not (Select-String -LiteralPath $f -Pattern '^\[(exited with code|killed)' -Quiet)) { Start-Sleep 5 }; Get-Content -LiteralPath $f -Tail 5`;
   elsewhere, in Bash:
   `f='<output>'; for i in $(seq 32); do grep -qE '^\[(exited with code|killed)' "$f" && break; sleep 5; done; tail -n 5 "$f"`.
-  Each wait keeps the 5-minute cache alive; ending the turn, Monitor
+  Send one wait call per message: the calls of one message run one after
+  another, and several together outlast the 5-minute cache. A short read may
+  go beside it. Each wait keeps the cache alive; ending the turn, Monitor
   included, loses the cache and wakes the coordinator. After 12 waits end the
   turn with one line naming the run: its completion wakes you.
 - Model and effort per role: the `atc-coordinator` skill's Claude adapter,
