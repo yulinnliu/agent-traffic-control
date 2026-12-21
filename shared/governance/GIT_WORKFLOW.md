@@ -122,12 +122,34 @@ The branch bound before first mutation is authoritative. One active writer; tran
 
 ## Before formal review: history is draft
 
-Until formal review, the owner may amend, squash, regroup
-(`git reset --soft <base>` + one commit per group), or rebase onto a newer
-mainline within the task's authority. Amend related corrections to the same
-unpublished draft change; use separate commits for distinct reviewable changes.
-Consolidate the final commit structure before final self-verification and
-formal review, so evidence and review identify the commits that will land.
+A commit of the topic is **frozen**, with every commit below it, when:
+
+- a step report has delivered it for review, until the verdict;
+- a PASS covers it; a PASS on a design that the same task then implements
+  binds the design's content and freezes no commit;
+- it is published, or another branch builds on it;
+- it is an outside contributor's; a rebase onto `main` before formal review
+  may still move it.
+
+Every other commit is **open**. Within the task's authority the owner may
+amend, squash or regroup open commits (`git reset --soft <base>` + one commit
+per group, `<base>` being the last frozen commit, or without one the merge
+base with `main`), or rebase the topic onto a newer mainline.
+
+Before final self-verification and formal review, consolidate the open
+commits, so evidence and review identify the commits that will land. Each
+commit is one distinct reviewable change, complete with its tests.
+Documentation that covers several changes may be one commit, and a file move
+may be its own commit before the edits to the moved files. A commit that only
+corrects, completes or updates an earlier open one is folded into it:
+
+- a fix into the change it fixes;
+- a design's revisions into one design commit;
+- the task record's updates, the coordinator's included, into the commit that
+  opened the record.
+
+What corrects, completes or updates a frozen commit, or a record already on
+`main`, is a new commit; the open record updates among them are one commit.
 
 ### Mainline check before final self-verification
 
@@ -175,18 +197,18 @@ for alignment with task-oriented branch naming.
 
 ## After formal review: reviewed commits are frozen
 
-- Never amend, squash, rebase, or force-push a commit at or below the
-  reviewed SHA, except as the FAIL bullet below allows.
-- A further change is a new commit on top. Only that delta needs review, and
-  its verdict names the new tip.
-- After a FAIL verdict the writer may instead amend or squash the fixes into
-  the reviewed commits. The verdict's SHA is void; the re-review reads
-  `git range-diff` of the old and the new tip against the findings, and
-  `atc test <task> --candidate` runs on the new tip. Not when another branch stacks on the
-  reviewed commits or the topic was pushed; after a PASS the history stays
-  frozen as above.
+- Never amend, squash, rebase, or force-push a frozen commit (§ Before formal
+  review).
+- A further change to frozen commits is a new commit on top. After a PASS only
+  that delta needs review, and its verdict names the new tip.
+- After a FAIL verdict the commits its review froze are open again, and the
+  writer folds the fixes into the commits they correct. The verdict's SHA is
+  void; the re-review reads `git range-diff` of the old and the new tip
+  against the findings, or `git diff` of the two tips where commits were
+  regrouped, and `atc test <task> --candidate` runs on the new tip.
 - If the reviewed SHA is no longer an ancestor of the branch tip, the review
-  is void: the branch needs a full re-review, except after the amend above.
+  is void: the branch needs a full re-review, except after the fold above. A
+  design's PASS still binds the design's content.
 - Rewriting anyway (for example, task authority explicitly chooses a rebase) is allowed only as an
   explicit decision, and voids the review the same way.
 - The one exception is the rebase `Integrate` requires of an unpublished topic

@@ -122,7 +122,10 @@ same task and record.
 End every completed step with a step report in the shape governance
 `DELIVERY.md` § 8.1 gives, sent to the coordinator only:
 
-1. Run the tests the task's test level names (governance `VERIFICATION.md`
+1. Consolidate the topic's open commits (governance `GIT_WORKFLOW.md`
+   § Before formal review); a design step that an implementation follows may
+   leave it to the implementation's report. Then run the tests the task's
+   test level names (governance `VERIFICATION.md`
    § Testing, Test levels): `atc test <task>` for the related tests; the
    report gives each command with its summary line. Under `strict` you write
    and run no mutant: the report lists every guard the change adds or alters,
@@ -155,12 +158,15 @@ only on the fetched tip; never continue from a stale base. For a published
 topic, confirm that the remote branch tip equals the tip you continue from
 before the first commit.
 
-After a PASS the reviewed SHA is frozen; fixes go in new commits. After a
-FAIL verdict the writer may amend or squash the fixes into the reviewed
-commits instead (governance `GIT_WORKFLOW.md` § After formal review) and
-reports the new tip. Commits the writer did not make, such as the
-coordinator's `atc task update`, stay separate commits with their content; a
-rebase may move them.
+Which commits are open, and the `<base>` of a regrouping, is governance
+`GIT_WORKFLOW.md` § Before formal review. The coordinator commits
+`atc task update` on your branch while you work, so regroup from a clean
+tree: note the branch tip, `git reset --soft <base>`, commit each group by its
+paths (`git commit -- <paths>`), the opening commit with all the paths it had,
+then read `git status --porcelain`, which is empty, and
+`git diff <noted tip> <new tip>`. Content the new tip lacks is restored. A
+task record update the new tip adds is a ruling committed meanwhile: keep it,
+folded like the others. Nothing else differs.
 
 ## Writer: after a PASS
 

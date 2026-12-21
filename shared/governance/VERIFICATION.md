@@ -345,10 +345,9 @@ that ran and the revision it ran against.
 A SHA's first review is a fresh reviewer: a subagent or a separate session
 that has not seen the writer's conversation. A re-review that only fixes the
 last round's findings continues the same reviewer, on its own model, with the
-findings and the fix diff (after a FAIL amend, `GIT_WORKFLOW.md` § After
-formal review, the `git range-diff`); new design or new files get a fresh
-reviewer. No rule requires the
-final round to be fresh.
+findings and the fix diff (after a FAIL, the comparison `GIT_WORKFLOW.md`
+§ After formal review names); new design or new files get a fresh reviewer.
+No rule requires the final round to be fresh.
 
 A review runs in this order: the lint stage on the reviewed SHA, reading the
 diff, the mutants a `strict` task needs, then the candidate. A lint failure

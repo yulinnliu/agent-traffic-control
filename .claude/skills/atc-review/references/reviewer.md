@@ -45,8 +45,8 @@ one `atc test <task> --mutants` call. Tests and mutants run in the foreground
 
 Whether you review fresh or as a continued re-review is governance
 `VERIFICATION.md` § Independent review; a continued re-review reads the fix
-diff against your last round's findings, after a FAIL amend the
-`git range-diff` of the old and the new tip, and runs
+diff against your last round's findings, after a FAIL the
+comparison governance `GIT_WORKFLOW.md` § After formal review names, and runs
 `atc test <task> --candidate` on the new tip.
 
 The steps run lint first, then reading, then execution: 1, 2, 3, 5, 6, then
@@ -59,7 +59,13 @@ from reading is sent as a FAIL with no test or mutant run after it.
    premise is stale (for example, `main` moved, a referenced file or section
    was renamed, or a count changed), re-check against current state and
    continue; do not stop to ask the holder to verify a premise you can check
-   yourself. Done when the branch tip equals that SHA.
+   yourself.
+   Except in the review of a design step that an implementation follows, read
+   `git log --stat <base>..<SHA the step report names>`: a commit that
+   governance `GIT_WORKFLOW.md` § Before formal review folds into an earlier
+   one, open when the report was sent, is a FAIL finding, sent with the
+   findings of the reading.
+   Done when the branch tip equals that SHA.
 2. **Build a scratch copy and lint it** with
    `atc test <task> --lint --sha <sha>`, or in a project without
    `atc-testkit` with `atc checkout <project> <sha> --no-git --task <task>`

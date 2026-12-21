@@ -35,8 +35,9 @@ Work rules:
     report"); never the full suite: the reviewer's `atc test <ID> --candidate`
     is the one full run. Under `strict`, no mutant: the step report lists the
     guards (`file:line` and what each blocks) for the reviewer's mutants.
-  - Amend before review; after review, new commits, except after a FAIL
-    verdict (governance GIT_WORKFLOW.md § After formal review).
+  - Before each review, fold fixes and updates into the open commits they
+    correct; what corrects a frozen commit is a new commit (governance
+    GIT_WORKFLOW.md § Before formal review).
   - No background shells, no polling (governance DELIVERY.md § Background
     work).
   - No version bump unless shared/conformance/CLI.md requires it.
