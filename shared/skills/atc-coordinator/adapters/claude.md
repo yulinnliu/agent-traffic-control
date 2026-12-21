@@ -50,8 +50,9 @@
     600000,
     `sleep 10; atc task close <ID> --check && atc task close <ID>`, the pause
     letting an archived session's process end; (4) the hand-over edit with
-    `wrap_up`; (5) the report. A refusal or a leftover in (3) is settled
-    before (4).
+    `wrap_up`; (5) the report, which ends by suggesting `/compact` when this
+    session's context is about 170K tokens or more; only the Owner can run it,
+    and never mid-task. A refusal or a leftover in (3) is settled before (4).
 - Sessions are archived at close-out (step 6) through the session
   management tools, and each reviewer subagent of the task that is still
   running or waiting is stopped there with TaskStop, after its last
@@ -60,9 +61,6 @@
   its own, with no other tool call beside it. On the refusal "a hook changed
   this call's input after auto mode reviewed it", resend it once with exactly
   the input the refusal quotes.
-- After a task's close-out and archive, when this session's context is
-  about 200K tokens or more, the report to the Owner ends by suggesting
-  they run `/compact`, which only the Owner can run. Never mid-task.
 - The Claude desktop app adds a Run button to a single-line fenced block
   tagged `bash`; the command runs in the Terminal panel, whose shell may be
   PowerShell, outside your tools and hooks. Give each Owner-run command

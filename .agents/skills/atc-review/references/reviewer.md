@@ -37,6 +37,12 @@ mechanism or serves no need of the task, and optional otherwise:
   left to the implementer. Detail at that level is what this lens asks
   for and never a zoom-out finding.
 
+A text-only task with a design ("Writer: the design step") has this one
+review. Confirm from `git diff --name-only <base>..<tip>` and the diff that
+the range is text-only; one that is not is a FAIL finding. Read the design
+through zoom out and check the evidence its choices rest on; implementation
+readiness does not apply, since the final text is in the diff.
+
 Read the diff at the reviewed SHA (`git diff <base>..<tip>`), and a whole
 file only for what the diff cannot settle. Send test and mutant output to a
 file in the scratch directory and read its summary lines; run all mutants in

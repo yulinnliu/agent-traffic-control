@@ -124,7 +124,8 @@ The branch bound before first mutation is authoritative. One active writer; tran
 
 A commit of the topic is **frozen**, with every commit below it, when:
 
-- a step report has delivered it for review, until the verdict;
+- a step report has delivered it for review, until the verdict, or until the
+  coordinator returns the report before a reviewer has started;
 - a PASS covers it; a PASS on a design that the same task then implements
   binds the design's content and freezes no commit;
 - it is published, or another branch builds on it;

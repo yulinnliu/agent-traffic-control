@@ -117,6 +117,14 @@ same task and record.
 - The design step adds no status and no role: the same writer and reviewer
   carry it, with the step report below and the review of
   `references/reviewer.md`.
+- A **text-only** task has one review, of the design and the final text
+  together. Text-only means that the range changes only `.md` files and task
+  records, and no line a program acts on: no fixture, conformance
+  contract, frontmatter, or value a tool reads from `AGENTS.md`. The design then holds the evidence,
+  the reasons and the Owner's choices, and leaves the final text to its own
+  files. The writer first reports the choices, asking for no review; after
+  the rulings it writes the text and sends the step report. Once the range
+  stops being text-only, the design is reviewed first.
 
 ## Writer: the step report
 
@@ -167,7 +175,10 @@ paths (`git commit -- <paths>`), the opening commit with all the paths it had,
 then read `git status --porcelain`, which is empty, and
 `git diff <noted tip> <new tip>`. Content the new tip lacks is restored. A
 task record update the new tip adds is a ruling committed meanwhile: keep it,
-folded like the others. Nothing else differs.
+folded like the others. Nothing else differs. `git commit -- <paths>` takes a
+file whole: for a file two groups share, first write the earlier group's
+version of it, and after that group's commit restore the final one with
+`git checkout <noted tip> -- <file>`.
 
 ## Writer: after a PASS
 
@@ -202,6 +213,10 @@ is sent back.
 - A task whose deliverable is a report (a measurement, an investigation)
   commits it as `docs/design/<task ID>.md` or sets `keep: reports` in its
   record; otherwise close-out deletes it from `~/.atc/reports`.
+- Search a large file first (`grep -n`), then read the function and its
+  callers by line range. A command's output over about 30,000 characters
+  returns as a short preview and a file, and each page read back from that
+  file is another call.
 - On Windows every command that spawns tests (`atc test`,
   `atc integrate --check`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on

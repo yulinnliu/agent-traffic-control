@@ -12,6 +12,10 @@
 - A task whose deliverable is a report (a measurement, an investigation)
   commits it as `docs/design/<task ID>.md` or sets `keep: reports` in its
   record; otherwise close-out deletes it from `~/.atc/reports`.
+- Search a large file first (`grep -n`), then read the function and its
+  callers by line range. A command's output over about 30,000 characters
+  returns as a short preview and a file, and each page read back from that
+  file is another call.
 - On Windows every command that spawns tests (`atc test`,
   `atc integrate --check`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on

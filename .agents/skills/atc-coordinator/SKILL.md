@@ -78,9 +78,8 @@ whose full text is missing is handled as § Stops says. An integration that
 the Owner again.
 
 The task record receives only what the project's `AGENTS.md` lets a topic's
-own commits write; session names belong only in the hand-over, which keeps
-the map from task ID to session and nothing a record, Git or
-`integrations.jsonl` already holds.
+own commits write. A session's title names its task (§ Sessions and
+decisions), so no file maps the two.
 
 ## Briefs and proposals
 
@@ -116,7 +115,9 @@ the map from task ID to session and nothing a record, Git or
   goes into the task record's `decisions`.
 - **Design phase.** A task that needs a design starts with the writer's design
   step (`atc-review` "Writer: the design step"); no status or role is added
-  for it.
+  for it. For a text-only task, as that section defines it, put the choices to
+  the Owner when the writer reports them, and start the reviewer once, on the
+  final text.
 
 ## Steps
 
@@ -226,11 +227,12 @@ the map from task ID to session and nothing a record, Git or
      or anything else is the Owner's question.
    - Update the coordinator hand-over the project's handoff rules call for
      (`hami-handoff-reminder` `references/handoff-document.md` § The handoff
-     document and § Updating `CURRENT.md`): one file, current state, what
-     waits on the Owner. Remove the task's open-task line and every queue,
-     observation and waiting item the task resolved. The closed task only
-     extends the one line that gives the range of closed task IDs, with no
-     narrative.
+     document and § Updating `CURRENT.md`): one file with what waits on the
+     Owner, the queue, observations and next steps. Remove each item the task
+     resolved; with none, leave the file as it is. What a command prints stays
+     out: tasks and tips (`atc task list -v`), closed tasks
+     (`integrations.jsonl`), `main` and its unpushed commits
+     (`atc push <name> --check`), reports (`~/.atc/reports`).
    - Report the result to the Owner. Ask the Owner only about the
      exceptions: those `DELIVERY.md` § Close-out sends there (`REFUSED` and
      `ANOMALY` lines, items outside the task, a pinned or idle session's
@@ -239,8 +241,7 @@ the map from task ID to session and nothing a record, Git or
 
    Done when the last close reads `left: none`, or each part it names is
    kept by the record's `keep` or put to the Owner as an exception, and the
-   hand-over has no open-task line for the task and no item it resolved, and
-   its range line covers the task.
+   hand-over holds no item the task resolved.
 7. **Hand the Owner the push** (`DELIVERY.md` § 10). Where the project's
    `AGENTS.md` declares `Pushes: batched`, report how many commits `main` is
    ahead of `origin/main` as status, and take the rest of this step only when
@@ -254,11 +255,11 @@ the map from task ID to session and nothing a record, Git or
    it is done when that reports `CURRENT`, or its listing no longer contains
    that SHA (a later integration is waiting), and
    `git ls-remote origin refs/heads/main` naming that SHA or a descendant
-   is the cross-check. Then bring the hand-over's push state up to date.
+   is the cross-check.
 
    Done when the push is read from `atc push <name> --check` and confirmed
-   by `git ls-remote`, or waits on the Owner and the hand-over says so, or
-   the push is batched and the count is reported.
+   by `git ls-remote`, or waits on the Owner, or the push is batched and the
+   count is reported.
 
 For a status question, read `atc task list --all`.
 
