@@ -142,6 +142,23 @@ def test_a_run_whose_own_process_or_ancestor_holds_the_turn_takes_none(tmp_path:
     assert verifier_turn.rows(pool, prune=False) == []
 
 
+def test_a_run_reads_its_own_row_without_opening_the_file(tmp_path: Path, pool: Path,
+                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """On POSIX closing any descriptor of the row drops the lock that shows other runs it is alive."""
+    environ = {workers.POOL_DIRECTORY: str(pool)}
+    opened: list[Path] = []
+    for owner, name in ((Path, "open"), (os, "open")):
+        real = getattr(owner, name)
+        monkeypatch.setattr(owner, name, lambda path, *args, real=real, **options: (
+            opened.append(Path(path)), real(path, *args, **options))[1])
+    with verifier_turn.turn(environ, project="root", task="ATC-0001", candidate="a" * 40, log=tmp_path / "v.log",
+                            timeout=60, say=print):
+        (own,) = files(pool)
+        assert opened.count(own) == 1  # the descriptor that holds the lock
+        assert [(row.pid, row.task) for row in verifier_turn.rows(pool, prune=False)] == [(os.getpid(), "ATC-0001")]
+        assert opened.count(own) == 1
+
+
 def test_a_killed_holder_frees_the_turn_and_its_row_is_pruned(tmp_path: Path, pool: Path) -> None:
     holder, _go = start(tmp_path, pool)
     _, pid = held(holder)

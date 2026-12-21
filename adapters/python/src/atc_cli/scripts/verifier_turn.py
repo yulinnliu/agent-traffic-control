@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import time
@@ -53,8 +52,7 @@ class _TurnRow(host_workers._OwnRow):
 
 def _read(path: Path) -> TurnRow | None:
     try:
-        with path.open("rb") as handle:
-            data = json.loads(handle.read(host_workers.ROW_BYTES).decode("utf-8").strip() or "null")
+        data = host_workers._row_data(path)
         return TurnRow(int(data["pid"]), str(data["project"]), str(data["task"]), str(data["candidate"]),
                        str(data["log"]), data.get("waiting_since"), data.get("held_since"))
     except (OSError, ValueError, KeyError, TypeError):

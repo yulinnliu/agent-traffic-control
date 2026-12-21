@@ -734,6 +734,8 @@ def test_a_processs_own_row_stays_alive_when_its_lock_does_not_conflict_with_its
     try:
         assert [row.label for row in budget.pool.rows()] == ["own"]
         assert budget.row.path.exists() and workers.ROW_LOCK_OFFSET not in probed
+        monkeypatch.setattr(Path, "open", lambda path, *_args, **_options: pytest.fail(f"opened {path}"))
+        assert [row.label for row in workers.holders(pool_dir)] == ["own"]
     finally:
         monkeypatch.undo()
         budget.release(grant)

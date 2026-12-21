@@ -290,10 +290,20 @@ def _minutes(seconds: float) -> str:
     return f"{int(seconds // 60)}m" if seconds >= 60 else f"{int(seconds)}s"
 
 
+def _row_data(path: Path) -> dict | None:
+    """What the row says. A row of this process is not opened: on POSIX, closing any descriptor of a file drops the
+    locks the process holds on it, and other runs would read the row as dead. A file that cannot be read raises
+    ``OSError``, one that is no JSON ``ValueError``."""
+    own = _OWN_ROWS.get(_row_key(path))
+    if own is not None:
+        return dict(own.data)
+    with path.open("rb") as handle:
+        return json.loads(handle.read(ROW_BYTES).decode("utf-8").strip() or "null")
+
+
 def _read_row(path: Path) -> Row | None:
     try:
-        with path.open("rb") as handle:
-            data = json.loads(handle.read(ROW_BYTES).decode("utf-8").strip() or "null")
+        data = _row_data(path)
         return Row(int(data["pid"]), str(data["label"]), str(data["stage"]), len(data["tokens"]), int(data["want"]),
                    int(data["floor"]), data.get("granted_at"), data.get("waiting_since"), int(data["reserved"]), path,
                    str(data.get("log") or ""), str(data.get("limit") or ""))
@@ -301,7 +311,7 @@ def _read_row(path: Path) -> Row | None:
         return None
 
 
-_OWN_ROWS: set[str] = set()
+_OWN_ROWS: dict[str, _OwnRow] = {}
 
 
 def _row_key(path: Path) -> str:
@@ -351,9 +361,9 @@ class _OwnRow:
         self.fd = _open(self.path)
         if not _try_lock(self.fd, ROW_LOCK_OFFSET):
             raise OSError(f"{self.path} is locked by another process")
-        _OWN_ROWS.add(_row_key(self.path))
         self.data: dict = {"pid": os.getpid(), "label": label, "stage": "", "tokens": [], "want": 0, "floor": 0,
                            "granted_at": None, "waiting_since": None, "reserved": 0, "log": "", "limit": ""}
+        _OWN_ROWS[_row_key(self.path)] = self
         atexit.register(self.remove)
 
     @property
@@ -367,7 +377,7 @@ class _OwnRow:
         os.write(self.fd, text + b" " * (ROW_BYTES - len(text)))
 
     def remove(self) -> None:
-        _OWN_ROWS.discard(_row_key(self.path))
+        _OWN_ROWS.pop(_row_key(self.path), None)
         try:
             _unlock(self.fd, ROW_LOCK_OFFSET)
             os.close(self.fd)
