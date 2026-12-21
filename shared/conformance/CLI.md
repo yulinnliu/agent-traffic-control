@@ -58,7 +58,7 @@ workspace root is never compared, and an install that records no commit
 
 | Group | Commands |
 | --- | --- |
-| Task lifecycle | `task` (`create`, `update`, `list`, `resume`, `close`), `test`, `policy` (`render`), `integrate`, `push` |
+| Task lifecycle | `task` (`create`, `update`, `list`, `resume`, `close`, `cost`), `test`, `policy` (`render`), `integrate`, `push` |
 | Workspace | `init`, `add`, `remove`, `sync`, `doctor`, `guard`, `checkout`, `hook` |
 
 `atc hook` is the command a PreToolUse hook entry runs: it reads no

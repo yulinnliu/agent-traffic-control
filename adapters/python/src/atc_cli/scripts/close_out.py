@@ -6,6 +6,7 @@ the reviewed SHA from the newest PASS review.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime, timezone
 import json
 import os
@@ -19,6 +20,7 @@ from atc_testkit import locations, scratch
 import cli_conventions
 from cli_conventions import Refusal
 import managed_worktree as hw
+import task_costs
 import task_records
 
 INTEGRATIONS = ("atc", "integrations.jsonl")
@@ -327,7 +329,12 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
             except (OSError, UnicodeError) as error:
                 lines.append(f"REFUSED {report} ({error})")
     left = None if check else left_of(ctx, repo, branch, task, tmp, locations.atc_home(environ), worktree)
-    return report_close(task, lines, check, verbose, as_json, root, left)
+
+    def cost() -> tuple[list[dict] | None, list[str]]:
+        reviews = {report.name for report in reports.glob(f"{task}-*.md") if report.stem.endswith("-review")}
+        return task_costs.record(repo, project.name, task, record, reviews, environ)
+
+    return report_close(task, lines, check, verbose, as_json, root, left, None if check else cost)
 
 
 def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Path, home: Path,
@@ -357,7 +364,10 @@ def left_text(left: dict, root: Path) -> str:
 
 
 def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_json: bool, root: Path,
-                 left: dict | None = None) -> int:
+                 left: dict | None = None,
+                 cost: Callable[[], tuple[list[dict] | None, list[str]]] | None = None) -> int:
+    """Print the run and return its exit code; ``cost`` records the task's cost once the run has ended with exit 0,
+    and changes neither."""
     counts = {word: sum(line.startswith(f"{word} ") for line in lines)
               for word in ("DELETED", "DELETE", "KEPT", "REFUSED", CONSENT)}
     deleted = counts["DELETE" if check else "DELETED"]
@@ -380,8 +390,10 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
             f"end or archive the session or process that holds the worktree open{others}, then {again}" if held
             else f"each REFUSED item names why; fix it and {again}")
     if as_json:
+        stored, cost_lines = cost() if cost is not None and code == cli_conventions.OK else (None, [])
         print(json.dumps({"verdict": verdict, "hint": hint, "task": task, "check": check, "items": items,
-                          "counts": {k.lower(): v for k, v in counts.items()}, "left": left}, indent=2))
+                          "counts": {k.lower(): v for k, v in counts.items()}, "left": left, "cost": stored,
+                          "cost_lines": cost_lines}, indent=2))
         return code
     shown = [line for line in lines if verbose or line.startswith(("REFUSED ", f"{CONSENT} "))]
     word = "to delete" if check else "deleted"
@@ -396,6 +408,10 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
     print(summary)
     for line in shown:
         print("  " + _relative_line(line, root))
+    if cost is not None and code == cli_conventions.OK:
+        sys.stdout.flush()  # the verdict stands before the transcripts are read
+        for line in cost()[1]:
+            print(line)
     return code
 
 

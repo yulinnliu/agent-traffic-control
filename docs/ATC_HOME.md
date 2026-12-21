@@ -64,6 +64,7 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
     verifier-turn/              one row per verifier run holding or waiting for the turn, locked for its life
     memory/                     per-project worker memory of recent runs, `<project>.json`
     timings.jsonl               one record per timed stage (`TESTKIT.md` § Stage times)
+    costs.jsonl                 one record per closed task and role (`TASKS.md` § Cost)
   reports/                      step reports and verdicts of open tasks; `atc task close` deletes a task's (`TASKS.md` § Close-out)
   notes/                        documents written by hand that belong to no task's close; no ATC command reads or deletes them
   enforcement/                  the PreToolUse hook's state (`ENFORCEMENT.md` § PreToolUse hook); agents cannot write it
@@ -253,8 +254,12 @@ pool. A stale row in `run/workers/` is removed by the next run that reads it,
 and one in `run/verifier-turn/` by the next verifier run that waits.
 `run/memory/` is a measurement the next runs rebuild; deleting it by hand
 only returns the projects to the default worker memory until they run.
-`run/timings.jsonl` only grows; no ATC command reads it to decide anything,
-so deleting it by hand loses only the history of stage times.
+`run/timings.jsonl` and `run/costs.jsonl` only grow, and no ATC command
+deletes, integrates or refuses anything by them. Deleting the first by hand
+loses the history of stage times, and a step report written afterwards says
+`Tests: MISSING` for the runs before. Deleting the second loses the cost of
+every closed task for good, and the `HIGH` signal of `TASKS.md` § Cost starts
+again after five more tasks.
 
 `atc test ID --clean` deletes the scratches registered to the task `ID`,
 together with their dependent runs. Every scratch directory passes through

@@ -155,6 +155,7 @@ assigns work itself.
 | `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root; `--json` puts the rows under `tasks` |
 | `atc task resume ID [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NOT_FOUND` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
 | `atc task close ID [--check] [--abandon] [-v] [--json]` | § Close-out |
+| `atc task cost [ID] [--project P] [--since DATE] [--json]` | § Cost |
 | `atc-maintain task check [DIR]` | checks the records in the working tree of `DIR` (default: the working directory's repository) |
 
 ## Closed records
@@ -183,7 +184,8 @@ with its task.
 `DELIVERY.md` § Close-out for one task. The project is the repository, the
 workspace root or a registered project, whose `AGENTS.md` on `main` declares
 the task's prefix, as `atc integrate` resolves it; with none or several, the
-working directory's.
+working directory's. A close that ends with exit 0 also records what the task
+cost (§ Cost).
 
 1. It runs only when `integrations.jsonl` names an integration of the task
    that is not records-only and whose candidate local `main` contains, and
@@ -289,3 +291,94 @@ line; and one prefix declared by two repositories. `atc task list` marks a
 
 The project is named as `--project <name>` names it, `root` for the workspace
 root, or inferred from the working directory.
+
+## Cost
+
+A close that ends with exit 0 records what the task cost in tokens, from the
+transcripts Claude Code keeps on the host, which are only read. The record
+holds counts: no message text, no title, no path. It never changes the close's
+exit code or what the close deletes.
+
+### What is read
+
+- The transcripts are `<config>/projects/*/*.jsonl` (sessions) and
+  `<config>/projects/*/*/subagents/*.jsonl` (subagents), `<config>` being
+  `CLAUDE_CONFIG_DIR`, else `~/.claude`. On a host without
+  `<config>/projects` the close records and prints nothing. Files last changed
+  before both the commit time of the record's `base_sha` and the interval below
+  are skipped.
+- A transcript belongs to task `ID` when the text of its first user message
+  that is not `isMeta` has a line that starts with `Task: ID`. It is a
+  `reviewer` when that text also has a line that starts with `Verdict:`, else a
+  `writer`.
+- The `coordinator` is every session whose folder holds a reviewer subagent of
+  the task, and the session that runs the close (`CLAUDE_CODE_SESSION_ID`).
+- The coordinator's calls count in the task's **interval**, which the
+  `kind: report` lines of `integrations.jsonl` give. A task's close time is the
+  first `closed_at` of its lines, or now when it has none. The interval ends at
+  the task's close time and starts at the latest close time before it of
+  another task, whether that task's cost was recorded or not; with none, at the
+  first call of the task's writers; with neither, there is no coordinator line.
+- A task closed without a reviewer's report, or with `keep: reports`, leaves no
+  `closed_at`: the next task's interval then includes its own. A session that
+  coordinates two projects counts in both.
+- A call is one message `id` of type `assistant` with `usage` that is not all
+  0, counted once over all the task's files, with the largest `output_tokens`
+  its lines give. A line that is not JSON is skipped.
+- Reading stops after 20 seconds, and nothing is recorded.
+
+### What is stored
+
+The close appends to `~/.atc/run/costs.jsonl` when the file has no line of that
+task; `--check` appends nothing. A close run again so records a task whose first
+close said `cost not recorded`, while `main`, a branch or an `archive/` tag
+still holds its record; a task with a `closed_at` keeps its interval then, also
+after other tasks closed. One JSON object per role that has calls:
+
+| Field | Value |
+| --- | --- |
+| `until` | the task's close time, UTC |
+| `task`, `project`, `role`, `atc_version` | as named |
+| `sessions`, `calls` | counts of the transcripts and of the calls |
+| `input`, `cache_read`, `cache_write`, `cache_write_1h`, `output` | token sums; `cache_write` includes the 1-hour part |
+| `max_context`, `last_context` | input, cache read and cache write of the largest and of the last call, by time |
+| `rewritten` | the cache writes of calls, each transcript's first excepted, that wrote more than half of their context |
+| `large_results` | the characters of tool results over 14,400 characters (about 4k tokens), each `tool_use_id` once |
+| `rounds` | on the reviewer line, the task's review files; else `null` |
+| `unsure` | on the coordinator line, the share (0 to 1) of its weighted cost in calls before the first call of the task's writers, or while another transcript with a `Task:` line of the same prefix was between its first call and its last change; else `null` |
+
+The weighted cost is derived, never stored: `input` + 0.1 `cache_read` + 1.25
+five-minute cache writes + 2 `cache_write_1h` + 5 `output`.
+
+### What the close prints
+
+After its verdict line and items, which stand before the transcripts are read,
+one line `cost <n>k: coordinator <n>k (<p>% may belong to other tasks), writers
+<n>k, reviewers <n>k` (weighted; a role without calls is left out), then one line
+`SIGNAL ...` for each signal below. A close that finds the task recorded prints
+none of them. A source or store that cannot be read or written, a limit reached
+or a task no transcript names gives one line `cost not recorded (<reason>)`
+instead. `--json` has `cost`, the list of the lines appended or `null`, and
+`cost_lines`, the lines above.
+
+### `atc task cost`
+
+`atc task cost [ID] [--project P] [--since DATE] [--json]` reads the store alone
+and writes nothing. A line that is not a record is skipped; a store that cannot
+be read stops with `ERROR COST_STORE` (exit 2).
+
+- Without `ID`: one row per task recorded in the project, the last 20 or all
+  since `DATE`, oldest `until` first, and a `mean` row, with the columns `task`,
+  `total`, `coordinator`, `unsure`, `writers`, `reviewers`, `calls` and
+  `signals`; the costs weighted, in k. `mean` has no `unsure`: over consecutive
+  tasks each coordinator call counts once. No task: `no cost records`, exit 0.
+- With `ID`: one column per role and one line per count, then the signals. A
+  task without lines stops with `STOP NO_COST_RECORD` (exit 1).
+- `--json`: `tasks`, each with `task`, `total`, `roles` (the stored lines) and
+  `signals`, and `mean`.
+
+| Signal | When | Line |
+| --- | --- | --- |
+| `CONTEXT` | the coordinator's `last_context` is 170000 or more | `SIGNAL CONTEXT <n>k: compact this session after the report` |
+| `REWRITE` | the writers' or the reviewers' `rewritten` is 100000 or more | `SIGNAL REWRITE <role> <n>k: context written again, after a wait or a compaction` |
+| `HIGH` | the total is at least twice the median of the project's 20 recorded tasks before it by `until`, with five or more there | `SIGNAL HIGH <n>k, median <m>k` |

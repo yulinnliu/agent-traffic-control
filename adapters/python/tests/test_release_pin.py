@@ -137,7 +137,7 @@ def test_a_task_flow_command_on_a_project_pinned_to_another_release_stops(ws: Ws
 EXEMPT = [
     ("doctor",), ("doctor", "-v"), ("sync",), ("sync", "demo"), ("guard",),
     ("guard", "--install"), ("init",), ("add", "demo"), ("remove", "demo"),
-    ("task", "list"), ("task", "list", "DEMO-0001"),
+    ("task", "list"), ("task", "list", "DEMO-0001"), ("task", "cost"), ("task", "cost", "DEMO-0001"),
     ("test", "DEMO-0001", "--clean"), ("test", "--list", "DEMO-0001"), ("test", "--private", "--", "x"),
     ("task", "update", "DEMO-0001", "--help"), ("integrate", "-h"), ("push", "demo", "--help"),
     ("policy", "render", "DEMO-0001", "--help"),

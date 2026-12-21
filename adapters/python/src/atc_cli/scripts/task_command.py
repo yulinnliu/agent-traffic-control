@@ -13,6 +13,7 @@ import cli_conventions
 from cli_conventions import Refusal
 import close_out
 import managed_worktree as hw
+import task_costs
 import task_records
 
 
@@ -77,7 +78,18 @@ def build_parser() -> argparse.ArgumentParser:
     close_parser.add_argument("--abandon", action="store_true",
                               help="close a task that was not integrated; its tip stays under archive/<ID>")
     cli_conventions.add_verbose(close_parser)
-    for p in (create_parser, update_parser, list_parser, resume_parser, close_parser):
+    cost_parser = sub.add_parser("cost", allow_abbrev=False, help="show what closed tasks cost in tokens",
+                                 **cli_conventions.form(
+                                     "Show the token cost atc task close recorded: one row per task, or with ID one "
+                                     "column per role.",
+                                     "Costs are weighted, in thousands of input tokens; unsure is the share of the "
+                                     "coordinator's cost that may belong to other tasks.",
+                                     exit="0 shown; 1 STOP (no record of ID); 2 ERROR", see="docs/TASKS.md § Cost"))
+    cost_parser.add_argument("task", nargs="?", metavar="ID", help="only this task, with every count")
+    cli_conventions.add_project(cost_parser, " (default: the working directory's project)")
+    cost_parser.add_argument("--since", metavar="DATE", help="every task closed from this UTC date or time on "
+                                                             "(default: the last 20)")
+    for p in (create_parser, update_parser, list_parser, resume_parser, close_parser, cost_parser):
         cli_conventions.add_json(p)
     return parser
 
@@ -112,6 +124,11 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
         if args.command == "close":
             return close_out.close(root, environ, cwd, args.task, check=args.check, abandon=args.abandon,
                                    verbose=args.verbose, as_json=args.json)
+        if args.command == "cost":
+            ws = task_records.workspace(root, environ)
+            project = (task_records.project_of(ws, cwd, args.project) if args.task is None
+                       else task_records.project_of_task(ws, args.task))
+            return task_costs.show(project.name, args.task, args.since, args.json, environ)
         return list_main(args, root, environ, cwd)
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
