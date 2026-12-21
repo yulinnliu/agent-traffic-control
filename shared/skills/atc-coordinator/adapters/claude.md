@@ -17,9 +17,11 @@
 - On Windows every command that spawns tests (`atc test`,
   `atc integrate --check`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on
-  this platform, root cause not found. A writer brief to a Claude session
-  carries this line as the last line of its `Work rules`; a reviewer brief
-  to a Claude session carries it as a `Work rules:` field after `Verdict`.
+  this platform, root cause not found. A reviewer brief to a Claude session
+  carries this line as a `Work rules:` field after `Verdict`.
+- A writer brief to a Claude session ends its `Work rules` with two more
+  lines: send the step report line to the coordinator session by SendMessage,
+  giving that session's exact name; then the PowerShell line above.
 - Sessions are addressed by the exact name ListAgents shows.
 - A turn that a peer session's message started cannot start a session, and
   an `own_initiative` proposal card cannot carry `cwd`. A writer in another

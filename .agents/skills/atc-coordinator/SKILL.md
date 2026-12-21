@@ -219,29 +219,41 @@ the map from task ID to session and nothing a record, Git or
      files and the scratches registered to it, then close again. A
      worktree, a branch, an unregistered file or directory not kept by `keep`
      or anything else is the Owner's question.
+   - Update the coordinator hand-over the project's handoff rules call for
+     (`hami-handoff-reminder` `references/handoff-document.md` § The handoff
+     document and § Updating `CURRENT.md`): one file, current state, what
+     waits on the Owner. Remove the task's open-task line and every queue,
+     observation and waiting item the task resolved. The closed task only
+     extends the one line that gives the range of closed task IDs, with no
+     narrative.
    - Report the result to the Owner. Ask the Owner only about the
      exceptions: those `DELIVERY.md` § Close-out sends there (`REFUSED` and
      `ANOMALY` lines, items outside the task, a pinned or idle session's
-     refused archive) and the leftovers the item above puts to the Owner.
+     refused archive) and the leftovers of the `left:` line that are the
+     Owner's question.
 
    Done when the last close reads `left: none`, or each part it names is
-   kept by the record's `keep` or put to the Owner as an exception.
-7. **Hand the Owner the push** (`DELIVERY.md` § 10). For whatever is
-   integrated and unpushed, run `atc push <name> --check`, give the Owner
-   the commits it lists and the push command of `GIT_WORKFLOW.md`
-   § Owner-run commands; a refusal (an unrecorded commit, `main` behind or
-   diverged) goes to the Owner instead. After the Owner's reply, read the
-   push with `atc push <name> --check`, which fetches first: it is done
-   when that reports `CURRENT`, or its listing no longer contains that SHA
-   (a later integration is waiting), and
+   kept by the record's `keep` or put to the Owner as an exception, and the
+   hand-over has no open-task line for the task and no item it resolved, and
+   its range line covers the task.
+7. **Hand the Owner the push** (`DELIVERY.md` § 10). Where the project's
+   `AGENTS.md` declares `Pushes: batched`, report how many commits `main` is
+   ahead of `origin/main` as status, and take the rest of this step only when
+   the Owner asks for the push or before a release.
+
+   For whatever is integrated and unpushed, run `atc push <name> --check`,
+   give the Owner the commits it lists and the push command of
+   `GIT_WORKFLOW.md` § Owner-run commands; a refusal (an unrecorded commit,
+   `main` behind or diverged) goes to the Owner instead. After the Owner's
+   reply, read the push with `atc push <name> --check`, which fetches first:
+   it is done when that reports `CURRENT`, or its listing no longer contains
+   that SHA (a later integration is waiting), and
    `git ls-remote origin refs/heads/main` naming that SHA or a descendant
-   is the cross-check.
-   Then write the coordinator hand-over the project's handoff rules call for
-   (`hami-handoff-reminder` `references/handoff-document.md` § The handoff
-   document): one file, final state, what waits on the Owner.
+   is the cross-check. Then bring the hand-over's push state up to date.
 
    Done when the push is read from `atc push <name> --check` and confirmed
-   by `git ls-remote`, or waits on the Owner, and the hand-over is written.
+   by `git ls-remote`, or waits on the Owner and the hand-over says so, or
+   the push is batched and the count is reported.
 
 For a status question, read `atc task list --all`.
 

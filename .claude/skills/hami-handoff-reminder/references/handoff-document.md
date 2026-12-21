@@ -100,6 +100,8 @@ If the repo has a `.agents/handoffs/CURRENT.md` fixed entry point, update it
 in place as the last step of writing a handoff — never rename it or replace
 it with a symlink:
 
+- It holds the current state only: rewrite what changed and remove what is
+  resolved. "## Follow-up" sections are for dated files.
 - Point its "Latest" line at the new dated file.
 - `CURRENT.md` tracks the *most recently written* handoff, which is not
   necessarily the one covering the topic someone needs next. If an older

@@ -166,8 +166,9 @@ atc task close <ID> --check
 atc task close <ID>
 ```
 
-Run from outside the task's worktree. `--check` lists each item and deletes
-nothing. `close` removes the worktree, the branch, the task's registered
+The coordinator first archives the task's sessions (`DELIVERY.md`
+§ Close-out). Run from outside the task's worktree. `--check` lists each item
+and deletes nothing. `close` removes the worktree, the branch, the task's registered
 scratches and its reports; items that need the Owner's consent are listed,
 never deleted, and the record's `keep` keeps its items. It finds the
 worktree from the record's `branch`, so a task whose branch predates the
@@ -193,7 +194,10 @@ atc push <project>
 ```
 
 The coordinator runs `--check`, which fetches `origin` and lists each commit
-of `origin/main..main`, and gives the Owner the second command. `atc push`
+of `origin/main..main`, and gives the Owner the second command; in a project
+whose `AGENTS.md` declares `Pushes: batched`, only when the Owner asks or
+before a release. A push of integrated commits, several integrations together
+included, reuses their evidence (`TESTKIT.md` § Pre-push gate). `atc push`
 refuses a commit that no integration or sync recorded, pushes exactly the
 checked `main` tip and reads `origin/main` back. A commit counts as recorded
 when a line of the integration ledger names it in its `commits`, also after
@@ -201,8 +205,7 @@ the Owner reset `main` below that integration's candidate; the listing marks
 such a group `candidate off main`. `atc integrate` adds the `commits` of
 older ledger lines while their commits still exist. `atc push --all` asks y/N
 per repository, also under `--json`, where the listing and the question go to
-stderr; no answer is a no. The coordinator then archives the task's sessions
-(`DELIVERY.md` § Close-out and § 10).
+stderr; no answer is a no.
 
 `atc push` shows its progress on stderr, one line as each step of a
 repository ends, `STEP <step> <name> <seconds>s <result>`, with one decimal

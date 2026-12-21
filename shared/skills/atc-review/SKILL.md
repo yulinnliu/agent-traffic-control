@@ -155,7 +155,9 @@ before the first commit.
 After a PASS the reviewed SHA is frozen; fixes go in new commits. After a
 FAIL verdict the writer may amend or squash the fixes into the reviewed
 commits instead (governance `GIT_WORKFLOW.md` § After formal review) and
-reports the new tip.
+reports the new tip. Commits the writer did not make, such as the
+coordinator's `atc task update`, stay separate commits with their content; a
+rebase may move them.
 
 ## Writer: after a PASS
 
