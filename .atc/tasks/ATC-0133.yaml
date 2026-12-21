@@ -1,0 +1,21 @@
+task_id: ATC-0133
+title: 'Coordinator and review skills: batched pushes, a hand-over trimmed at close-out, kept coordinator commits'
+repository: yulinnliu/agent-traffic-control
+base_sha: b330f49e56ec651f5a8cb683333c8372c72ace3b
+scope: '- Batched pushes: `atc-coordinator` step 7 lets a project declare in its `AGENTS.md` that its pushes are batched. In such a project the coordinator reports how many commits `main` is ahead as status and gives the push command only when the Owner asks or before a release. Without the declaration step 7 stays as it is. The root''s `AGENTS.md` declares it. - After-FAIL amend: `atc-review` "Writer: the step report" says that an amend or squash after a FAIL keeps the commits the writer did not make (the coordinator''s `atc task update`) as separate commits with their content; a rebase may move them. - Step report delivery: the `atc-coordinator` Claude constants say the writer brief''s `Work rules` also carry the line that sends the step report line to the coordinator session, by its name, with SendMessage, beside the PowerShell line. - `docs/WORKFLOW.md` § 7 The Owner pushes: one line that a push of integrated commits, several integrations together included, reuses their evidence, pointing
+  at `docs/TESTKIT.md` § Pre-push gate. - Hand-over trimmed at close-out: the `atc-coordinator` hand-over update after each task''s archive removes that task''s open-task line and every queue, observation and waiting item the task resolved; a closed task only extends the one range line, with no narrative. It holds whether or not the push is batched. `hami-handoff-reminder` `references/handoff-document.md` § Updating `CURRENT.md` says that a fixed `CURRENT.md` holds the current state only, with no appended Follow-up sections; the append rule stays for dated files. - Canonical sources are edited under `shared/skills/`; the managed copies come from `atc-maintain sync --root`. No change under `shared/governance/`: if one of the items needs it, stop and report.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: b330f49e56ec651f5a8cb683333c8372c72ace3b
+branch: claude+ATC-0133
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-21 「等 ATC-0132 做完，開 task 一起改這四項」: the first four items in one task.'
+- 'Owner 12-21 「如果一起push沒有時效性和副作用，之後都不要每次提醒了吧」: the workspace root batches its pushes.'
+- 'Owner 12-21 「照這樣做」: the hand-over trimmed at close-out is the fifth item.'
