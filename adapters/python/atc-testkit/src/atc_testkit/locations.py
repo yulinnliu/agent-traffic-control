@@ -8,6 +8,8 @@ from pathlib import Path
 import stat
 import tempfile
 
+from . import msys
+
 TMP_VARIABLE = "ATC_TMP"
 TEMP_VARIABLES = ("TEMP", "TMP", "TMPDIR")
 TMP_NAME_BOUND = 40
@@ -153,7 +155,8 @@ def enter(directory: str | os.PathLike[str] | None = None,
     """Make a directory below ``<tmp>`` the temporary directory of this process and of every process it starts.
 
     The directory is ``<tmp>/systmp`` unless the entry point names another. In CI an unnamed directory leaves the
-    platform's temporary directory in place.
+    platform's temporary directory in place. Git Bash's ``/tmp`` stays the user's own (docs/TESTKIT.md § Git Bash's
+    /tmp).
     """
     environ = _environ(environ)
     if directory is None and environ.get("CI"):
@@ -163,6 +166,7 @@ def enter(directory: str | os.PathLike[str] | None = None,
     if not Path(os.path.normcase(long_name(target))).is_relative_to(os.path.normcase(places.tmp)):
         raise ValueError(f"temporary directory outside {places.tmp}: {target}")
     target.mkdir(parents=True, exist_ok=True)
+    msys.hold(environ)
     for name in TEMP_VARIABLES:
         environ[name] = str(target)
     environ[TMP_VARIABLE] = str(places.tmp)

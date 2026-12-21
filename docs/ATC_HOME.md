@@ -108,7 +108,8 @@ One rule gives `<tmp>` and `<tmp>/systmp`, and every entry point applies it:
   below `<tmp>` the temporary directory of the current process and of every
   process it starts (`TEMP`, `TMP`, `TMPDIR`, and Python's
   `tempfile`). The directory is `<tmp>/systmp` unless the entry point names
-  another.
+  another. Git Bash's `/tmp` stays the user's own (`TESTKIT.md` § Git Bash's
+  /tmp).
 - An entry point makes that call before it creates a temporary file or starts
   a child. The entry points are:
 

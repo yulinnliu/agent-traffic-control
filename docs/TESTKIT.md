@@ -375,6 +375,31 @@ passing run, and kept with its path printed after a failing one. Every
 stage's pytest base directory lies in it (`ATC_HOME.md` § Integration and
 the pre-push gate).
 
+## Git Bash's /tmp
+
+On Windows, Git Bash's `/tmp` is one mapping for all of the user's processes
+of that Git installation. The first of them sets it from its own `TEMP`, and
+it holds until the last one ends. So that a bash started with a run's
+directory as `TEMP` never moves `/tmp` of the host's other sessions there:
+
+- The call that makes a directory below `<tmp>` the temporary directory
+  (`ATC_HOME.md` § Resolving the locations) first starts one idle process of
+  the Git Bash installation the `git` on `PATH` lies in, and waits until it
+  has set the mapping. Every entry point makes that call before it starts a
+  child with the new `TEMP`, so this covers `atc test` in each form, the
+  mutant runs, the pre-push gate, the integration verifier and
+  `atc integrate`.
+- That process gets the `TEMP` of a new logon of the user, not the caller's,
+  so a run nested in another one sets the same directory. A mapping that
+  other processes already hold stays as it is.
+- It ends with the process that started it, also when that one is killed. It
+  works in the Git installation and holds no directory of the run open, so it
+  is no leftover child (§ Child processes).
+- A bash the run starts sees the user's directory as `/tmp` too; `TEMP`,
+  `TMP` and `TMPDIR` still name the run's.
+- Without Git Bash, on other platforms, and when the process cannot start or
+  does not answer within 10 seconds, the run continues without it.
+
 ## Time slack
 
 `ATC_TEST_TIME_SLACK` is the seconds a project's timing tests may add to
@@ -1112,7 +1137,8 @@ scratch entries. In order:
    `PYTHONPYCACHEPREFIX`, at `<scratch>/pyc`, so no child of the run (the
    guard, the selector, pytest) writes bytecode into the tree. Make the
    scratch the temporary directory. `ATC_TEST_TIME_SLACK` passes through
-   and is checked first: `TIME_SLACK_INVALID` (§ Time slack).
+   and is checked first: `TIME_SLACK_INVALID` (§ Time slack). Git Bash's
+   `/tmp` stays the user's own directory (§ Git Bash's /tmp).
 4. Set `PYTHONPATH` to the tree's `packages/*/src` and `src` directories. One
    that is absent after entering the tree is refused with
    `PYTHONPATH_MISSING` (exit 8).
