@@ -1,0 +1,26 @@
+task_id: ATC-0138
+title: The same result at a lower token cost per task
+repository: yulinnliu/agent-traffic-control
+base_sha: 5f48a4add2e22aca9e16f4fde1a3b7e623acff11
+scope: 'Lower what a task costs in tokens without losing a check that finds defects. Design first (`docs/design/<ID>.md`): for each part its measured saving, its cost and what it could lose; a part that does not pay is dropped. The parts: 1. A task that changes only text writes the final text at once and gets one review; a task with code keeps its steps. 2. A shorter coordinator conversation: when to compact or start a new session after a close-out, carried by the hand-over. 3. Rules a tool can check move into `atc`, which explains them on failure, in place of text every agent reads. 4. One command that returns what a role''s step needs, for the few steps every task has (review start, verdict received); a summary line on screen and the rest in a file. 5. A large file is searched first, then read by the function and its callers. 6. The two optional notes of ATC-0137''s last review: `git commit -- <paths>` where two groups share a file (`atc-review` SKILL.md), and a reported tip that no reviewer
+  has yet (`GIT_WORKFLOW.md` § Before formal review). Not here: a separate reading agent, a symbol index, and the app switch for unused connector tools. Accepted by the real cost of the tasks that follow, compared with ATC-0126 to ATC-0135; then the process is left alone.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 5f48a4add2e22aca9e16f4fde1a3b7e623acff11
+branch: claude+ATC-0138
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-21: 「完成後開 task」, on the proposal to make the process leaner once ATC-0137 is closed.'
+- 'Owner 2026-12-21, on what to include: 「例如傳遞的指令結果和報告內容」, 「讀指令和報告應該還有更有效率的做法」.'
+- '30% less is an outside estimate and no target: no rule, step or command changes until the Owner rules on the design.'
+- 'Owner 2026-12-21: 「還有哪些機械式可以交由ATC處理是否也再次提案」. The design also lists the mechanical steps agents do by hand today that atc could do, with the same saving and cost test as parts 3 and 4; the Owner rules on each.'
+- 'Owner 2026-12-21: 「統計 token 花費的部分是否也能提出專們的可觀測架構」. The design proposes an observability structure for token cost, a staged one with its cost next to the one-time script; the Owner rules on it.'
+- 'Owner 2026-12-21: 「同意，做架構」. Token cost gets the four-layer structure (transcripts read only, attribution to task and role, numbers stored on the host at close-out, one summary command with signals), not the one-time script; no dashboard and no standing service. The design settles its details.'
+- 'Owner 2026-12-21 on the design''s choices (docs/design/ATC-0138.md § 2): 1 「只審一次（建議）」, one review of design and final text for a text-only task; 2 「17 萬就提醒壓縮（建議）」, /compact suggested from 170k after a close-out; 3 「再加自動產生報告（建議）」, the context size at the close and also atc task report ID.'
+- 'Owner 2026-12-21 on the two choices left in the design''s § 2: hand-over state lines 「拿掉，用指令查（建議）」, which ends the closed-ID line of ATC-0133; order of the work 「先文字後程式（建議）」, two steps of this task, each reviewed and integrated once.'
