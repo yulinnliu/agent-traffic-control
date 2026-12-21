@@ -138,7 +138,10 @@ End every completed step with a step report in the shape governance
    new tip.
 3. Stop every background job (governance `DELIVERY.md` § Background work).
 4. Deliver the report to the coordinator as "Every block you write" says;
-   on session messaging its file is `~/.atc/reports/<task>-<sha>.md`.
+   on session messaging its file is `~/.atc/reports/<task>-<sha>.md`. Once
+   sent, that file is final. What you add or correct at the same SHA goes in
+   `<task>-<sha>-2.md`, then `-3`, holding only the addition, sent the same
+   way.
 5. Your session's final message to the Owner is that one line and nothing
    else: no summary before or after it. Write it plainly in the Owner's
    language with no tokens, the role terms writer, reviewer, coordinator and
@@ -197,6 +200,20 @@ is sent back.
   `atc integrate --check`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on
   this platform, root cause not found.
+- The harness moves a subagent's command to the background after 180 s,
+  whatever its `timeout`, and closes the output file it names with a line
+  `[exited with code <n>]`, or `[killed]` when the run was stopped. When a
+  reviewer's `atc test` call returns as moved, wait for either line in the
+  same turn, `<output>` being that file, with foreground calls of at most
+  160 s and `timeout` 180000, then read the run's own last line; `[killed]`
+  means the run gave no result. On Windows the call is, through the
+  PowerShell tool:
+  `$f='<output>'; $n=0; while ($n++ -lt 32 -and -not (Select-String -LiteralPath $f -Pattern '^\[(exited with code|killed)' -Quiet)) { Start-Sleep 5 }; Get-Content -LiteralPath $f -Tail 5`;
+  elsewhere, in Bash:
+  `f='<output>'; for i in $(seq 32); do grep -qE '^\[(exited with code|killed)' "$f" && break; sleep 5; done; tail -n 5 "$f"`.
+  Each wait keeps the 5-minute cache alive; ending the turn, Monitor
+  included, loses the cache and wakes the coordinator. After 12 waits end the
+  turn with one line naming the run: its completion wakes you.
 - Model and effort per role: the `atc-coordinator` skill's Claude adapter,
   "Model by role".
 - On Claude desktop the wrap_up recap and the session's closing message are

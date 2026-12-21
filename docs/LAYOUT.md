@@ -23,6 +23,11 @@ Operational description of the tree; governance semantics live under
   as the files the shell installer copies into other repositories. Each
   carries the canonical body, `managed-by` and `canonical`; nothing in them
   refers back to this checkout.
+- `.claude/agents/atc-reviewer.md` — the Claude Code agent type this
+  repository's reviewers run as: the tools a review uses and a pointer to the
+  `atc-review` skill, so its first context leaves out the other tools'
+  definitions and the skill listing. Written by hand; sync neither renders it
+  nor delivers it to a project.
 - `shared/templates/PROJECT_AGENTS.md` — the pointer line sync places
   in a project's `AGENTS.md`, sending every session to `.atc/README.md`.
   `shared/templates/ATC_README.md` — the content sync writes to a project's

@@ -49,7 +49,10 @@ Owner with what was observed:
 
 - **SHA mismatch.** The tip the writer reported, the SHA the verdict names
   and the SHA the Owner's command names must be one SHA, and the `--json`
-  check and the `integrations.jsonl` line must show it in full. After a
+  check and the `integrations.jsonl` line must show it in full.
+  When the brief named a tip with only the coordinator's
+  `atc task update` commits on top of the reported SHA, the brief's tip
+  stands for the reported one. After a
   rebase whose review carries over, the verdict and the command still name
   the reviewed SHA and the writer reports the rebased tip: the check's
   `carried_over` names the reviewed SHA as `carried_over_from` and the
@@ -144,6 +147,8 @@ the map from task ID to session and nothing a record, Git or
    § 8.1). Done when the session is started and the brief delivered.
 4. **Start the reviewer session** with the reviewer brief of
    `references/briefs.md`, relaying the step report verbatim as its path.
+   A later report file for the same SHA goes to the same reviewer the same
+   way, before its verdict is used.
    The reviewer is a fresh subagent or a separate session that has not seen
    the writer's conversation; it continues the last reviewer only as
    governance `VERIFICATION.md` § Independent review states. The reviewer,
@@ -269,8 +274,10 @@ For a status question, read `atc task list --all`.
   `haiku`) as `model`. A `start_session` without `model` runs this
   session's model or the Owner's cheaper subagent model, and one without
   `effort` this session's effort.
-- Reviewers are subagents (Agent tool, model by role); a fix-only re-review
-  continues that subagent with SendMessage. Writers are sessions.
+- Reviewers are subagents (Agent tool, model by role), with `subagent_type`
+  `atc-reviewer` where the harness lists that type, else the default type; a
+  fix-only re-review continues that subagent with SendMessage. Writers are
+  sessions.
 - Decision prompts (§ Sessions and decisions): one decision goes in a
   wrap_up box, two to four in AskUserQuestion, the recommended option first.
 - On Windows every command that spawns tests (`atc test`,
@@ -288,6 +295,27 @@ For a status question, read `atc task list --all`.
   session; until then, say which session waits and why.
 - Subscribe to the writer's idle notice where the harness offers it,
   instead of polling.
+- Every message re-reads this session's whole context, so calls that do not
+  need each other's result go in one message. The steps are those of the
+  skill; this only groups them, and a step that applies and is not named here
+  joins the group it depends on:
+  - The first ToolSearch of a session, or after a compaction, loads
+    `start_session`, `archive_session`, `SendMessage` and `TaskStop` in one
+    query.
+  - Relay (a step report or findings): the dispatch, then the closing line. A
+    read of the report's size or of the tip goes beside the dispatch, not
+    before it: the reviewer's step 1 checks that the tip equals the SHA.
+  - PASS: the verdict file read whole with step 5's check; `wrap_up`; the
+    command for the Owner.
+  - Close-out: (1) `main`, the `integrations.jsonl` line, the hand-over's
+    lines on the task, the count of unpushed commits where pushes are batched,
+    and TaskStop for each reviewer subagent still running or waiting; (2) each
+    `archive_session` in a message of its own; (3) in one call with `timeout`
+    600000,
+    `sleep 10; atc task close <ID> --check && atc task close <ID>`, the pause
+    letting an archived session's process end; (4) the hand-over edit with
+    `wrap_up`; (5) the report. A refusal or a leftover in (3) is settled
+    before (4).
 - Sessions are archived at close-out (step 6) through the session
   management tools, and each reviewer subagent of the task that is still
   running or waiting is stopped there with TaskStop, after its last

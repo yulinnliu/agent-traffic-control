@@ -62,7 +62,9 @@ Hard rules:
 Task: <task ID>
   The task record's ID.
 SHA: <full tip SHA>
-  The exact tip SHA the step report names.
+  The exact tip SHA the step report names. When the coordinator's own
+  `atc task update` commits lie on top of it, the new tip, with one line
+  naming the reported SHA and saying that only those commits follow it.
 Report: <report path>
   The step report's path, relayed verbatim.
 Verdict: ~/.atc/reports/<task ID>-<full SHA>-review.md

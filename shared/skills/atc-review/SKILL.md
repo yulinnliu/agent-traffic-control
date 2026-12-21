@@ -137,7 +137,10 @@ End every completed step with a step report in the shape governance
    new tip.
 3. Stop every background job (governance `DELIVERY.md` § Background work).
 4. Deliver the report to the coordinator as "Every block you write" says;
-   on session messaging its file is `~/.atc/reports/<task>-<sha>.md`.
+   on session messaging its file is `~/.atc/reports/<task>-<sha>.md`. Once
+   sent, that file is final. What you add or correct at the same SHA goes in
+   `<task>-<sha>-2.md`, then `-3`, holding only the addition, sent the same
+   way.
 5. Your session's final message to the Owner is that one line and nothing
    else: no summary before or after it. Write it plainly in the Owner's
    language with no tokens, the role terms writer, reviewer, coordinator and

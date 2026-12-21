@@ -47,7 +47,10 @@ Owner with what was observed:
 
 - **SHA mismatch.** The tip the writer reported, the SHA the verdict names
   and the SHA the Owner's command names must be one SHA, and the `--json`
-  check and the `integrations.jsonl` line must show it in full. After a
+  check and the `integrations.jsonl` line must show it in full.
+  When the brief named a tip with only the coordinator's
+  `atc task update` commits on top of the reported SHA, the brief's tip
+  stands for the reported one. After a
   rebase whose review carries over, the verdict and the command still name
   the reviewed SHA and the writer reports the rebased tip: the check's
   `carried_over` names the reviewed SHA as `carried_over_from` and the
@@ -142,6 +145,8 @@ the map from task ID to session and nothing a record, Git or
    § 8.1). Done when the session is started and the brief delivered.
 4. **Start the reviewer session** with the reviewer brief of
    `references/briefs.md`, relaying the step report verbatim as its path.
+   A later report file for the same SHA goes to the same reviewer the same
+   way, before its verdict is used.
    The reviewer is a fresh subagent or a separate session that has not seen
    the writer's conversation; it continues the last reviewer only as
    governance `VERIFICATION.md` § Independent review states. The reviewer,
