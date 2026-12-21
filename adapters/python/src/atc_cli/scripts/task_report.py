@@ -67,19 +67,20 @@ def test_lines(task: str, sha: str, records: list[dict]) -> list[str]:
     return lines or [f"Tests: MISSING, no run recorded at {sha}"]
 
 
-def run_check(task: str, sha: str, root: Path, cwd: str) -> tuple[str, str | None]:
-    """The verdict line of `atc integrate ID --sha SHA --check`, and the hint of one that stops."""
+def run_check(task: str, sha: str, root: Path, cwd: str) -> tuple[str, str | None, list[str]]:
+    """The verdict line of `atc integrate ID --sha SHA --check`, the hint of one that stops, and its warnings."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = git_integrate.main([task, "--sha", sha, "--check"], root=root, cwd=cwd)
-    if code == cli_conventions.OK:
-        return (out.getvalue().strip().splitlines() or ["MISSING, no verdict"])[-1], None
     said = err.getvalue().splitlines()
+    warnings = [line for line in said if line.startswith("WARNING ")]
+    if code == cli_conventions.OK:
+        return (out.getvalue().strip().splitlines() or ["MISSING, no verdict"])[-1], None, warnings
     hint = next((line.removeprefix("hint: ") for line in said if line.startswith("hint: ")), None)
     verdict = next((line for line in said if line.startswith(("STOP ", "ERROR "))), f"ERROR exit {code}")
     if verdict.startswith("ERROR "):
         verdict = f"MISSING, {verdict.removeprefix('ERROR ')}"
-    return verdict, hint
+    return verdict, hint, warnings
 
 
 def target_path(directory: Path, task: str, sha: str, stated: Stated) -> tuple[Path, bool]:
@@ -110,17 +111,19 @@ def report(root: Path, environ: dict[str, str], cwd: str, task: str, stated: Sta
     path, addition = target_path(locations.atc_home(environ) / REPORTS, task, sha, stated)
     lines = [f"Revision Delivery: {task}, {record.get('title') or branch}"]
     check = hint = None
+    warnings: list[str] = []
     if addition:
         lines += stated.lines(addition=True)
     else:
         base = task_records.git(repo, "merge-base", task_records.MAIN, sha).stdout.strip()
         commits = task_records.git(repo, "rev-list", "--count", f"{base}..{sha}").stdout.strip()
         files = len(task_records.git(repo, "diff", "--name-only", "-z", base, sha).stdout.split("\0")) - 1
-        check, hint = run_check(task, sha, root, cwd)
+        check, hint, warnings = run_check(task, sha, root, cwd)
         options = stated.lines(addition=False)
         authority = [name for name, given in (record.get("authority") or {}).items() if given is True]
         lines += [f"Branch: {branch}", f"Range: {base}..{sha}, {commits} commits, {files} files", options[0],
                   *test_lines(task, sha, elapsed.records(stages.pool_directory(environ))), f"Check: {check}",
+                  *warnings,
                   f"Rulings: {len(record.get('decisions') or [])} decisions in the record", *options[1:-1],
                   f"Authority used: {', '.join(authority) or 'none'}", options[-1]]
     text = "\n".join(lines) + "\n"
@@ -132,8 +135,9 @@ def report(root: Path, environ: dict[str, str], cwd: str, task: str, stated: Sta
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     if as_json:
-        print(json.dumps({"verdict": "WROTE", "path": str(path), "check": check, "hint": hint}, indent=2))
+        print(json.dumps({"verdict": "WROTE", "path": str(path), "check": check, "hint": hint,
+                          "warnings": [line.removeprefix("WARNING ") for line in warnings]}, indent=2))
     else:
         print(f"WROTE {path}")
-        print("\n".join(line for line in (check, f"hint: {hint}" if hint else None) if line))
+        print("\n".join(line for line in (check, f"hint: {hint}" if hint else None, *warnings) if line))
     return cli_conventions.OK

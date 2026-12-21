@@ -83,6 +83,25 @@ def test_a_report_without_runs_or_a_verdict_says_missing(topic: Topic, monkeypat
     assert "Scope completed: not stated" in lines and not any(line.startswith("Guards") for line in lines)
 
 
+@pytest.mark.parametrize("code, verdict", [(0, "CHECK FF FAST_FORWARD: demo"), (1, "STOP OVERLAP: demo")])
+def test_a_report_carries_the_warnings_of_the_check(topic: Topic, code: int, verdict: str,
+                                                    monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    def check(argv: list[str], root: Path, cwd: str) -> int:
+        print("WARNING DIFF_CHECK a.txt:1: trailing whitespace.", file=git_integrate.sys.stderr)
+        print(verdict, file=git_integrate.sys.stderr if code else git_integrate.sys.stdout)
+        return code
+    monkeypatch.setattr(git_integrate, "main", check)
+    warning = "WARNING DIFF_CHECK a.txt:1: trailing whitespace."
+    assert topic.write() == 0
+    assert capsys.readouterr().out.splitlines()[1:] == [verdict, warning]
+    lines = topic.text().splitlines()
+    assert lines[lines.index(f"Check: {verdict}") + 1] == warning
+    (topic.reports / f"{TASK}-{topic.tip}.md").unlink()
+    assert topic.write("--json") == 0
+    assert json.loads(capsys.readouterr().out)["warnings"] == [warning.removeprefix("WARNING ")]
+
+
 def test_the_check_is_the_one_atc_integrate_makes(topic: Topic, capsys: pytest.CaptureFixture[str]) -> None:
     """Without a double: the project declares no verifier, so the check stops, and the report holds that verdict."""
     code = git_integrate.main([TASK, "--sha", topic.tip, "--check"], root=topic.ws.root, cwd=str(topic.ws.repo))
