@@ -17,3 +17,4 @@ authority:
   deploy: false
 decisions:
 - 'Owner 12-21 「先修再發版」: fix the cause of the `/tmp` warning in its own task, before the next release.'
+- 'Coordinator 12-21, folded in under the Owner''s standing ruling that findings and small follow-ups fold into the in-progress task: fix the seven tests/test_verifier_turn.py failures of validate.yml run 50746881621 on Linux. verifier_turn.rows() opens and closes the run''s own row file, which on POSIX drops the row''s record lock, so other runs read the holder as dead: the wait line and doctor lose its name and a nested run waits instead of passing.'
