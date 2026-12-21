@@ -239,7 +239,7 @@ change from outside enters.
 
 ## Status
 
-Version 0.17.0, the version the Python adapter carries. Governance, policies,
+Version 0.18.0, the version the Python adapter carries. Governance, policies,
 schemas, skills, conformance fixtures and the Python reference implementation
 are in place. `docs/development/RELEASING.md` says how a release is validated
 and published.
