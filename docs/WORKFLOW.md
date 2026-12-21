@@ -18,7 +18,7 @@ prints one verdict line on success; a refusal prints `STOP <TOKEN>: ...` or
 | --- | --- | --- |
 | 1. Open the task | coordinator | `atc task create "<title>" --project <project> [--tests <level>]` |
 | 2. Work and test | writer | `atc test <ID>`; under `strict` the step report lists the guards |
-| 3. Check and report | writer | `atc integrate <ID> --sha <sha> --check`; step report to `~/.atc/reports/<ID>-<sha>.md` |
+| 3. Check and report | writer | `atc task report <ID> --done "<text>"`: checks the tip against `main` and writes the step report `~/.atc/reports/<ID>-<sha>.md` |
 | 4. Review | reviewer | `atc test <ID> --sha <sha>`, `atc test <ID> --candidate --sha <sha>`; under `strict` also `atc test <ID> --mutants <file> --sha <sha>`; verdict to `~/.atc/reports/<ID>-<sha>-review.md` |
 | 5. Integrate | the Owner | `atc integrate <ID> --sha <sha>` |
 | 6. Close | coordinator | `atc task close <ID> --check`, then `atc task close <ID>` |
@@ -78,13 +78,15 @@ this repo names for its change.
 ## 3. Writer: check and report
 
 ```text
-atc integrate <ID> --sha <sha> --check
+atc task report <ID> --done "<text>"
 ```
 
-The writer reports the verdict in the step report as `atc-review` "Writer:
-the step report" says.
+It runs `atc integrate <ID> --check` on the branch's tip and writes that
+verdict into the step report (`TASKS.md` § Step report). The writer sends the
+report as `atc-review` "Writer: the step report" says.
 
-- `REBASE_REQUIRED` or `OVERLAP`: rebase onto `main` and report the new tip.
+- `REBASE_REQUIRED` or `OVERLAP`: rebase onto `main` and run it again on the
+  new tip.
 
 ## 4. Reviewer
 

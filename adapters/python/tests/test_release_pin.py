@@ -111,6 +111,7 @@ GUARDED = [
     ("task", "create", "ATC-0001", "--project", "demo"),
     ("task", "update", "--title", "ATC-0001", "DEMO-0001"),
     ("task", "resume", "DEMO-0001"),
+    ("task", "report", "DEMO-0001"),
     ("task", "close", "DEMO-0001", "--check"),
     ("test", "DEMO-0001"),
     ("test", "DEMO-0001", "--mutants", "m.json"),

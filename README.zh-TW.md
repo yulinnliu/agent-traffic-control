@@ -180,7 +180,7 @@ flowchart LR
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator：任務紀錄、branch、worktree
 atc test <ID>                                               # writer：這次變更影響到的測試
-atc integrate <ID> --sha <sha> --check                      # writer：能不能整合？
+atc task report <ID> --done "<text>"                        # writer：能不能整合？並寫出報告
 atc test <ID> --candidate --sha <sha>                       # reviewer：在結果上跑專案的檢查
 atc integrate <ID> --sha <sha>                              # Owner：移動 main
 atc task close <ID>                                         # coordinator：worktree、branch、scratch

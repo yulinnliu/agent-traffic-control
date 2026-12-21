@@ -154,6 +154,7 @@ assigns work itself.
 | `atc task update ID [--title T] [--decision TEXT]... [--scope S] [--tests L] [--file F] [--json]` | changes the record in one commit; `--decision` appends a line to `decisions` |
 | `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root; `--json` puts the rows under `tasks` |
 | `atc task resume ID [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NOT_FOUND` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
+| `atc task report ID [--done TEXT] [--deviation TEXT]... [--open TEXT]... [--guard TEXT]... [--next TEXT] [--json]` | § Step report |
 | `atc task close ID [--check] [--abandon] [-v] [--json]` | § Close-out |
 | `atc task cost [ID] [--project P] [--since DATE] [--json]` | § Cost |
 | `atc-maintain task check [DIR]` | checks the records in the working tree of `DIR` (default: the working directory's repository) |
@@ -177,6 +178,55 @@ history keeps every removed file.
 A specification, code, a test or a skill cites the spec section that states
 a behaviour, never a design or a task record: the design leaves the tree
 with its task.
+
+## Step report
+
+`atc task report ID [--done TEXT] [--deviation TEXT]... [--open TEXT]...
+[--guard TEXT]... [--next TEXT] [--json]` writes the writer's step report
+(governance `DELIVERY.md` § 8.1) on the tip of the record's `branch`, in one
+call, to `~/.atc/reports/<ID>-<sha>.md`, `<sha>` being that tip in full:
+
+```text
+Revision Delivery: <ID>, <title>
+Branch: <branch>
+Range: <merge base with main>..<sha>, <n> commits, <m> files
+Scope completed: <--done>
+Tests: <result> <command> <stage>, <p> passed, <f> failed, <s> skipped
+Check: <verdict line of atc integrate ID --sha <sha> --check>
+Rulings: <n> decisions in the record
+Deviations: <--deviation>
+Open items: <--open>
+Guards: <--guard; left out when none is given>
+Authority used: <the record's true authority keys>
+Next action: <--next>
+```
+
+- `Tests` has one line per stage of the runs `~/.atc/run/timings.jsonl` holds
+  for that task and `sha` with `command` `test` or `mutants`, the latest run of
+  each, with `, after <n> failed run(s)` when runs before it at that `sha`
+  failed; counts a stage does not have are left out. Without a run it reads
+  `Tests: MISSING, no run recorded at <sha>`; an `atc test ID` that selects no
+  test leaves none, and the writer says so with `--done`.
+- A check that stops gives its `STOP` line; one that ends in an error reads
+  `Check: MISSING, <token> <detail>`.
+- `--deviation`, `--open` and `--guard` repeat, one line each under their
+  label. An option not given reads `not stated`, never `none`: the writer says
+  so when there is none.
+- When the file exists, the options given go to `<ID>-<sha>-2.md`, then `-3`,
+  under the same first line, and no check runs.
+- Success prints `WROTE <path>`, then the check's verdict line and, when it
+  stops, its `hint:`; exit 0 whatever that verdict is. `--json` has `path`,
+  `check` and `hint`. The command writes no verdict of its own and sends
+  nothing.
+
+It stops (exit 1) before anything is written:
+
+| Refusal | When | `hint:` |
+| --- | --- | --- |
+| `NOT_FOUND` | the record's branch does not exist here | `atc task list <ID> shows its status` |
+| `WORKTREE_DIRTY` | the branch's worktree has changes | `commit or remove the changes in <worktree>, then run it again` |
+| `REPORT_EXISTS` | the file exists and no option is given | `<path> is final; give what you add as an option` |
+| `REPORT_TOO_LONG` | past 40 lines or 3,000 characters | `shorten the options: <n> lines, <m> characters` |
 
 ## Close-out
 

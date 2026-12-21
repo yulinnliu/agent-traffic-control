@@ -17,7 +17,7 @@
   returns as a short preview and a file, and each page read back from that
   file is another call.
 - On Windows every command that spawns tests (`atc test`,
-  `atc integrate --check`) runs through the PowerShell tool, never the Bash
+  `atc integrate --check`, `atc task report`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on
   this platform, root cause not found.
 - The harness moves a subagent's command to the background after 180 s,

@@ -209,7 +209,7 @@ With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands are:
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator: record, branch, worktree
 atc test <ID>                                               # writer: the tests the change affects
-atc integrate <ID> --sha <sha> --check                      # writer: would it integrate?
+atc task report <ID> --done "<text>"                        # writer: would it integrate? writes the report
 atc test <ID> --candidate --sha <sha>                       # reviewer: the project's check on the result
 atc integrate <ID> --sha <sha>                              # Owner: move main
 atc task close <ID>                                         # coordinator: worktree, branch, scratch

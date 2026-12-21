@@ -17,7 +17,7 @@
 - Decision prompts (§ Sessions and decisions): one decision goes in a
   wrap_up box, two to four in AskUserQuestion, the recommended option first.
 - On Windows every command that spawns tests (`atc test`,
-  `atc integrate --check`) runs through the PowerShell tool, never the Bash
+  `atc integrate --check`, `atc task report`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on
   this platform, root cause not found. A reviewer brief to a Claude session
   carries this line as a `Work rules:` field after `Verdict`.

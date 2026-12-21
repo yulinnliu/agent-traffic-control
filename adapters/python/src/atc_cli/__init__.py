@@ -4,7 +4,7 @@
 Agent Traffic Control: governed task lifecycle for agent-written changes.
 
 Task lifecycle:
-  task        create / update / list / resume / close a task, and its cost
+  task        create / update / list / resume / report / close a task, and its cost
   test        run a task's tests, mutants or integration candidate
   policy      render a project task's enforcement files from its hard-deny policy
   integrate   fast-forward main to a task's reviewed tip

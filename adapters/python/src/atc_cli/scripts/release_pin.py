@@ -31,7 +31,7 @@ import cli_conventions
 DISTRIBUTION = "agent-traffic-control"
 SUBDIRECTORY = "adapters/python"
 ROOT_NAME = "root"
-TASK_GUARDED = ("create", "update", "resume", "close")
+TASK_GUARDED = ("create", "update", "resume", "report", "close")
 TEST_EXEMPT = ("--clean", "--list", "--private")
 # `direct_url()` reads the running distribution's record when no record is named.
 READ = object()

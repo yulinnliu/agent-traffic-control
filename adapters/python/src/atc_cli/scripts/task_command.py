@@ -15,11 +15,12 @@ import close_out
 import managed_worktree as hw
 import task_costs
 import task_records
+import task_report
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc task", allow_abbrev=False, **cli_conventions.form(
-        "Create, update, list, resume and close tasks: a worktree, a branch and a record each.",
+        "Create, update, list, resume, report on and close tasks: a worktree, a branch and a record each.",
         exit="0 OK; 1 STOP; 2 ERROR; 3 PARTIAL (close: an item refused after another was deleted)",
         see="docs/TASKS.md § Commands; docs/WORKFLOW.md § The flow"))
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
@@ -61,6 +62,24 @@ def build_parser() -> argparse.ArgumentParser:
                                                           exit="0 found; 1 STOP; 2 ERROR",
                                                           see="docs/TASKS.md § Commands"))
     resume_parser.add_argument("task", metavar="ID", help="the task")
+    report_parser = sub.add_parser("report", allow_abbrev=False, help="write a step report on the branch's tip",
+                                   **cli_conventions.form(
+                                       "Check the tip of the task's branch as `atc integrate ID --check` does and write "
+                                       "the step report ~/.atc/reports/ID-<sha>.md.",
+                                       "The report holds the range, the recorded test runs, the check's verdict and "
+                                       "what the options state. When that report exists, the options given go to "
+                                       "ID-<sha>-2.md, then -3.",
+                                       exit="0 written, whatever the check says; 1 STOP; 2 ERROR",
+                                       see="docs/TASKS.md § Step report; DELIVERY.md § 8.1"))
+    report_parser.add_argument("task", metavar="ID", help="the task")
+    report_parser.add_argument("--done", metavar="TEXT", help="the scope completed")
+    report_parser.add_argument("--deviation", action="append", default=[], metavar="TEXT",
+                               help="a deviation, or none (repeatable)")
+    report_parser.add_argument("--open", action="append", default=[], metavar="TEXT",
+                               help="an open item, or none (repeatable)")
+    report_parser.add_argument("--guard", action="append", default=[], metavar="TEXT",
+                               help="under strict, a guard as FILE:LINE, what it blocks and its test (repeatable)")
+    report_parser.add_argument("--next", metavar="TEXT", help="the next action")
     close_parser = sub.add_parser("close", allow_abbrev=False, help="remove a task's worktree, scratches and reports",
                                   **cli_conventions.form(
                                       "Close an integrated task: remove its worktree and branch, scratches and "
@@ -89,7 +108,7 @@ def build_parser() -> argparse.ArgumentParser:
     cli_conventions.add_project(cost_parser, " (default: the working directory's project)")
     cost_parser.add_argument("--since", metavar="DATE", help="every task closed from this UTC date or time on "
                                                              "(default: the last 20)")
-    for p in (create_parser, update_parser, list_parser, resume_parser, close_parser, cost_parser):
+    for p in (create_parser, update_parser, list_parser, resume_parser, report_parser, close_parser, cost_parser):
         cli_conventions.add_json(p)
     return parser
 
@@ -124,6 +143,9 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
         if args.command == "close":
             return close_out.close(root, environ, cwd, args.task, check=args.check, abandon=args.abandon,
                                    verbose=args.verbose, as_json=args.json)
+        if args.command == "report":
+            stated = task_report.Stated(args.done, args.deviation, args.open, args.guard, args.next)
+            return task_report.report(root, environ, cwd, args.task, stated, as_json=args.json)
         if args.command == "cost":
             ws = task_records.workspace(root, environ)
             project = (task_records.project_of(ws, cwd, args.project) if args.task is None

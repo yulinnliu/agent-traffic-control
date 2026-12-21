@@ -142,15 +142,19 @@ End every completed step with a step report in the shape governance
    the test node ID expected to kill its mutant, the reviewer's starting
    point for its mutants; a guard with no such test is a test gap the report
    names. Under `none` no test runs.
-2. Run `atc integrate <task> --check` on the tip (governance
+2. Run `atc task report <task>` on the tip. It runs
+   `atc integrate <task> --check` (governance
    `GIT_WORKFLOW.md` § Mainline check before final self-verification) and
-   report the verdict it gives. On `REBASE_REQUIRED` or
+   writes the report file with that verdict, the range and the recorded test
+   results; its options take what only you know: `--done`, `--deviation`,
+   `--open`, `--next`, and under `strict` one `--guard` per guard. On `REBASE_REQUIRED` or
    `OVERLAP`, rebase onto `main`, rerun the selection and report only the
    new tip.
 3. Stop every background job (governance `DELIVERY.md` § Background work).
 4. Deliver the report to the coordinator as "Every block you write" says;
    on session messaging its file is `~/.atc/reports/<task>-<sha>.md`. Once
-   sent, that file is final. What you add or correct at the same SHA goes in
+   sent, that file is final. What you add or correct at the same SHA goes,
+   by the same command, in
    `<task>-<sha>-2.md`, then `-3`, holding only the addition, sent the same
    way.
 5. Your session's final message to the Owner is that one line and nothing
@@ -218,7 +222,7 @@ is sent back.
   returns as a short preview and a file, and each page read back from that
   file is another call.
 - On Windows every command that spawns tests (`atc test`,
-  `atc integrate --check`) runs through the PowerShell tool, never the Bash
+  `atc integrate --check`, `atc task report`) runs through the PowerShell tool, never the Bash
   tool: Bash-tool child processes leave nonpaged pool allocations behind on
   this platform, root cause not found.
 - The harness moves a subagent's command to the background after 180 s,
