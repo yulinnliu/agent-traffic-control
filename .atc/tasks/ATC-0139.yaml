@@ -1,0 +1,20 @@
+task_id: ATC-0139
+title: Which switch removes unused connector tools from a session's first context
+repository: yulinnliu/agent-traffic-control
+base_sha: d7ee9e1751b98f55c5bc66aed9fe9f2954c83744
+scope: 'Measure, for writer and coordinator sessions of the Claude desktop app, which switch really removes the definitions of tools no ATC session uses from the first context, and what each saves. ATC-0136''s design (`git show 58977b57:docs/design/ATC-0136.md` § 3.3) estimates 23k tokens a session, up to 7% of a task''s cost, for the browser, artifact, widget, desktop-control and document connectors, and leaves open whether a switch removes a definition or only refuses the call. - An inventory of a first context as it is now: tokens by tool group (loaded definitions, deferred names, server instructions, skills), and which groups recent ATC sessions of each role called at all. - The candidate switches: the app''s own connector and feature settings, the per-session connector switch, settings files (permission rules and MCP server settings), agent files. For each: what the documentation says, the measured first context with it on and off, its reach (one session, one folder, every session)
+  and what other work would lose. - The result: a report at `docs/design/<task ID>.md` with a table of switches and one recommendation with its saving per task, or the finding that none is worth it. Not in scope: changing a setting of the Owner''s, or adding a settings file to the repository. If a file in the repository turns out to be the best switch, the report proposes it with its exact text; the Owner decides, and it follows as a second step of this task.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: d7ee9e1751b98f55c5bc66aed9fe9f2954c83744
+branch: claude+ATC-0139
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-22: 「開 task 量測沒用到的外掛工具」; earlier, 2026-12-21, on ATC-0136''s choice: 「之後另外量測（建議）」.'
+- App switches and the Owner's settings files are changed only by the Owner. A measurement that needs one is listed for the Owner with the exact steps to switch it and to switch it back.
