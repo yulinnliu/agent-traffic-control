@@ -210,8 +210,8 @@ Next action: <--next>
 - A check that stops gives its `STOP` line; one that ends in an error reads
   `Check: MISSING, <token> <detail>`. The check's `WARNING` lines follow it.
 - `--deviation`, `--open` and `--guard` repeat, one line each under their
-  label. An option not given reads `not stated`, never `none`: the writer says
-  so when there is none.
+  label. Without `--guard` the `Guards` line is left out; any other option not
+  given reads `not stated`, never `none`: the writer says so when there is none.
 - When the file exists, the options given go to `<ID>-<sha>-2.md`, then `-3`,
   under the same first line, and no check runs.
 - Success prints `WROTE <path>`, then the check's verdict line, when it stops
