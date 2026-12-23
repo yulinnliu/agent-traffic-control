@@ -1,0 +1,19 @@
+task_id: ATC-0142
+title: The cost record misses transcripts older than a rebased base
+repository: yulinnliu/agent-traffic-control
+base_sha: 7d03cc6e6b87239f7242d4deaa82cff569e88a99
+scope: '- Defect: `adapters/python/src/atc_cli/scripts/task_costs.py` skips a transcript last changed before both the commit time of the record''s `base_sha` and the interval''s start. A rebase moves `base_sha`, so a transcript that ended before the new base is lost without a word. - Observed on RIA-0286 (ria-project, closed 2026-12-23 with atc 0.19.0): opened on base 1da6fd31, `base_sha` at the close 9f67d9da, committed 11:36 Taipei; the interval starts at RIA-0283''s close, 12:42. The design reviewer''s transcript, last changed 10:30, was skipped: 2 reviewer sessions recorded, 3 ran; 15,201k recorded, about 16,510k real. - Wanted: every writer and reviewer transcript of the task counts, whatever rebases, moved `base_sha` or regrouped commits came between its opening and its close. The time limit that keeps the read short stays. - The lower limit must come from something none of those moves: a regrouping (`git reset --soft`, then new commits) can give even the opening commit a new author
+  date. The writer picks the source and gives the reason in the report. It also works for tasks opened before this change, and falls back to reading more, never to skipping. - `docs/TASKS.md` § Cost says what the code then does. - A test that fails without the fix: a reviewer transcript that ended before the rebased base is counted. - No change to stored lines: RIA-0286''s record stays as it is.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 7d03cc6e6b87239f7242d4deaa82cff569e88a99
+branch: claude+ATC-0142
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- Owner 12-23 「開 task 修」, on the coordinator's finding that `atc task cost` leaves out reviewers that ended before a rebase, to be fixed before the comparison of ten root tasks.
