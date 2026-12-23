@@ -247,12 +247,12 @@ def weighted(row: dict | Call) -> float:
             + 2 * one["cache_write_1h"] + 5 * one["output"])
 
 
-def measure(projects: Path, task: str, base: float, reports: list[dict], session: str | None, now: float,
+def measure(projects: Path, task: str, opened: float, reports: list[dict], session: str | None, now: float,
             deadline: float) -> tuple[list[dict], float]:
     """One row of counts per role that has calls, and the task's close time."""
     reader = Reader(deadline)
     start, end = interval(reports, task, now)
-    since = base if start is None else min(base, start)
+    since = opened if start is None else min(opened, start)
     briefs = [brief for path, changed in _transcripts(projects, since)
               if (brief := reader.brief(path, changed)) is not None]
     rows = []
@@ -339,12 +339,12 @@ def _append(path: Path, rows: list[dict]) -> None:
         os.close(descriptor)
 
 
-def record(repo: Path, project: str, task: str, task_record: dict, reviews: set[str],
+def record(root: Path, repo: Path, project: str, task: str, task_record: dict, reviews: set[str],
            environ: dict[str, str]) -> tuple[list[dict] | None, list[str]]:
     """Append what the closed ``task`` cost: its stored lines, None when nothing was stored, and the lines the close
     prints. It raises nothing: a close never fails for its cost record. ``reviews`` names the review files still there."""
     try:
-        return _record(repo, project, task, task_record, reviews, environ)
+        return _record(root, repo, project, task, task_record, reviews, environ)
     except Unrecorded as reason:
         return None, [f"cost not recorded ({reason})"]
     except Exception as error:  # noqa: BLE001 - any failure here is a line, never the close's failure
@@ -352,7 +352,15 @@ def record(repo: Path, project: str, task: str, task_record: dict, reviews: set[
         return None, [f"cost not recorded ({type(error).__name__}: {detail})"]
 
 
-def _record(repo: Path, project: str, task: str, task_record: dict, reviews: set[str],
+def _opened_after(root: Path, task_record: dict) -> float:
+    """A time the task was opened after: the commit time of the governance revision its record binds. No rebase or
+    regrouping of the topic moves it. 0, which skips no transcript, when the workspace root lacks the commit."""
+    shown = task_records.git(root, "show", "-s", "--format=%ct", f"{task_record.get('governance_revision')}^{{commit}}",
+                             check=False).stdout.strip()
+    return float(shown) if shown.isdigit() else 0.0
+
+
+def _record(root: Path, repo: Path, project: str, task: str, task_record: dict, reviews: set[str],
             environ: dict[str, str]) -> tuple[list[dict] | None, list[str]]:
     deadline = time.monotonic() + READ_LIMIT
     config = environ.get(CONFIG_VARIABLE)
@@ -364,9 +372,7 @@ def _record(repo: Path, project: str, task: str, task_record: dict, reviews: set
     if any(entry["task"] == task for entry in held):
         return None, []
     reports = _ledger(repo)
-    shown = task_records.git(repo, "show", "-s", "--format=%ct", f"{task_record.get('base_sha')}^{{commit}}",
-                             check=False).stdout.strip()
-    rows, end = measure(projects, task, float(shown) if shown.isdigit() else 0.0, reports,
+    rows, end = measure(projects, task, _opened_after(root, task_record), reports,
                         environ.get(SESSION_VARIABLE), time.time(), deadline)
     if not rows:
         raise Unrecorded(f"no transcript names {task}")

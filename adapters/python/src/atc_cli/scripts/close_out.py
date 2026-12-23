@@ -332,7 +332,7 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
 
     def cost() -> tuple[list[dict] | None, list[str]]:
         reviews = {report.name for report in reports.glob(f"{task}-*.md") if report.stem.endswith("-review")}
-        return task_costs.record(repo, project.name, task, record, reviews, environ)
+        return task_costs.record(root, repo, project.name, task, record, reviews, environ)
 
     return report_close(task, lines, check, verbose, as_json, root, left, None if check else cost)
 

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import subprocess
 import time
 
 import pytest
@@ -14,7 +15,7 @@ import task_command
 import task_costs
 from atc_testkit import workers
 from test_close_out import done, outcomes  # noqa: F401 - the fixture
-from test_task_records import PROJECT, Workspace, ws  # noqa: F401 - the fixture
+from test_task_records import PROJECT, Workspace, git_env, ws  # noqa: F401 - the fixture
 
 pytestmark = pytest.mark.integration
 TASK = "DEMO-0001"
@@ -62,15 +63,25 @@ class Host:
     def writer(self, task: str, *calls: dict, name: str = "", changed: float = 1000) -> Path:
         return self.write(name or f"writer-{task}.jsonl", user(f"Role: writer\nTask: {task}\n"), *calls, changed=changed)
 
-    def reviewer(self, task: str, *calls: dict, session: str = "coord", name: str = "r") -> Path:
-        return self.write(f"{session}/subagents/{name}-{task}.jsonl", user(f"Task: {task}\nVerdict: a file"), *calls)
+    def reviewer(self, task: str, *calls: dict, session: str = "coord", name: str = "r",
+                 changed: float = 1000) -> Path:
+        return self.write(f"{session}/subagents/{name}-{task}.jsonl", user(f"Task: {task}\nVerdict: a file"), *calls,
+                          changed=changed)
+
+    def committed(self, repo: Path, minute: float) -> str:
+        """A commit object of ``repo`` with the commit time ``minute``."""
+        return subprocess.run(["git", "-C", str(repo), "commit-tree", "-m", "dated", "HEAD^{tree}"],
+                              capture_output=True, text=True, check=True,
+                              env={**git_env(), "GIT_COMMITTER_DATE": stamp(minute)}).stdout.strip()
 
     def closed(self, task: str, minute: float) -> None:
         self.ws.integrate(self.ws.repo, kind="report", task=task, role="reviewer", file=f"{task}-abc-review.md",
                           closed_at=stamp(minute))
 
-    def record(self, task: str = TASK, session: str = "coord") -> tuple[dict[str, dict], list[str]]:
-        rows, lines = task_costs.record(self.ws.repo, PROJECT, task, {"base_sha": "0" * 40}, set(),
+    def record(self, task: str = TASK, session: str = "coord", governance: str = "0" * 40,
+               base: str = "0" * 40) -> tuple[dict[str, dict], list[str]]:
+        rows, lines = task_costs.record(self.ws.root, self.ws.repo, PROJECT, task,
+                                        {"base_sha": base, "governance_revision": governance}, set(),
                                         {**self.environ, task_costs.SESSION_VARIABLE: session})
         return {row["role"]: row for row in rows or []}, lines
 
@@ -129,6 +140,26 @@ def test_a_record_after_a_later_close_keeps_its_interval(host: Host) -> None:
     assert [row["calls"] for row in in_order.values()] == [4, 5]
     host.store.unlink()
     assert {task: host.record(task)[0]["coordinator"] for task in (OTHER, TASK)} == in_order
+
+
+def test_a_transcript_that_ended_before_a_rebased_base_counts(host: Host) -> None:
+    governance = host.committed(host.ws.root, 10)
+    base = host.committed(host.ws.repo, 50)
+    host.reviewer(TASK, call("design", 29, new=1), name="design", changed=30)  # before the base and the interval
+    host.reviewer(TASK, call("r", 70, new=1), changed=71)
+    host.writer(TASK, call("w", 20, new=1), changed=80)
+    host.closed(OTHER, 60)
+    host.closed(TASK, 90)
+    assert host.record(governance=governance, base=base)[0]["reviewer"]["sessions"] == 2
+
+
+@pytest.mark.parametrize("known, sessions", [(True, 1), (False, 2)], ids=["bound", "unknown"])
+def test_the_governance_revision_limits_what_is_read(host: Host, known: bool, sessions: int) -> None:
+    governance = host.committed(host.ws.root, 10) if known else "0" * 40
+    host.writer(TASK, call("old", 8, new=1), name="old.jsonl", changed=9)
+    host.writer(TASK, call("w", 20, new=1), changed=80)
+    host.closed(TASK, 90)
+    assert host.record(governance=governance)[0]["writer"]["sessions"] == sessions
 
 
 def test_every_coordinator_session_counts(host: Host) -> None:

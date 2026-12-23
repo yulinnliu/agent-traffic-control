@@ -355,8 +355,10 @@ exit code or what the close deletes.
   `<config>/projects/*/*/subagents/*.jsonl` (subagents), `<config>` being
   `CLAUDE_CONFIG_DIR`, else `~/.claude`. On a host without
   `<config>/projects` the close records and prints nothing. Files last changed
-  before both the commit time of the record's `base_sha` and the interval below
-  are skipped.
+  before both the commit time of the record's `governance_revision` and the
+  interval below are skipped. That revision existed before the task was opened,
+  and no rebase or regrouping of the topic changes it. When the workspace root
+  does not hold that commit, every file is read.
 - A transcript belongs to task `ID` when the text of its first user message
   that is not `isMeta` has a line that starts with `Task: ID`. It is a
   `reviewer` when that text also has a line that starts with `Verdict:`, else a
