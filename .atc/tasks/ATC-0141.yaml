@@ -1,0 +1,19 @@
+task_id: ATC-0141
+title: Release atc 0.19.0
+repository: yulinnliu/agent-traffic-control
+base_sha: cb9d0e25333025c6a3a5e100220b5445bb98faa8
+scope: '- `docs/development/RELEASING.md` § Prepare and § Release notes: `atc-maintain release prepare 0.19.0`, then `docs/releases/v0.19.0.md` written whole, with no `TODO(release)` left. `atc-testkit` stays 0.24.0. - `min_atc` is 0.8.0. The synced skills now name `atc task report`, which only this release has: check what `min_atc` guards, and move it with `--min-atc` only when that requires it. State the reason in the notes either way. - The notes cover every task since v0.18.0, ATC-0136 to ATC-0140 and this one, each read from its commits, not from its title. Say which changes reach a project only after `atc sync`. - § Breaking is complete: changed skill contracts and governance rules count (ATC-0136, ATC-0137, ATC-0138). - § Upgrade starts with the install precondition; the first install of 0.18.0 failed with os error 5 because other sessions held the environment. - No behaviour change beyond the version pins.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: cb9d0e25333025c6a3a5e100220b5445bb98faa8
+branch: claude+ATC-0141
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 12-23 「發 0.19.0」: prepare the release of atc 0.19.0; `atc-testkit` has no change since v0.18.0 and keeps 0.24.0.'
+- 'Owner 12-21 「好，等 CI 通過再開發版 task」, the order kept here: `validate.yml` run 51238342287 on cb9d0e25 passed on Linux and Windows.'
