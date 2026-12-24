@@ -35,6 +35,8 @@ TESTKIT_HINTS = {
     "TREE_NOT_PRISTINE": "atc test ID --clean, then run again to export the tree anew",
     "VENV_MISSING": "atc test ID --clean, then run again to rebuild the scratch",
 }
+WORKTREE_VENV_HINT = ("run uv sync --locked in that directory, or the preparation the project's AGENTS.md names, then "
+                      "run it again")
 SELECTED_MUTANTS = "mutants-selected.json"
 
 
@@ -378,8 +380,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
         print(f"STOP {refusal.token}: {refusal.detail}", file=sys.stderr)
-        if TESTKIT_HINTS.get(refusal.token):
-            print(f"hint: {TESTKIT_HINTS[refusal.token]}", file=sys.stderr)
+        hint = TESTKIT_HINTS.get(refusal.token)
+        if refusal.token == "VENV_MISSING" and not (args.sha or args.mutants):
+            hint = WORKTREE_VENV_HINT
+        if hint:
+            print(f"hint: {hint}", file=sys.stderr)
         return refusal.code
 
 

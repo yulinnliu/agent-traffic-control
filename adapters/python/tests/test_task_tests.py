@@ -426,6 +426,25 @@ def test_a_sha_that_names_no_commit_is_refused_before_any_run(workspace: Workspa
     assert calls["run"] == [] and calls["sync"] == []
 
 
+@pytest.mark.integration
+def test_a_missing_venv_names_the_preparation_of_a_worktree_or_the_rebuild_of_a_scratch(
+        workspace: Workspace, calls: dict[str, list], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    def refuse(*_args, **_kwargs) -> int:
+        raise task_tests.locations.Refusal("VENV_MISSING", "T has no .venv")
+    monkeypatch.setattr(testrun, "run", refuse)
+    monkeypatch.setattr(mutant_run, "run", refuse)
+    sha = git(workspace.worktree, "rev-parse", "HEAD")
+    listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
+    rebuild = "hint: atc test ID --clean, then run again to rebuild the scratch"
+    for argv, hint in (((TASK,), "hint: run uv sync --locked in that directory, or the preparation the project's "
+                                 "AGENTS.md names, then run it again"),
+                       ((TASK, "--sha", sha), rebuild),
+                       ((TASK, "--mutants", str(listing), "--", "tests/test_value.py"), rebuild)):
+        assert workspace.run(*argv) == 9
+        assert capsys.readouterr().err.splitlines()[-2:] == ["STOP VENV_MISSING: T has no .venv", hint]
+
+
 @pytest.mark.parametrize("content, problem", [
     ("{not json", "not JSON"),
     ("X = 2\n", "not JSON"),

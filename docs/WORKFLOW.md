@@ -47,9 +47,10 @@ The Owner's later rulings go in with `atc task update <ID> --decision "..."`.
 A new session continues the task from `atc task resume <ID>`.
 
 - `HARNESS_UNKNOWN`: the harness is read from the environment it sets:
-  `CLAUDECODE` names `claude`, a `CODEX_*` variable `codex`, a `DSH_*`
-  variable `dsh`. With none of them, or more than one harness's, `create`
-  stops; run it from a Claude Code, Codex or DSH session.
+  `CLAUDECODE` names `claude`, a `CODEX_*` variable other than `CODEX_HOME`,
+  a user setting, names `codex`, a `DSH_*` variable `dsh`. With none of them,
+  or more than one harness's, `create` stops; run it from a Claude Code, Codex
+  or DSH session.
 - `CHECKOUT_NOT_MAIN`: the workspace root's canonical checkout is off
   `main`; switch it back before any other `atc` command.
 
@@ -72,8 +73,8 @@ this repo names for its change.
 
 - `NO_TESTKIT`: the project has no `[tool.atc-testkit]`; its tasks use
   `tests: none`.
-- `VENV_MISSING`: the worktree has no `.venv`; prepare it as the project's
-  `AGENTS.md` says.
+- `VENV_MISSING`: a new worktree has no `.venv`; run `uv sync --locked` there,
+  or prepare it as the project's `AGENTS.md` says.
 
 ## 3. Writer: check and report
 

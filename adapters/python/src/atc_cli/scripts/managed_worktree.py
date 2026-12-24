@@ -26,6 +26,7 @@ import workspace_files
 ROOT = Path(__file__).resolve().parents[5]
 CONTRACT = 2
 HARNESSES = ("claude", "codex", "dsh")
+CODEX_SETTING = "CODEX_HOME"  # the user's own setting: it names no session
 HARNESS_SIGNS = {"claude": ("CLAUDECODE",), "codex": ("CODEX_",), "dsh": ("DSH_",)}
 REMOTE = "origin"
 ARCHIVE_PREFIX = "archive/"
@@ -170,10 +171,17 @@ def project_named(ws: Workspace, name: str) -> Project:
     return found
 
 
+def harness_signs(environ: dict[str, str]) -> dict[str, list[str]]:
+    """The variables that name each harness found in the environment, in name order."""
+    found = {harness: sorted(name for name in environ if name != CODEX_SETTING
+                             and any(name == sign or (sign.endswith("_") and name.startswith(sign)) for sign in signs))
+             for harness, signs in HARNESS_SIGNS.items()}
+    return {harness: names for harness, names in found.items() if names}
+
+
 def detect_harness(environ: dict[str, str]) -> str | None:
     """The harness the environment names: one of HARNESSES, or None when none or several match."""
-    found = [harness for harness, signs in HARNESS_SIGNS.items()
-             if any(name == sign or (sign.endswith("_") and name.startswith(sign)) for name in environ for sign in signs)]
+    found = list(harness_signs(environ))
     return found[0] if len(found) == 1 else None
 
 

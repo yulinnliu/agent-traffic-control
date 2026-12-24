@@ -14,6 +14,8 @@ TMP_VARIABLE = "ATC_TMP"
 TEMP_VARIABLES = ("TEMP", "TMP", "TMPDIR")
 TMP_NAME_BOUND = 40
 UNSUITABLE = "ATC_TMP_UNSUITABLE"
+UNSUITABLE_FIX = (f"; set {TMP_VARIABLE} to an absolute path of at most {TMP_NAME_BOUND} characters, outside AppData "
+                  "and any Git repository")
 SYSTMP = "systmp"
 CANDIDATES = "candidates"
 
@@ -24,6 +26,11 @@ class Refusal(Exception):
     def __init__(self, token: str, detail: str, code: int = 9):
         super().__init__(f"{token} {detail}")
         self.token, self.detail, self.code = token, detail, code
+
+
+def _unsuitable(detail: str) -> Refusal:
+    """The refusal of a ``<tmp>``: the property it breaks, then what to set."""
+    return Refusal(UNSUITABLE, detail + UNSUITABLE_FIX)
 
 
 @dataclass(frozen=True)
@@ -124,14 +131,14 @@ def tmp_root(environ: MutableMapping[str, str] | None = None) -> Path:
     environ = _environ(environ)
     value = environ.get(TMP_VARIABLE)
     if value and not os.path.isabs(value):
-        raise Refusal(UNSUITABLE, f"{TMP_VARIABLE} is not absolute: {value}")
+        raise _unsuitable(f"{TMP_VARIABLE} is not absolute: {value}")
     if not value and environ.get("CI"):
         return Path(long_name(tempfile.gettempdir()))
     root = value or str(atc_home(environ) / "tmp")
     if not environ.get("CI"):
         broken = _broken_property(root, environ)
         if broken:
-            raise Refusal(UNSUITABLE, broken)
+            raise _unsuitable(broken)
     return Path(long_name(root))
 
 
@@ -142,11 +149,11 @@ def locate(environ: MutableMapping[str, str] | None = None) -> Locations:
     for directory in (systmp, root / CANDIDATES):
         not_real = not_a_real_directory(directory)
         if not_real:
-            raise Refusal(UNSUITABLE, not_real)
+            raise _unsuitable(not_real)
     try:
         systmp.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        raise Refusal(UNSUITABLE, f"cannot be created: {root}: {error}") from error
+        raise _unsuitable(f"cannot be created: {root}: {error}") from error
     return Locations(root, systmp)
 
 

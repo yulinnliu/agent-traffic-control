@@ -161,11 +161,13 @@ def merged_task(ws: Workspace) -> Path:
 
 @pytest.mark.parametrize("environ, harness", [
     ({"CLAUDECODE": "1"}, "claude"),
-    ({"CODEX_HOME": "/x"}, "codex"),
+    ({"CODEX_SESSION_ID": "x"}, "codex"),
     ({"DSH_SESSION": "1"}, "dsh"),
     ({}, None),
-    ({"CLAUDECODE": "1", "CODEX_HOME": "/x"}, None),
-], ids=["claude", "codex", "dsh", "none", "several"])
+    ({"CLAUDECODE": "1", "CODEX_SESSION_ID": "x"}, None),
+    ({"CODEX_HOME": "/x"}, None),
+    ({"CLAUDECODE": "1", "CODEX_HOME": "/x"}, "claude"),
+], ids=["claude", "codex", "dsh", "none", "several", "codex setting", "claude with the codex setting"])
 def test_the_harness_comes_from_the_environment(environ: dict, harness: str | None) -> None:
     assert hw.detect_harness(environ) == harness
 

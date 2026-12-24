@@ -278,6 +278,12 @@ def test_create_refuses_a_missing_harness(ws: Workspace, capsys: pytest.CaptureF
     status = task_command.main(["create", "widget", "--scope", "s"], root=ws.root, environ={}, cwd=str(ws.repo))
     err = capsys.readouterr().err
     assert status != 0 and "HARNESS_UNKNOWN" in err
+    assert "names no harness: none of CLAUDECODE, CODEX_*, DSH_* is set" in err
+    several = {"CLAUDECODE": "1", "CODEX_SESSION_ID": "x", "CODEX_HOME": "/x"}
+    assert task_command.main(["create", "widget", "--scope", "s"], root=ws.root, environ=several, cwd=str(ws.repo)) != 0
+    err = capsys.readouterr().err
+    assert "names several harnesses: CLAUDECODE (claude), CODEX_SESSION_ID (codex)" in err
+    assert "start it from your own terminal" in err
 
 
 def test_create_bases_the_task_on_the_main_tip(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:

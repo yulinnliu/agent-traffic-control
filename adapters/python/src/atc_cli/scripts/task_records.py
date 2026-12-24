@@ -384,7 +384,13 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     repo = Path(target.repo)
     harness = hw.detect_harness(environ)
     if harness is None:
-        raise Refusal("HARNESS_UNKNOWN", f"the environment names none or several of {', '.join(hw.HARNESSES)}",
+        signs = hw.harness_signs(environ)
+        if signs:
+            named = ", ".join(f"{names[0]} ({name})" for name, names in signs.items())
+            raise Refusal("HARNESS_UNKNOWN", f"the environment names several harnesses: {named}",
+                          "a session started inside another tool's session carries both; start it from your own "
+                          "terminal")
+        raise Refusal("HARNESS_UNKNOWN", "the environment names no harness: none of CLAUDECODE, CODEX_*, DSH_* is set",
                       "run it from the Claude Code, Codex or dsh session that works on the task")
     prefix = main_prefix(repo)
     if prefix is None:

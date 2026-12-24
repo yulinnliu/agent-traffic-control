@@ -8,6 +8,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -1776,6 +1777,20 @@ def test_a_dirty_locked_candidate_is_removed_and_a_gone_one_loses_only_its_recor
     assert "candidates/kept" in listed
     assert not owner.marker(dirty).exists() and not owner.marker(gone).exists()
     run_git(repo, "worktree", "prune")
+
+
+@pytest.mark.integration
+def test_a_candidates_folder_that_cannot_be_made_names_what_to_set(repo: Path, tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    blocked = tmp_path / "file"
+    blocked.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(locations, "locate", lambda: SimpleNamespace(tmp=blocked, systmp=tmp_path))
+    main = run_git(repo, "rev-parse", "main")
+    with pytest.raises(locations.Refusal, match="cannot be created: ") as refused:
+        with integration_candidate.build_and_verify(repo, main, main, "FF", [], 60, integration_candidate.Built(),
+                                                    branch="topic", records_only=False):
+            pass
+    assert refused.value.token == "ATC_TMP_UNSUITABLE" and refused.value.detail.endswith(locations.UNSUITABLE_FIX)
 
 
 @pytest.mark.integration

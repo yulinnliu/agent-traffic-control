@@ -122,7 +122,8 @@ missing lock, `PATH_UNSAFE` and `CANDIDATE_LEFTOVER` are findings.
 
 ## Codex constants
 
-- **harness:** `codex`, which the CLI reads from the `CODEX_*` variables.
+- **harness:** `codex`, which the CLI reads from the `CODEX_*` variables Codex
+  sets.
 - Set each command's `workdir` to the worktree path the CLI prints.
 - Git metadata writes and ordinary file writes are separate sandbox
   permissions. On `PERMISSION_DENIED`, request escalation for that one

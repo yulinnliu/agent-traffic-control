@@ -152,11 +152,10 @@ class PythonToolchain:
         return directory / VENV
 
     def interpreter(self, tree: Path) -> str:
-        """The tree's ``.venv`` interpreter; ``VENV_MISSING`` names how to make one."""
+        """The tree's ``.venv`` interpreter; ``VENV_MISSING`` without one."""
         python = tree / VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         if not python.is_file():
-            raise Refusal("VENV_MISSING", f"{tree} has no .venv; make the scratch with `atc test ID --sha`, prepare "
-                                          "the environment as the project's AGENTS.md says, or name one with --python")
+            raise Refusal("VENV_MISSING", f"{tree} has no .venv")
         return str(python)
 
 

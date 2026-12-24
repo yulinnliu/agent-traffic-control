@@ -162,10 +162,11 @@ def test_an_unsuitable_root_exits_nine_as_the_package_refuses_it(check: Check, a
     run = check.run(ATC_TMP=root)
     assert run.returncode == 9, run.stdout + run.stderr
     assert run.stderr.startswith(locations.UNSUITABLE + " ") and reason in run.stderr
+    assert run.stderr.rstrip().endswith(locations.UNSUITABLE_FIX)
     assert check.calls() == [] and sorted(path.name for path in atc_tmp.iterdir()) == before
     with pytest.raises(locations.Refusal) as refused:
         locations.locate({**os.environ, "ATC_TMP": root})
-    assert reason in refused.value.detail
+    assert reason in refused.value.detail and refused.value.detail.endswith(locations.UNSUITABLE_FIX)
     assert sorted(path.name for path in atc_tmp.iterdir()) == before
 
 

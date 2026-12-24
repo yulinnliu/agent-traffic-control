@@ -103,7 +103,7 @@ def test_the_tree_comes_from_the_registry_and_python_from_its_venv(tree: Path, a
     assert run.returncode == 9 and run.stderr.startswith("TREE_NOT_FOUND ")
     scratch.register(atc_tmp, atc_tmp / "f4", tree)
     run = run_command("--scratch", "f4")
-    assert run.returncode == 9 and run.stderr.startswith("VENV_MISSING ") and "atc test ID --sha" in run.stderr
+    assert run.returncode == 9 and run.stderr.strip() == f"VENV_MISSING {tree} has no .venv"
 
 
 @pytest.mark.integration

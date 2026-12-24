@@ -39,6 +39,8 @@ def test_an_unsuitable_root_is_refused_before_anything_is_created(atc_tmp: Path,
     with pytest.raises(Refusal) as refused:
         locations.locate(env)
     assert refused.value.token == "ATC_TMP_UNSUITABLE" and refused.value.code == 9
+    assert refused.value.detail.endswith("; set ATC_TMP to an absolute path of at most 40 characters, outside AppData "
+                                         "and any Git repository")
     expected = {"relative": "not absolute", "appdata": "inside AppData", "appdata_variable": "inside AppData",
                 "git": "holds .git", "long": "limit 40"}[kind]
     assert expected in refused.value.detail
@@ -73,6 +75,7 @@ def test_a_root_that_cannot_be_created_is_refused(atc_tmp: Path, monkeypatch: py
         patch.setattr(Path, "mkdir", refuse)
         locations.locate(environment(ATC_TMP=str(atc_tmp / "new")))
     assert refused.value.token == "ATC_TMP_UNSUITABLE" and "cannot be created" in refused.value.detail
+    assert refused.value.detail.endswith(locations.UNSUITABLE_FIX)
 
 
 def test_enter_moves_this_process_and_every_child(atc_tmp: Path) -> None:
@@ -242,7 +245,7 @@ def test_a_root_below_a_link_whose_target_is_gone_is_refused_before_anything_is_
     gone.rmdir()
     with pytest.raises(Refusal, match="is a link to a missing target") as refused:
         locations.locate(environment(ATC_TMP=str(link / "x" / "y")))
-    assert refused.value.detail.endswith(str(link)) and not gone.exists()
+    assert refused.value.detail.endswith(str(link) + locations.UNSUITABLE_FIX) and not gone.exists()
     os.rmdir(link) if os.name == "nt" else link.unlink()
 
 

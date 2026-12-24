@@ -12,9 +12,10 @@ $pythonRoot = $PSScriptRoot
 $onWindows = $env:OS -eq "Windows_NT"
 $nameBound = 40
 $unsuitable = "ATC_TMP_UNSUITABLE"
+$unsuitableFix = "; set ATC_TMP to an absolute path of at most $nameBound characters, outside AppData and any Git repository"
 
 function Stop-Unsuitable([string]$Detail) {
-    [Console]::Error.WriteLine("$unsuitable $Detail")
+    [Console]::Error.WriteLine("$unsuitable $Detail$unsuitableFix")
     exit 9
 }
 

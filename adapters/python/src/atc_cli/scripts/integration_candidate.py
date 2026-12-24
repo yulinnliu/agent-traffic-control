@@ -244,7 +244,8 @@ def build_and_verify(
     try:
         candidate_root.mkdir(exist_ok=True)
     except OSError as exc:
-        raise locations.Refusal(locations.UNSUITABLE, f"cannot be created: {candidate_root}: {exc}") from exc
+        raise locations.Refusal(locations.UNSUITABLE, f"cannot be created: {candidate_root}: {exc}"
+                                + locations.UNSUITABLE_FIX) from exc
     candidate_dir = candidate_root / secrets.token_hex(CANDIDATE_ID_BYTES)
     report_path = candidate_dir.with_name(candidate_dir.name + ".report.json")
     created = False
