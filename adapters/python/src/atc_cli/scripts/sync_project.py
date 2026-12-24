@@ -783,12 +783,12 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
 def sync_and_commit(project_path: Path, plan: list[PlanItem], source: str, revision: str,
                     tags: tuple[str | None, str | None] = (None, None)) -> str | None:
     """Write the plan into the project's main checkout and commit it, holding the project's Integration Slot.
-    Without a Git identity to commit with, nothing is written."""
+    The checkout's own stops come before the identity's; without a Git identity to commit with, nothing is written."""
+    check_project_checkout(project_path)
     if any(item.action in ("create", "update", "prune") for item in plan):
         for identity in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
             if _git(project_path, "var", identity, check=False).returncode:
                 raise SyncStop("GIT_IDENTITY_MISSING", "Git has no user name and email to commit with")
-    check_project_checkout(project_path)
     slot = IntegrationSlot(project_path)
     if not slot.acquire(blocking=False):
         raise SyncStop("INTEGRATION_BUSY", f"another writer holds the integration slot at {slot.path}")

@@ -26,6 +26,14 @@ def committed_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
     return make_workspace(tmp_path, tmp_path_factory, committed=True)
 
 
+def without_identity(repo: Path) -> None:
+    """Git finds no identity in ``repo`` on any host: its own empty values override the global and system settings and
+    keep Git from deriving one from the account."""
+    for key in ("user", "author", "committer"):
+        run_git(repo, "config", f"{key}.name", "")
+        run_git(repo, "config", f"{key}.email", "")
+
+
 def records(project: Path) -> list[dict]:
     path = project / ".git" / "atc" / "integrations.jsonl"
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
@@ -333,6 +341,8 @@ def test_project_precondition_stops_before_writing(tmp_path: Path, tmp_path_fact
         run_git(project, *COMMIT, "ahead", "--allow-empty")
         run_git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
         run_git(project, "reset", "-q", "--hard", "HEAD~1")
+    if case != "busy":  # the checkout's own stops come before the identity's
+        without_identity(project)
     head = git_out(project, "rev-parse", "HEAD")
     try:
         assert sync_project.main(["demo"], root=root) == 1
@@ -427,13 +437,9 @@ def outdated_project(project: Path) -> None:
     run_git(project, *COMMIT, "outdated")
 
 
-def test_without_a_git_identity_sync_writes_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
-                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+def test_without_a_git_identity_sync_writes_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
-    for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
-        monkeypatch.setenv(name, str(tmp_path / "empty"))
-    run_git(project, "config", "--remove-section", "user")
-    run_git(project, "config", "user.useConfigOnly", "true")
+    without_identity(project)
     assert sync_project.main(["demo"], root=root) == 1
     out = capsys.readouterr().out
     assert "STOP GIT_IDENTITY_MISSING: " in out and "git config --global user.name" in out
@@ -441,8 +447,7 @@ def test_without_a_git_identity_sync_writes_nothing(tmp_path: Path, tmp_path_fac
     run_git(project, "config", "user.name", "t")
     run_git(project, "config", "user.email", "t@example.invalid")
     assert sync_project.main(["demo"], root=root) == 0
-    run_git(project, "config", "--unset", "user.name")
-    run_git(project, "config", "--unset", "user.email")
+    without_identity(project)
     capsys.readouterr()
     assert sync_project.main(["demo"], root=root) == 0
     assert capsys.readouterr().out == "demo current\n"
@@ -450,12 +455,9 @@ def test_without_a_git_identity_sync_writes_nothing(tmp_path: Path, tmp_path_fac
 
 @pytest.mark.parametrize("identity", ["AUTHOR", "COMMITTER"])
 def test_each_git_identity_is_checked(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
-                                      monkeypatch: pytest.MonkeyPatch, identity: str) -> None:
+                                      identity: str) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
-    for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
-        monkeypatch.setenv(name, str(tmp_path / "empty"))
-    run_git(project, "config", "--remove-section", "user")
-    run_git(project, "config", "user.useConfigOnly", "true")
+    without_identity(project)
     other = {"AUTHOR": "committer", "COMMITTER": "author"}[identity]
     run_git(project, "config", f"{other}.name", "t")
     run_git(project, "config", f"{other}.email", "t@example.invalid")
@@ -584,6 +586,7 @@ def test_project_that_is_not_its_own_repository_stops(tmp_path: Path, tmp_path_f
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "release")
     run_git(root, "tag", RELEASE)
+    without_identity(root)
     head = git_out(root, "rev-parse", "HEAD")
     assert sync_project.main(["demo"], root=root) == 1
     assert "STOP NOT_A_REPOSITORY:" in capsys.readouterr().out
