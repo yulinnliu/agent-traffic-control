@@ -396,14 +396,21 @@ no such option: there a hook that cannot start lets the call run.
 **Installation.** `atc guard --install`, run once per host by the Owner,
 composes the table in the Owner's terminal, refuses on the checks of
 `--reset` below (replace refs, alternates, a diverged `main`), writes the
-baseline (the old baseline ⊕ fresh), deletes the map's cache, and replaces,
-in `~/.claude/settings.json` and `~/.codex/hooks.json`, every PreToolUse
-entry running the engine with:
+baseline (the old baseline ⊕ fresh, with the two settings files below as
+protected paths), deletes the map's cache, and replaces, in Claude Code's
+`settings.json` and Codex's `hooks.json`, every PreToolUse entry running the
+engine with:
 
 | Harness | Matcher | Command |
 | --- | --- | --- |
 | Claude Code | `Bash\|PowerShell\|Edit\|Write\|NotebookEdit\|Read\|Grep\|Glob` | `atc hook --harness claude --workspace "<map>" --home "<home>" --atc-home "<atc-home>"` |
 | Codex | `Bash\|apply_patch` | `atc hook --harness codex --workspace "<map>" --home "<home>" --atc-home "<atc-home>"` |
+
+The files are in `~/.claude` and `~/.codex`, or in the folder
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` names in the Owner's terminal, and every
+call that writes to them is refused. After either variable changes, the Owner
+runs `atc guard --install` again; `atc guard` and `atc doctor` check the files
+the variables name where they run.
 
 `<home>` is the Owner's home directory and `<atc-home>` is `<home>/.atc`. An entry whose values differ from those the Owner's terminal
 resolves is outdated. `atc hook` runs the engine of whatever `atc` is
@@ -429,8 +436,8 @@ check informs and does not prove); prints each input as `<label>
 <repo>@<sha>` and the rules and write roots the baseline would drop (against
 the cache, labelled `no baseline: compared with ...`, when there is no
 baseline); asks `[y/N]`, or takes `--yes` (`--json` writes only with
-`--yes`); then, under the lock, writes the baseline as the fresh table and
-deletes the cache.
+`--yes`); then, under the lock, writes the baseline as the fresh table
+with the two settings files as protected paths and deletes the cache.
 
 **Agents.** The workspace policy denies agents `atc guard --install` and
 `--reset`, `atc hook --workspace`, `atc init --force` and `uv tool

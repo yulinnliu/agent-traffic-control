@@ -843,6 +843,67 @@ def test_g46_g47_g48_g80_install_and_reset_refuse_a_doubtful_main(workspace, hom
     assert _no_writes(workspace, home) == before
 
 
+SETTINGS = {"claude": ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"), "codex": ("CODEX_HOME", ".codex", "hooks.json")}
+
+
+def short_form(path: Path) -> str:
+    """The Windows 8.3 form of ``path``, or the path itself where there is none."""
+    if os.name != "nt":
+        return str(path)
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(1024)
+    size = ctypes.windll.kernel32.GetShortPathNameW(str(path), buffer, len(buffer))
+    return buffer.value if size else str(path)
+
+
+def edit_verdict(workspace: Path, home: Path, path: str, harness: str) -> str | None:
+    return hook.decide({"tool_name": "Edit", "tool_input": {"file_path": path}, "cwd": CWD},
+                       table_now(workspace, home), harness)
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_the_hook_goes_where_the_agent_reads_its_settings(workspace, home, tmp_path, monkeypatch, capsys, harness):
+    variable, folder, name = SETTINGS[harness]
+    moved = tmp_path / "a moved settings folder" / name
+    monkeypatch.setenv(variable, str(moved.parent))
+    assert install(workspace, home) == 0
+    assert f"  {harness} {moved}" in capsys.readouterr().out.splitlines()
+    assert moved.is_file() and not (home / folder / name).exists()
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    capsys.readouterr()
+    assert guard.main(["--json"], root=workspace.parent, home=home) == 0
+    assert json.loads(capsys.readouterr().out)["settings"][harness] == str(moved)
+    monkeypatch.setenv(variable, "")
+    missing = f"the {harness} hook entry in {home / folder / name} is missing"
+    for argv in ([], ["--reset", "--yes"]):
+        assert guard.main(argv, root=workspace.parent, home=home) == 1
+        err = capsys.readouterr().err
+        assert "STOP ENTRY_MISSING" in err and missing in err
+    line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse entries"]
+    assert line.status == "ERROR" and f"ENTRY_MISSING: the {harness} entry in {home / folder / name} is missing" in line.detail
+
+
+def test_a_settings_folder_is_expanded_and_absolute(home, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    found = guard.settings_files(home, {"CLAUDE_CONFIG_DIR": "~/mine", "CODEX_HOME": "relative"})
+    assert found == {"claude": home / "mine" / "settings.json", "codex": tmp_path / "relative" / "hooks.json"}
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex"])
+def test_a_moved_settings_file_is_write_protected_by_install_and_by_reset(workspace, home, monkeypatch, harness):
+    variable, _, name = SETTINGS[harness]
+    moved = home / ".atc" / "a moved settings folder" / name  # below a write root of the map
+    monkeypatch.setenv(variable, str(moved.parent))
+    assert install(workspace, home) == 0
+    for _ in ("install", "reset"):
+        for form in (str(moved), str(moved).swapcase() if os.name == "nt" else str(moved), short_form(moved)):
+            assert "its harness entries" in (edit_verdict(workspace, home, form, harness) or ""), form
+        assert edit_verdict(workspace, home, str(moved.parent / "other.json"), harness) is None
+        assert guard.main(["--reset", "--yes"], root=workspace.parent, home=home) == 0
+    protected = hook_state.read_baseline(paths(workspace, home)["baseline"])["table"]["protected"]
+    assert protected.count(norm(moved)) == 1
+
+
 # atc guard: reset
 
 
@@ -864,7 +925,8 @@ def test_g49_g51_reset_lists_what_it_drops_and_writes_fresh(workspace, home, cap
     assert "drop rule gh-secret" in out and f"drop write root {norm(home / '.atc')}" in out
     assert f"{p}@{sha}" in out and "1 commits ahead of origin/main" in out and "drop gh-secret" in out
     baseline = hook_state.read_baseline(paths(workspace, home)["baseline"])
-    assert baseline["table"] == guard.compose(workspace, home, atc_home(home))["table"]
+    fresh = guard.compose(workspace, home, atc_home(home))["table"]
+    assert baseline["table"] == guard.with_settings(fresh, workspace, home)
     assert baseline["written_by"] == "reset"
     assert not paths(workspace, home)["cache"].exists()
     assert verdict(workspace, home, "gh secret list") is None

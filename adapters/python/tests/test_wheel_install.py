@@ -56,7 +56,8 @@ def installed(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def run_atc(atc: Path, *args: str, cwd: Path, home: Path | None = None) -> subprocess.CompletedProcess:
-    env = {key: value for key, value in os.environ.items() if key not in SHADOWING and key != "ATC_ROOT"}
+    env = {key: value for key, value in os.environ.items() if key not in SHADOWING
+           and key not in ("ATC_ROOT", "CLAUDE_CONFIG_DIR", "CODEX_HOME")}
     if home is not None:
         env.update(HOME=str(home), USERPROFILE=str(home))
     return subprocess.run([str(atc), *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",

@@ -28,8 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
         "Check the PreToolUse hook: its harness entries, its baseline, and whether its table composes.",
         "The hook composes its table from the workspace map and each repository's main and caches it; a\n"
         "composition only tightens the baseline. --install (once per host) writes the baseline and the hook\n"
-        "entries of ~/.claude/settings.json and ~/.codex/hooks.json; --reset replaces the baseline with the\n"
-        "current inputs after listing what it drops: the one way to loosen the table. Both are the Owner's.",
+        "entries of ~/.claude/settings.json and ~/.codex/hooks.json (in the folder CLAUDE_CONFIG_DIR or\n"
+        "CODEX_HOME names, when set); --reset replaces the baseline with the current inputs after listing what\n"
+        "it drops: the one way to loosen the table. Both are the Owner's.",
         exit="0 current, installed or reset; 1 STOP (an entry, the baseline, a table that does not compose, "
              "a refused or declined reset); 2 ERROR",
         see="docs/ENFORCEMENT.md § PreToolUse hook"))
@@ -130,6 +131,13 @@ def _composed(workspace: Path, home: Path, atc_home: Path, as_json: bool, comman
     return result
 
 
+def with_settings(table: dict, workspace: Path, home: Path) -> dict:
+    """``table`` with the settings files that hold the hook's entries among its protected paths."""
+    files = [ge._norm(path, workspace.parent) for path in settings_files(home).values()]
+    return {**table, "protected": [*table["protected"], *(path for path in dict.fromkeys(files)
+                                                          if path not in table["protected"])]}
+
+
 def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     result = _composed(workspace, home, atc_home, as_json, "--install")
     if isinstance(result, int):
@@ -139,6 +147,7 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     before = _table_of(paths["baseline"])
     if before is not None:
         table = hook_state.ratchet(before, table)[0]
+    table = with_settings(table, workspace, home)
     lock = hook_state.Lock(paths["lock"])
     try:
         lock.acquire(float("inf"))
@@ -148,7 +157,7 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
         hook_state.remove(paths["cache"])
     finally:
         lock.release()
-    installed = []
+    installed = {}
     wanted = groups(workspace, home, atc_home)
     for harness, path in settings_files(home).items():
         try:
@@ -157,13 +166,14 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
             return cli_conventions.refuse(cli_conventions.Refusal(
                 "INSTALL_FAILED", f"{path}: {exc}", "fix the settings file, then run it again",
                 cli_conventions.ERROR), as_json)
-        installed.append(str(path))
+        installed[harness] = str(path)
     if as_json:
-        print(json.dumps({"verdict": "INSTALLED", "baseline": str(paths["baseline"]), "installed": installed,
+        print(json.dumps({"verdict": "INSTALLED", "baseline": str(paths["baseline"]), "installed": list(installed.values()),
                           "inputs": result.get("inputs")}, indent=2))
     else:
         print(f"INSTALLED guard (baseline and {len(installed)} hook entries; Codex asks to trust the hook once in "
               "/hooks)")
+        print(*(f"  {harness} {path}" for harness, path in installed.items()), sep="\n")
         print(*result["lines"], sep="\n")
     return cli_conventions.OK
 
@@ -171,8 +181,8 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
 def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool, answer=input) -> int:
     for harness, state in entries(workspace, home, atc_home).items():
         if state != "current":
-            return _refuse(f"ENTRY_{state.upper()}", f"the {harness} hook entry is {state}; a hook with it "
-                           "would not read the table a reset writes", "the Owner runs atc guard --install first", as_json)
+            return _refuse(f"ENTRY_{state.upper()}", f"the {harness} hook entry in {settings_files(home)[harness]} is "
+                           f"{state}; a hook with it would not read the table a reset writes", "the Owner runs atc guard --install first", as_json)
     result = _composed(workspace, home, atc_home, as_json, "--reset")
     if isinstance(result, int):
         return result
@@ -207,7 +217,8 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
     lock = hook_state.Lock(paths["lock"])
     try:
         lock.acquire(float("inf"))
-        hook_state.write_json(paths["baseline"], {"version": hook_state.FORMAT, "table": fresh,
+        hook_state.write_json(paths["baseline"], {"version": hook_state.FORMAT,
+                                                  "table": with_settings(fresh, workspace, home),
                                                   "inputs": result.get("inputs"), "written_by": "reset",
                                                   "at": hook_state._now()})
         hook_state.remove(paths["cache"])

@@ -257,8 +257,8 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     if all(state == "missing" for state in entries.values()) and baseline["status"] == "BASELINE_MISSING":
         return [Check("pretooluse entries", "NOT_INITIALIZED", f"no hook entry; {hook_report.INSTALL_HINT}")]
     bad = {h: s for h, s in entries.items() if s != "current"}
-    checks = [Check("pretooluse entries", "ERROR", "; ".join(f"ENTRY_{s.upper()}: the {h} entry is {s}"
-                                                              for h, s in bad.items()) + f"; {hook_report.INSTALL_HINT}")
+    checks = [Check("pretooluse entries", "ERROR", "; ".join(
+        f"ENTRY_{s.upper()}: the {h} entry in {found['settings'][h]} is {s}" for h, s in bad.items()) + f"; {hook_report.INSTALL_HINT}")
               if bad else Check("pretooluse entries", "READY", "claude and codex entries current")]
     checks.append(Check("pretooluse baseline", "READY", f"written by {baseline['written_by']} at {baseline['at']}")
                   if baseline["status"] == "READY" else

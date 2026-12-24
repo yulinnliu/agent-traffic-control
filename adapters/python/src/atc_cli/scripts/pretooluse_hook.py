@@ -351,9 +351,9 @@ def path_denial(table: dict, target: str, path: str) -> str | None:
     """Why writing `path` (case-folded, long, absolute) is refused, or None."""
     for protected in table["protected"]:
         if g.within(path, protected):
-            return (f"Refused: {target} is part of the PreToolUse hook (its state, its engine or an input the "
-                    f"table is composed from, such as the workspace map) or of the installed atc; the Owner "
-                    f"changes it from their own terminal (`atc guard --install`/`--reset`, `uv tool install`).")
+            return (f"Refused: {target} is part of the PreToolUse hook (its state, its engine, its harness "
+                    f"entries or an input the table is composed from, such as the workspace map) or of the "
+                    f"installed atc; the Owner changes it from their own terminal (`atc guard --install`/`--reset`, `uv tool install`).")
     reason = rule_denial(table, target, path, WRITE_MODES)
     if reason:
         return reason

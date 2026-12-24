@@ -39,6 +39,13 @@ def _no_host_settings(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_host_settings_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hook's settings files are those of the home a test names, never of the folder the host's agents use."""
+    for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _no_host_content_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Code a test runs in process keeps the content cache of a workspace without ``governance_checkout`` in the
     test's own directory and fetches no remote; a test that needs a remote supplies one."""

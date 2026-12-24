@@ -5,6 +5,8 @@ memory; writes nothing."""
 
 from __future__ import annotations
 
+import os
+from collections.abc import Mapping
 from pathlib import Path
 
 import cli_conventions
@@ -16,8 +18,16 @@ RESET_HINT = "the Owner runs atc guard --reset from their own terminal"
 HARNESSES = ("claude", "codex")
 
 
-def settings_files(home: Path) -> dict[str, Path]:
-    return {"claude": home / ".claude" / "settings.json", "codex": home / ".codex" / "hooks.json"}
+def settings_files(home: Path, environ: Mapping[str, str] | None = None) -> dict[str, Path]:
+    """The file each agent reads its hooks from, in the folder `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names, when set."""
+    environ = os.environ if environ is None else environ
+
+    def folder(variable: str, default: str) -> Path:
+        named = environ.get(variable)
+        return Path(named).expanduser().absolute() if named else home / default
+
+    return {"claude": folder("CLAUDE_CONFIG_DIR", ".claude") / "settings.json",
+            "codex": folder("CODEX_HOME", ".codex") / "hooks.json"}
 
 
 def groups(workspace: Path, home: Path, atc_home: Path) -> dict[str, dict]:
@@ -51,7 +61,8 @@ def _table_of(path: Path) -> dict | None:
 def report(workspace: Path, home: Path, atc_home: Path) -> dict:
     """What `atc guard` and `atc doctor` report; composes in memory and writes nothing."""
     paths = hook_state.state_paths(atc_home, workspace)
-    found: dict = {"entries": entries(workspace, home, atc_home)}
+    found: dict = {"entries": entries(workspace, home, atc_home),
+                   "settings": {harness: str(path) for harness, path in settings_files(home).items()}}
     try:
         baseline = hook_state.read_baseline(paths["baseline"])
         found["baseline"] = {"status": "READY", "written_by": baseline.get("written_by"), "at": baseline.get("at")}
@@ -75,8 +86,8 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
     """The first problem of a report, as the refusal `atc guard` prints."""
     for harness, state in found["entries"].items():
         if state != "current":
-            return cli_conventions.Refusal(f"ENTRY_{state.upper()}", f"the {harness} hook entry is {state}",
-                                           INSTALL_HINT)
+            return cli_conventions.Refusal(f"ENTRY_{state.upper()}", f"the {harness} hook entry in "
+                                           f"{found['settings'][harness]} is {state}", INSTALL_HINT)
     if found["baseline"]["status"] != "READY":
         return cli_conventions.Refusal(found["baseline"]["status"], found["baseline"]["detail"], RESET_HINT)
     if not found["table"]["composes"]:
