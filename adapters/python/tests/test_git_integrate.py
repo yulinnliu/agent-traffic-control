@@ -173,10 +173,10 @@ def test_fast_forward_advances_main_to_reviewed(repo: Path, capsys: pytest.Captu
 
 
 def test_no_ff_merges_with_subject_and_parents(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    tip = topic(repo, {"a.txt": "a2\n"}, branch="worktree-claude+demo-topic")
-    publish(repo, "worktree-claude+demo-topic")
+    tip = topic(repo, {"a.txt": "a2\n"}, branch="claude+demo-topic")
+    publish(repo, "claude+demo-topic")
     before = commit(repo, "c.txt", "c\n")
-    assert integrate(repo, "worktree-claude+demo-topic", tip) == 0
+    assert integrate(repo, "claude+demo-topic", tip) == 0
     after = main_tip(repo)
     assert run_git(repo, "rev-parse", "main^1", "main^2").split() == [before, tip]
     assert run_git(repo, "log", "-1", "--format=%s", "main") == "merge(demo-topic): integrate reviewed changes"
@@ -184,7 +184,7 @@ def test_no_ff_merges_with_subject_and_parents(repo: Path, capsys: pytest.Captur
 
 
 @pytest.mark.parametrize(("branch", "expected"), [
-    ("worktree-claude+demo-topic", "demo-topic"),
+    ("claude+demo-topic", "demo-topic"),
     ("topic/demo-topic", "demo-topic"),
     ("task/demo-topic", "demo-topic"),
     ("demo-topic", "demo-topic"),
@@ -1304,8 +1304,8 @@ def test_a_main_without_the_verification_section_stops(
 
 @pytest.mark.integration
 def test_the_one_branch_at_the_reviewed_sha_is_inferred(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    tip = topic(repo, {"a.txt": "a2\n"}, branch="worktree-claude+demo")
-    publish(repo, "worktree-claude+demo")
+    tip = topic(repo, {"a.txt": "a2\n"}, branch="claude+demo")
+    publish(repo, "claude+demo")
     commit(repo, "c.txt", "c\n")
     assert run(repo, tip, "--json") == 0
     assert run_git(repo, "log", "-1", "--format=%s", "main") == "merge(demo): integrate reviewed changes"
@@ -1689,8 +1689,8 @@ def verify(repo: Path, branch: str, reviewed: str) -> int:
 
 @pytest.mark.integration
 def test_atc_verify_builds_the_merge_for_a_no_ff_and_moves_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    tip = topic(repo, {"a.txt": "a2\n"}, branch="worktree-claude+demo-topic")
-    publish(repo, "worktree-claude+demo-topic")
+    tip = topic(repo, {"a.txt": "a2\n"}, branch="claude+demo-topic")
+    publish(repo, "claude+demo-topic")
     before = commit(repo, "c.txt", "c\n")
     refs = run_git(repo, "for-each-ref")
     seen = []
@@ -1703,7 +1703,7 @@ def test_atc_verify_builds_the_merge_for_a_no_ff_and_moves_nothing(repo: Path, c
     gi_patch = pytest.MonkeyPatch()
     gi_patch.setattr(integration_candidate, "_verify_candidate", record_candidate)
     try:
-        assert verify(repo, "worktree-claude+demo-topic", tip) == 0
+        assert verify(repo, "claude+demo-topic", tip) == 0
     finally:
         gi_patch.undo()
     assert seen == [[before, tip]]

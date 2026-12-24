@@ -658,16 +658,6 @@ def test_resume_of_another_harness_identity_finds_nothing(ws: Workspace) -> None
     assert ws.locked(ws.worktrees / f"claude+{TASK}") == LOCK
 
 
-def test_resume_finds_an_old_style_worktree_by_its_branch(ws: Workspace) -> None:
-    """A worktree created under the earlier `worktree-` branch name is found from its record's branch."""
-    old_target = ws.worktrees / "claude+cli-redesign"
-    run_git(ws.repo, "worktree", "add", "--lock", "--reason", "claude:cli-redesign", "-b",
-            "worktree-claude+cli-redesign", str(old_target), "main")
-    result = hw.resume(ws.ctx(), "worktree-claude+cli-redesign")
-    assert result.code == "OK", result
-    assert result.target == str(old_target)
-
-
 def test_resume_refuses_a_worktree_replaced_by_a_reparse_point(ws: Workspace, tmp_path: Path) -> None:
     hw.create(ws.ctx(), "claude", TASK)
     target = ws.worktrees / f"claude+{TASK}"
@@ -753,11 +743,14 @@ def test_a_branch_that_disagrees_with_its_directory_is_flagged_and_kept(ws: Work
     assert (removed.code, removed.detail) == expected and path.is_dir()
 
 
-def test_an_old_style_branch_names_its_directory(ws: Workspace) -> None:
-    path = ws.worktrees / "claude+topic"
-    run_git(ws.repo, "worktree", "add", "-q", "--lock", "--reason", "claude:topic:s1", "-b", "worktree-claude+topic",
-            str(path), "main")
-    assert [r.code for r in hw.audit(ws.ctx())] == ["OK"]
+def test_a_branch_with_a_prefix_before_its_directorys_name_is_flagged_and_kept(ws: Workspace) -> None:
+    path = ws.worktrees / f"claude+{TASK}"
+    branch = f"worktree-claude+{TASK}"
+    run_git(ws.repo, "worktree", "add", "-q", "--lock", "--reason", LOCK, "-b", branch, str(path), "main")
+    expected = ("IDENTITY_MISMATCH", f"branch {branch} does not name claude+{TASK}")
+    assert [(r.code, r.detail) for r in hw.audit(ws.ctx())] == [expected]
+    removed = hw.remove(ws.ctx(), branch, task_id=TASK)
+    assert (removed.code, removed.detail) == expected and path.is_dir()
 
 
 @pytest.mark.parametrize("entry_point", ["create", "audit"])
@@ -793,13 +786,14 @@ def test_create_names_a_branch_another_process_created_meanwhile(ws: Workspace, 
     assert (result.code, result.detail) == ("IDENTITY_MISMATCH", f"branch claude+{TASK} was created by another process")
 
 
-def test_remove_accepts_an_earlier_contracts_lock_with_its_session(ws: Workspace) -> None:
-    """`<owner>:<topic>:<session>` names the worktree `<owner>+<topic>` as `<harness>:<ID>` does."""
+def test_remove_refuses_a_lock_that_adds_to_the_holders_name(ws: Workspace) -> None:
     hw.create(ws.ctx(), "claude", TASK)
     target = ws.worktrees / f"claude+{TASK}"
     run_git(ws.repo, "worktree", "unlock", str(target))
-    run_git(ws.repo, "worktree", "lock", "--reason", f"claude:{TASK}:s1", str(target))
-    assert hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK).code == "OK"
+    run_git(ws.repo, "worktree", "lock", "--reason", f"{LOCK}:s1", str(target))
+    result = hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK)
+    assert (result.code, result.detail) == ("IDENTITY_MISMATCH", f"lock reason '{LOCK}:s1' does not name {LOCK}")
+    assert target.is_dir()
 
 
 def moving_after_removal(monkeypatch: pytest.MonkeyPatch, ref: str, to: str) -> None:
@@ -1034,15 +1028,15 @@ def test_abandon_refuses_a_dirty_worktree(ws: Workspace) -> None:
     assert run_git(ws.repo, "tag", "--list", f"archive/{TASK}") == ""
 
 
-def test_a_legacy_checkout_outside_the_worktrees_root_is_refused_by_resume_and_remove(ws: Workspace) -> None:
-    legacy = ws.repo / ".claude" / "worktrees" / f"claude+{TASK}"
-    legacy.parent.mkdir(parents=True)
-    run_git(ws.repo, "worktree", "add", "--lock", "--reason", f"claude:{TASK}:s1", "-b", f"claude+{TASK}",
-            str(legacy), "main")
+def test_a_checkout_outside_the_worktrees_root_is_refused_by_resume_and_remove(ws: Workspace) -> None:
+    outside = ws.repo / ".claude" / "worktrees" / f"claude+{TASK}"
+    outside.parent.mkdir(parents=True)
+    run_git(ws.repo, "worktree", "add", "--lock", "--reason", LOCK, "-b", f"claude+{TASK}",
+            str(outside), "main")
     assert stopped(lambda: hw.resume(ws.ctx(), f"claude+{TASK}")) == "PATH_UNSAFE"
     result = refusal(lambda: hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK))
     assert (result.code, result.detail) == ("PATH_UNSAFE", "outside-root")
-    assert legacy.is_dir()
+    assert outside.is_dir()
 
 
 def test_remove_refuses_a_reparse_point_on_the_path(ws: Workspace, tmp_path: Path) -> None:

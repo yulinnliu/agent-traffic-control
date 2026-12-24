@@ -286,15 +286,9 @@ def test_the_declared_dependents_are_checked_with_the_contract(repository):
 
 
 @pytest.mark.unit
-def test_the_checker_reads_only_the_atc_testkit_record(repository):
-    (repository / 'vendor/atc-testkit.json').rename(repository / 'vendor/hami-testkit.json')
-    problems = repository_problems(repository)
-    assert len(problems) == 1 and problems[0].startswith('testkit contract unavailable: FileNotFoundError')
-
-
-def test_the_earlier_record_name_carries_no_contract_check(repository):
+def test_a_project_without_the_record_has_no_contract_check(repository):
     import testkit_contract
     assert testkit_contract.record(repository).name == 'atc-testkit.json'
-    (repository / 'vendor/atc-testkit.json').rename(repository / 'vendor/hami-testkit.json')
+    (repository / 'vendor/atc-testkit.json').unlink()
     assert testkit_contract.record(repository) is None
     assert testkit_contract.problems(repository) == []

@@ -24,9 +24,9 @@ TASK = "DEMO-0001"
 def done(ws: Workspace, atc_tmp: Path, tmp_path: Path) -> tuple[Workspace, Path, dict[str, str]]:
     """The task's topic integrated by fast-forward, a scratch of the task and of another, and three reports."""
     home = tmp_path / "home"
-    topic = ws.worktree(ws.repo, "claude+widget", "worktree-claude+widget")
-    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+widget")})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+widget")
+    topic = ws.worktree(ws.repo, "claude+widget", "claude+widget")
+    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+widget")})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+widget")
     ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
     reports = home / ".atc" / "reports"
     reports.mkdir(parents=True)
@@ -132,7 +132,7 @@ def test_a_run_on_a_held_worktree_leaves_it_and_says_so(done, atc_tmp: Path, mon
     assert sorted(path for path, (outcome, _) in found.items() if outcome == "DELETED") == sorted(
         str(path) for path in (atc_tmp / "mine", Path(environ["HOME"]) / ".atc" / "reports" / f"{TASK}-abc.md",
                                Path(environ["HOME"]) / ".atc" / "reports" / f"{TASK}-abc-review.md"))
-    assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+widget", "scratches": [],
+    assert payload["left"] == {"worktree": str(topic), "branch": "claude+widget", "scratches": [],
                                "runs": [], "reports": [], "unregistered": []}
     assert topic.is_dir()
 
@@ -147,9 +147,9 @@ def test_the_working_directorys_worktree_is_refused(done, capsys: pytest.Capture
 
 def test_keep_exceptions_in_the_record_are_kept(ws: Workspace, atc_tmp: Path, tmp_path: Path,
                                                 capsys: pytest.CaptureFixture[str]) -> None:
-    topic = ws.worktree(ws.repo, "claude+kept", "worktree-claude+kept")
-    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+kept", keep=["worktree", "reports"])})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+kept")
+    topic = ws.worktree(ws.repo, "claude+kept", "claude+kept")
+    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+kept", keep=["worktree", "reports"])})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+kept")
     ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
     reports = tmp_path / "home" / ".atc" / "reports"
     reports.mkdir(parents=True)
@@ -163,20 +163,20 @@ def test_keep_exceptions_in_the_record_are_kept(ws: Workspace, atc_tmp: Path, tm
     assert outcomes(payload) == {str(topic): ("KEPT", "record keep"), str(other): ("KEPT", "record keep"),
                                  str(reports / f"{TASK}-x.md"): ("KEPT", "record keep")}
     assert topic.is_dir() and (reports / f"{TASK}-x.md").is_file()
-    assert payload["left"] == {"worktree": str(topic), "branch": "worktree-claude+kept", "scratches": [],
+    assert payload["left"] == {"worktree": str(topic), "branch": "claude+kept", "scratches": [],
                                "runs": [], "reports": [str(reports / f"{TASK}-x.md")], "unregistered": [str(other)]}
     assert task_command.main(["close", TASK], root=ws.root, environ=environ, cwd=str(ws.root)) == 0
     relative = topic.relative_to(ws.root).as_posix()
     assert capsys.readouterr().out.splitlines() == [
-        f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch worktree-claude+kept, reports 1, unregistered 1"]
+        f"CLOSED {TASK}: 0 deleted; left: worktree {relative}, branch claude+kept, reports 1, unregistered 1"]
 
 
 def test_a_task_main_does_not_hold_is_refused_before_anything(ws: Workspace, atc_tmp: Path,
                                                               capsys: pytest.CaptureFixture[str]) -> None:
     """Without an integration line on main nothing is deleted: the close stops before any item."""
-    topic = ws.worktree(ws.repo, "claude+early", "worktree-claude+early")
-    commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+early")})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+early")
+    topic = ws.worktree(ws.repo, "claude+early", "claude+early")
+    commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+early")})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+early")
     code, _payload, err = close(ws, {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp)}, capsys, ws.root)
     assert code == 1 and err.startswith("STOP NOT_INTEGRATED: ")
     assert topic.is_dir()
@@ -190,9 +190,9 @@ def test_the_close_removed_flags_are_usage_errors(ws: Workspace, atc_tmp: Path, 
 
 
 def test_a_bad_keep_list_is_refused(ws: Workspace, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    topic = ws.worktree(ws.repo, "claude+bad", "worktree-claude+bad")
-    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+bad", keep=["branch"])})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+bad")
+    topic = ws.worktree(ws.repo, "claude+bad", "claude+bad")
+    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+bad", keep=["branch"])})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+bad")
     ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
     code, _payload, err = close(ws, {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp)}, capsys, ws.root)
     assert code == 2 and err.startswith("ERROR RECORD_INVALID ")
@@ -210,9 +210,9 @@ def test_a_worktree_cleanup_refuses_is_reported(done, capsys: pytest.CaptureFixt
 def test_the_task_prefix_names_its_repository_for_a_root_task(ws: Workspace, atc_tmp: Path, tmp_path: Path,
                                                               capsys: pytest.CaptureFixture[str]) -> None:
     rooted = "ATC-0001"
-    topic = ws.worktree(ws.root, "claude+rooted", "worktree-claude+rooted")
-    tip = commit(topic, {f".atc/tasks/{rooted}.yaml": record(rooted, "worktree-claude+rooted")})
-    run_git(ws.root, "merge", "-q", "--ff-only", "worktree-claude+rooted")
+    topic = ws.worktree(ws.root, "claude+rooted", "claude+rooted")
+    tip = commit(topic, {f".atc/tasks/{rooted}.yaml": record(rooted, "claude+rooted")})
+    run_git(ws.root, "merge", "-q", "--ff-only", "claude+rooted")
     ws.integrate(ws.root, task=rooted, candidate_sha=tip, records_only=False)
     environ = {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp), "USERPROFILE": str(tmp_path / "home"),
                "HOME": str(tmp_path / "home")}
@@ -221,22 +221,6 @@ def test_the_task_prefix_names_its_repository_for_a_root_task(ws: Workspace, atc
     assert outcomes(payload)[str(topic)][0] == "DELETED" and not topic.exists()
     code, _payload, err = close(ws, environ, capsys, ws.repo, task="ZZZ-0001")
     assert (code, err.split(" ", 2)[1].rstrip(":")) == (2, "UNKNOWN_TASK")
-
-
-def test_a_closed_task_on_an_old_style_branch_is_found_from_its_record(ws: Workspace, atc_tmp: Path, tmp_path: Path,
-                                                                       capsys: pytest.CaptureFixture[str]) -> None:
-    """A worktree created under the earlier `worktree-` naming is found by the record's `branch` and removed."""
-    topic = ws.worktree(ws.repo, "claude+cli-redesign", "worktree-claude+cli-redesign")
-    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+cli-redesign")})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+cli-redesign")
-    ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
-    environ = {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp), "USERPROFILE": str(tmp_path / "home"),
-               "HOME": str(tmp_path / "home")}
-    code, payload, err = close(ws, environ, capsys, ws.root)
-    assert code == 0, (payload, err)
-    assert outcomes(payload)[str(topic)][0] == "DELETED"
-    assert not topic.exists()
-    assert run_git(ws.repo, "branch", "--list", "worktree-claude+cli-redesign") == ""
 
 
 SQUASH_BRANCH = "claude+squashed"
@@ -371,18 +355,18 @@ def test_the_empty_directory_git_left_is_removed_with_its_merged_branch(done, br
     ws, topic, environ = done
     leave_directory(ws, topic)
     if branch == "gone":
-        run_git(ws.repo, "branch", "-D", "worktree-claude+widget")
+        run_git(ws.repo, "branch", "-D", "claude+widget")
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     assert code == 0 and outcomes(payload)[str(topic)][0] == "DELETE" and topic.is_dir(), (payload, err)
     code, payload, err = close(ws, environ, capsys, ws.root)
     assert code == 0 and outcomes(payload)[str(topic)][0] == "DELETED", (payload, err)
-    assert not topic.exists() and run_git(ws.repo, "branch", "--list", "worktree-claude+widget") == ""
+    assert not topic.exists() and run_git(ws.repo, "branch", "--list", "claude+widget") == ""
 
 
 @pytest.mark.parametrize("shape, code_and_detail", [
     ("not-empty", "PATH_UNSAFE: unregistered"),
     ("file", "PATH_UNSAFE: the leftover is not a plain directory"),
-    ("unmerged", "UNMERGED: branch worktree-claude+widget is not merged into main"),
+    ("unmerged", "UNMERGED: branch claude+widget is not merged into main"),
 ])
 def test_a_leftover_that_fails_a_condition_is_refused_and_kept(done, shape: str, code_and_detail: str,
                                                                capsys: pytest.CaptureFixture[str]) -> None:
@@ -397,7 +381,7 @@ def test_a_leftover_that_fails_a_condition_is_refused_and_kept(done, shape: str,
         topic.write_text("x", encoding="utf-8")
     code, payload, err = close(ws, environ, capsys, ws.root)
     assert outcomes(payload)[str(topic)] == ("REFUSED", code_and_detail), (payload, err)
-    assert topic.exists() and run_git(ws.repo, "branch", "--list", "worktree-claude+widget") != ""
+    assert topic.exists() and run_git(ws.repo, "branch", "--list", "claude+widget") != ""
 
 
 def test_a_leftover_behind_a_reparse_point_is_refused(done, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -427,7 +411,7 @@ def test_a_busy_leftover_keeps_the_branch(done, monkeypatch: pytest.MonkeyPatch,
     code, payload, err = close(ws, environ, capsys, ws.root)
     outcome, why = outcomes(payload)[str(topic)]
     assert (outcome, why.split(":")[0]) == ("REFUSED", "PERMISSION_DENIED"), (payload, err)
-    assert run_git(ws.repo, "branch", "--list", "worktree-claude+widget") != ""
+    assert run_git(ws.repo, "branch", "--list", "claude+widget") != ""
 
 
 def test_a_leftovers_branch_that_moves_after_the_check_is_kept(done, monkeypatch: pytest.MonkeyPatch,
@@ -440,14 +424,14 @@ def test_a_leftovers_branch_that_moves_after_the_check_is_kept(done, monkeypatch
     def racing(path, *args, **kwargs) -> None:
         real_rmdir(path, *args, **kwargs)
         if os.path.normcase(str(path)) == os.path.normcase(str(topic)):
-            run_git(ws.repo, "update-ref", "refs/heads/worktree-claude+widget", earlier)
+            run_git(ws.repo, "update-ref", "refs/heads/claude+widget", earlier)
 
     monkeypatch.setattr(hw.os, "rmdir", racing)
     code, payload, err = close(ws, environ, capsys, ws.root)
     found = outcomes(payload)
     assert code == 3 and found[str(topic)][0] == "DELETED", (payload, err)
-    assert found["refs/heads/worktree-claude+widget"][0] == "REFUSED"
-    assert run_git(ws.repo, "rev-parse", "refs/heads/worktree-claude+widget") == earlier
+    assert found["refs/heads/claude+widget"][0] == "REFUSED"
+    assert run_git(ws.repo, "rev-parse", "refs/heads/claude+widget") == earlier
 
 
 def _link(link: Path, target: Path) -> None:
@@ -577,9 +561,9 @@ def ledger_reports(ws: Workspace) -> list[dict]:
 
 def test_kept_reports_write_no_ledger_line(ws: Workspace, atc_tmp: Path, tmp_path: Path,
                                            capsys: pytest.CaptureFixture[str]) -> None:
-    topic = ws.worktree(ws.repo, "claude+kept", "worktree-claude+kept")
-    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "worktree-claude+kept", keep=["reports"])})
-    run_git(ws.repo, "merge", "-q", "--ff-only", "worktree-claude+kept")
+    topic = ws.worktree(ws.repo, "claude+kept", "claude+kept")
+    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+kept", keep=["reports"])})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+kept")
     ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
     reports = tmp_path / "home" / ".atc" / "reports"
     reports.mkdir(parents=True)

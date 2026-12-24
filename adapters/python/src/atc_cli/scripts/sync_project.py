@@ -134,7 +134,7 @@ def pointer_plan(project_path: Path, line: str) -> PlanItem:
         if current.group(0) == line:
             return PlanItem("skip", agents_md, "pointer line is current")
         return PlanItem("update", agents_md, "pointer line drift", text[: current.start()] + line + text[current.end() :])
-    if any(token in text for token in ("shared/governance/INDEX.md", ".atc/governance/INDEX.md", "AGENT_DECISION_POLICY.md", "GIT_LIFECYCLE.md")):
+    if any(token in text for token in ("shared/governance/INDEX.md", ".atc/governance/INDEX.md")):
         return PlanItem(
             "collision",
             agents_md,

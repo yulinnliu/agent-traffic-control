@@ -343,7 +343,7 @@ def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Pat
     the branch, its registered scratches with their dependent runs, its report files, and the unregistered
     entries and other reports named for it."""
     found = hw.find(ctx, branch) if branch else None
-    managed = os.path.join(ctx.project.worktrees, branch.removeprefix("worktree-")) if branch else None
+    managed = os.path.join(ctx.project.worktrees, branch) if branch else None
     path = found["worktree"] if found else (managed if managed and os.path.lexists(managed) else None)
     scratches = task_scratches(tmp, task, worktree)
     return {"worktree": path,

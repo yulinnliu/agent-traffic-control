@@ -58,8 +58,7 @@ root).
 
 `atc task <command> -h` gives the flags. The record's
 `keep: [worktree, scratches, reports]` keeps those items on every close.
-`close` finds the worktree from the record's `branch`, so a task created
-under another naming is closed the same way.
+`close` finds the worktree from the record's `branch`.
 
 ## Results
 

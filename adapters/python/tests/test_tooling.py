@@ -615,9 +615,10 @@ def test_templates_must_carry_pointer_and_bootloader_rules(tmp_path: Path, tmp_p
     validator.FAILURES.clear()
 
 
-def test_legacy_only_project_bootstrap_is_rejected(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.integration
+def test_a_governance_reference_without_the_pointer_line_is_rejected(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     root, project = make_workspace(tmp_path, tmp_path_factory)
-    write(project / "AGENTS.md", "# AGENTS.md\n\nshared/rules/AGENT_DECISION_POLICY.md\n")
+    write(project / "AGENTS.md", "# AGENTS.md\n\nshared/governance/INDEX.md\n")
     monkeypatch.setattr(validator, "ROOT", root)
     validator.FAILURES.clear()
     validator.check_project_pointer(project, "projects.demo")

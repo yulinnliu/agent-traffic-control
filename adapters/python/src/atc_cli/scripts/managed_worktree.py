@@ -4,8 +4,7 @@
 Every path derives from workspace.yaml, the task ID and the harness that runs it: directory
 `<project.worktrees>/<harness>+<ID>`, branch `<harness>+<ID>`, lock reason `<harness>:<ID>`. `atc task`
 drives every operation; the canonical skill `shared/skills/atc-worktree/SKILL.md` documents the contract.
-A task's worktree is found from its record's `branch`, so a worktree created under an earlier naming is
-found and removed the same way.
+A task's worktree is found from its record's `branch`.
 """
 
 from __future__ import annotations
@@ -551,18 +550,17 @@ def cleanup_branch_config(repo: str, branch: str) -> dict:
 
 
 def lock_problem(target: str, entry: dict) -> Result | None:
-    """The worktree `<a>+<b>` must have the branch `<a>+<b>` (an earlier contract's `worktree-<a>+<b>`) and be
-    locked by `<a>:<b>` (contract 2 `<harness>:<ID>`; an earlier contract's `<owner>:<topic>[:<session>]`): a
-    branch of another name, a missing lock or one naming another holder refuses its removal."""
+    """The worktree `<harness>+<ID>` must have the branch `<harness>+<ID>` and the lock `<harness>:<ID>`: a branch of
+    another name, a missing lock or one naming another holder refuses its removal."""
     name = os.path.basename(target)
-    if entry.get("branch") not in (name, f"worktree-{name}"):
+    if entry.get("branch") != name:
         return Result("IDENTITY_MISMATCH", target, f"branch {entry.get('branch')} does not name {name}")
     reason = entry.get("locked")
     if reason is None:
         return Result("IDENTITY_AMBIGUOUS", target, "lock missing")
-    expected = os.path.basename(target).split("+", 1)
-    if reason.split(":")[:2] != expected:
-        return Result("IDENTITY_MISMATCH", target, f"lock reason {reason!r} does not name {':'.join(expected)}")
+    expected = name.replace("+", ":", 1)
+    if reason != expected:
+        return Result("IDENTITY_MISMATCH", target, f"lock reason {reason!r} does not name {expected}")
     return None
 
 
@@ -660,7 +658,7 @@ def remove_leftover(ctx: Context, branch: str, check: bool = False) -> Result | 
     the branch compare-and-deleted, when it is a plain empty directory no worktree holds and the branch is merged
     into main or already gone. None when no such directory exists."""
     repo = ctx.project.repo
-    target = os.path.join(ctx.project.worktrees, branch.removeprefix("worktree-"))
+    target = os.path.join(ctx.project.worktrees, branch)
     if not os.path.lexists(target):
         return None
     check_target_path(ctx.ws, ctx.project, target, ctx.externals)

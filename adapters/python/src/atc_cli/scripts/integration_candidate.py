@@ -33,7 +33,7 @@ from verifier_run import (
 FULL_SHA = re.compile(r"[0-9a-f]{40}")
 CANDIDATE_ID_BYTES = 6
 BUDGET_EXCEEDED = "test budget exceeded: optimise the tests or ask the Owner; a retry does not help"
-WORKTREE_BRANCH = re.compile(r"(?:worktree-)?[^+/]+\+(?P<topic>.+)")
+WORKTREE_BRANCH = re.compile(r"[^+/]+\+(?P<topic>.+)")
 RECORDS_ONLY = "RECORDS_ONLY"
 VERIFIER_FAILURES = ("VERIFICATION_FAILED", "VERIFICATION_TIMEOUT", "CANDIDATE_CHANGED")
 ECHO_PREFIX = "  verify: "

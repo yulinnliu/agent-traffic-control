@@ -4,7 +4,7 @@ base_sha: '1111111111111111111111111111111111111111'
 scope: 'Plan § A: add the widget'
 governance_source: example/governance
 governance_revision: '2222222222222222222222222222222222222222'
-branch: worktree-alice+widget
+branch: alice+widget
 authority:
   edit: true
   commit: true

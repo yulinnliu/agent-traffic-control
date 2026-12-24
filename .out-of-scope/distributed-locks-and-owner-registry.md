@@ -14,6 +14,6 @@ coordination problem that explicit transfer already solves at this scale.
 recorded the decision while amending `DELIVERY.md` and `GIT_WORKFLOW.md`;
 `docs/CROSS_AGENT_WORK_CONTINUITY_CLOSURE.md` kept only the handoff template.
 
-**Instead.** `<owner>:<topic>:<session>` in the lock reason, one active
+**Instead.** `<harness>:<ID>` in the lock reason, one active
 writer, explicit transfer under `DELIVERY.md`. Multi-human teams needing more
 should layer it on top in their own tooling.
