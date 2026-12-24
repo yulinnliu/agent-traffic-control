@@ -284,7 +284,7 @@ def test_top_level_markdown_is_guarded(graph, path, readers):
 @pytest.mark.parametrize(("path", "readers"), [
     (f"{ADAPTER}/README.md", None),
     ("docs/WORKFLOW.md", None),
-    ("docs/TESTKIT.md", None),
+    ("docs/TESTKIT.md", ["tests/test_minimal_project.py"]),
     (".out-of-scope/README.md", None),
     (f"{ADAPTER}/atc-testkit/README.md", ["tests/test_testkit_evidence.py", "tests/test_testkit_release.py"]),
 ])

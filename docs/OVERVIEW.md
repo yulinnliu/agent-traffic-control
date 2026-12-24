@@ -76,6 +76,7 @@ behind `atc test`:
 - **Projects get the gate skeletons.** A project builds its pre-push gate and
   integration verifier from the testkit's skeletons and vendors the wheel this
   repository builds, so its CI needs nothing from this checkout.
+  `docs/TESTKIT.md` § A minimal project holds one to copy.
 
 `docs/TESTKIT.md` is the reference.
 
@@ -191,7 +192,7 @@ gone. `skill_harnesses` in `workspace.yaml` picks which of `.claude/`,
 | `shared/governance/` | The rules every agent reads at a pinned revision: `CORE.md` plus modules routed by `INDEX.md` |
 | `shared/policies/` | JSON Schemas and examples for hard deny, approval required, permission presets and the escalation gate |
 | `shared/skills/` | Canonical skills shared across harnesses and repositories; `.claude/`, `.agents/` and `.dsh/` hold the managed copies rendered from them |
-| `shared/templates/` | The pointer line sync places in a project's `AGENTS.md` and the bootloader it writes to `.atc/README.md` |
+| `shared/templates/` | The pointer line sync places in a project's `AGENTS.md`, the bootloader it writes to `.atc/README.md`, and the files a project copies itself: a minimal project and the lint stage's list |
 | `shared/conformance/` | Language-neutral fixtures every tool implementation must pass |
 | `scripts/` | POSIX sh entry points that need no language runtime: install and check skill adapters |
 | `adapters/python/` | The Python reference implementation of the tools |

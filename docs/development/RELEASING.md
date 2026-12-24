@@ -27,8 +27,10 @@ It changes the working tree and commits nothing:
   `uv.lock`, the Status sections of `README.md` and `README.zh-TW.md`
   (`atc`), and `atc_testkit/__init__.py`, the two pins in the testkit's
   `README.md` and the `atc-testkit==` dependency in
-  `adapters/python/pyproject.toml` (`atc-testkit`). Without `--testkit` the testkit keeps its
-  version. `min_atc` in `atc-manifest.yaml` changes only with `--min-atc`.
+  `adapters/python/pyproject.toml` (`atc-testkit`). The download command of
+  `docs/TESTKIT.md` § A minimal project names both versions, and
+  `shared/templates/project/pyproject.toml` the testkit's twice. Without
+  `--testkit` the testkit keeps its version. `min_atc` in `atc-manifest.yaml` changes only with `--min-atc`.
 - **Tasks.** It lists the tasks integrated since the last tag, the highest
   `vX.Y.Z` tag reachable from `HEAD`, from the integration ledger
   (`<git common dir>/atc/integrations.jsonl`), leaving out records-only lines.

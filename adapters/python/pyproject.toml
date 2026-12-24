@@ -96,6 +96,8 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
     ".claude-plugin", ".claude/skills", "shared/skills", ".github/ISSUE_TEMPLATE", ".github/workflows/validate.yml",
     ".github/workflows/publish.yml",
 ]
+# Copies the minimal project, reads its section, and builds a workspace from every tracked file for its slow test.
+"tests/test_minimal_project.py" = ["shared/templates/project", "docs/TESTKIT.md", "adapters/python/atc-testkit/src/atc_testkit"]
 "tests/test_packaged_schemas.py" = ["shared/policies/schemas", "adapters/python/src/atc_cli/schemas"]
 # Builds and installs the wheels in a subprocess: any packaged module, the policy it composes or the page it carries.
 "tests/test_wheel_install.py" = [

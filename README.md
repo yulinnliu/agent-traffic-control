@@ -162,10 +162,10 @@ integration check for `atc integrate`, and its tasks take only the level
 
 ## Installation
 
-You need git and [uv](https://docs.astral.sh/uv/). Run these from your own
-terminal while no agent session runs: an install replaces the program every
-session's hook runs, and the hook refuses installing `atc` or the hook to an
-agent.
+You need git, with `user.name` and `user.email` in its global configuration,
+and [uv](https://docs.astral.sh/uv/). Run these from your own terminal while no
+agent session runs: an install replaces the program every session's hook runs,
+and the hook refuses installing `atc` or the hook to an agent.
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
@@ -173,17 +173,49 @@ uv tool install agent-traffic-control
 cd atc
 atc init                                    # workspace.yaml, projects/ worktrees/ state/
 atc guard --install                         # the hook, once per machine
-atc add my-project --url <url>              # clone, register, create its ATC files, validate
+```
+
+Then prepare the project, in its own checkout. On its `main`, `AGENTS.md` needs
+two sections:
+
+```markdown
+## Integration verification
+
+- Verifier argv file: scripts/integration-verify.json
+
+## Task records
+
+- Task prefix: MP
+```
+
+The first names the file that holds, as a JSON array, the command
+`atc integrate` runs to check a result; the second is the prefix of the
+project's task IDs, one no other project of the workspace uses. To run the
+project's tests with `atc test`, start from the minimal project in
+[`docs/TESTKIT.md`](docs/TESTKIT.md#a-minimal-project), which has both
+sections; without it, tasks take the level `none`. Commit and push before
+`atc add`: from then on `atc push` publishes only commits `atc` recorded.
+
+Back in the `atc` folder:
+
+```sh
+atc add my-project --url <url>              # clone, commit its ATC files, validate, register
+git -C projects/my-project config core.hooksPath .githooks  # only with atc-testkit: its pre-push gate
 atc doctor                                  # host and workspace checks
 ```
 
+`--url` takes an `https://`, `ssh://` or `git@` URL. For a repository on this
+machine, clone it to `projects/my-project` yourself and run
+`atc add my-project`. When `atc add` stops, nothing is registered: fix what it
+names, commit and `git push` any change you made in `projects/my-project`, and
+run the same command again.
+
 PyPI holds each release, built from its tag; `atc doctor` says when the
-clone's `main` is ahead of the installed release. The project's `AGENTS.md`
-needs an `## Integration verification` section naming the argv file of the
-check `atc integrate` runs; without it `atc add` and `atc integrate` stop with
-`VERIFICATION_SECTION_MISSING` (governance `GIT_WORKFLOW.md` § Project
-verification section). To install only the skills, as a plugin or a copy,
-without `atc` or the hook, see
+clone's `main` is ahead of the installed release. Without the first section
+`atc add` and `atc integrate` stop with `VERIFICATION_SECTION_MISSING`
+(governance `GIT_WORKFLOW.md` § Project verification section), and without the
+second `atc task create` stops with `NO_DECLARATION`. To install only the
+skills, as a plugin or a copy, without `atc` or the hook, see
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace).
 
 ## A task from start to finish
@@ -203,6 +235,14 @@ flowchart LR
     C --> M[("main")]
     A["An agent that integrates<br/>or pushes on its own"] -- "refused before it runs" --x M
 ```
+
+Start the coordinator in the workspace folder, the `atc` clone, and tell it
+what you want: "Use the atc-coordinator skill: open a task in my-project to fix
+the date parser." It opens the task, then starts the writer and the reviewer or
+gives you the brief to start each with. The writer works in the worktree
+`atc task create` prints, `worktrees/my-project/<tool>+<ID>`. A new worktree has
+no environment: the writer first builds it (`uv sync --locked`), and commits its
+change before `atc task report`.
 
 With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands are:
 

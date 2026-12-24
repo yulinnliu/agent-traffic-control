@@ -136,9 +136,10 @@ atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
 
 ## 安裝
 
-需要 git 和 [uv](https://docs.astral.sh/uv/)。下面的指令請在你自己的終端機
-執行，而且當下沒有 agent session 在跑：安裝會替換每個 session 的 hook 所執行
-的程式，hook 也會拒絕 agent 安裝 `atc` 或 hook。
+需要 git（全域設定裡要有 `user.name` 和 `user.email`）和
+[uv](https://docs.astral.sh/uv/)。下面的指令請在你自己的終端機執行，而且當下
+沒有 agent session 在跑：安裝會替換每個 session 的 hook 所執行的程式，hook 也會
+拒絕 agent 安裝 `atc` 或 hook。
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
@@ -146,16 +147,47 @@ uv tool install agent-traffic-control
 cd atc
 atc init                                    # 建立 workspace.yaml 和 projects/ worktrees/ state/
 atc guard --install                         # 安裝 hook，每台機器一次
-atc add my-project --url <url>              # clone、登記、建立 ATC 檔案、驗證
+```
+
+接著在專案自己的 checkout 裡準備專案。它的 `main` 上，`AGENTS.md` 要有這兩個
+章節：
+
+```markdown
+## Integration verification
+
+- Verifier argv file: scripts/integration-verify.json
+
+## Task records
+
+- Task prefix: MP
+```
+
+第一個章節寫明一個檔案，裡面以 JSON 陣列放著 `atc integrate` 用來檢查結果的
+指令；第二個是專案任務 ID 的字首，不能和 workspace 裡其他專案相同。要用
+`atc test` 跑專案的測試，從
+[`docs/TESTKIT.md`](docs/TESTKIT.md#a-minimal-project)（英文）的最小專案開始，
+它已經有這兩個章節；不用的話，任務使用 `none` 等級。請在 `atc add` 之前
+commit 並 push：之後 `atc push` 只發布 `atc` 記錄過的 commit。
+
+回到 `atc` 資料夾：
+
+```sh
+atc add my-project --url <url>              # clone、提交 ATC 檔案、驗證、登記
+git -C projects/my-project config core.hooksPath .githooks  # 只有用 atc-testkit 時：pre-push gate
 atc doctor                                  # 主機與 workspace 檢查
 ```
 
+`--url` 接受 `https://`、`ssh://` 或 `git@` 的網址。repository 就在這台機器上時，
+自己 clone 到 `projects/my-project`，再執行 `atc add my-project`。`atc add` 停下
+時什麼都不會登記：修好它指出的問題，把你在 `projects/my-project` 裡做的修改
+commit 並 `git push`，再執行一次同樣的指令。
+
 PyPI 上每個版本都是由對應的 release tag 建置的；clone 下來的 `main` 比已安裝的
-release 新時，`atc doctor` 會說明。專案的 `AGENTS.md` 要有
-`## Integration verification` 章節，寫明 `atc integrate` 用來檢查的 argv 檔；
-沒有的話，`atc add` 和 `atc integrate` 會以 `VERIFICATION_SECTION_MISSING`
-停下（見 governance `GIT_WORKFLOW.md` § Project verification section）。只想
-裝 skill（plugin 或直接複製）、不用 `atc` 也不裝 hook，見
+release 新時，`atc doctor` 會說明。沒有第一個章節，`atc add` 和 `atc integrate`
+會以 `VERIFICATION_SECTION_MISSING` 停下（見 governance `GIT_WORKFLOW.md`
+§ Project verification section）；沒有第二個，`atc task create` 會以
+`NO_DECLARATION` 停下。只想裝 skill（plugin 或直接複製）、不用 `atc` 也不裝
+hook，見
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace)（英文）。
 
 ## 一個任務從開始到結束
@@ -174,6 +206,13 @@ flowchart LR
     C --> M[("main")]
     A["自己整合或 push 的 agent"] -- "執行前就拒絕" --x M
 ```
+
+在 workspace 資料夾（也就是 clone 下來的 `atc`）啟動 coordinator，告訴它你要做
+什麼：「用 atc-coordinator skill，在 my-project 開一個任務修日期解析。」它會開
+任務，再啟動 writer 和 reviewer，或把各自的 brief 交給你去啟動。writer 在
+`atc task create` 印出的 worktree（`worktrees/my-project/<tool>+<ID>`）裡工作。
+新的 worktree 沒有執行環境：writer 先建立它（`uv sync --locked`），並在
+`atc task report` 之前 commit 變更。
 
 `<ID>` 是任務 ID，`<sha>` 是審過的 commit，指令如下：
 

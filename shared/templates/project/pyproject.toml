@@ -1,0 +1,24 @@
+[project]
+name = "my-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+dev = ["atc-testkit==0.24.0", "pytest>=8", "pytest-xdist>=3.6"]
+
+[tool.uv.sources]
+atc-testkit = { path = "vendor/atc_testkit-0.24.0-py3-none-any.whl" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.atc-testkit]
+gate = "scripts/gate.py"
+hook = ".githooks/pre-push"
+workflow = ".github/workflows/ci.yml"
+ci_job = "test"
+slow_ci_job = "test"
+unmarked_baseline = "tests/unmarked-baseline.txt"
+product_module_prefixes = ["my_project"]

@@ -36,12 +36,85 @@ execution commands, parallelism, platform initialization and diagnostics.
   with `.pre-commit-config.yaml` has `pre-commit` in its development
   dependencies. A record that is unreadable, lacks `version`, or
   holds a version that is not `MAJOR.MINOR.PATCH` is the one problem
-  `testkit contract unavailable: <error>`, so `atc sync`, `atc doctor` and
-  the verifier's contract row refuse the project. `atc sync` and
+  `testkit contract unavailable: <error>`, so `atc sync`
+  (`TESTKIT_CONTRACT_FAILED`), `atc doctor` and the verifier's contract row
+  refuse the project. `atc sync` and
   `atc doctor` judge only a project that holds the record: one without it
   has not adopted the testkit. `python -m atc_testkit.check` refuses a
   missing record the same way.
 - A project moves to a newer testkit by § Upgrading a project's testkit.
+
+## A minimal project
+
+`shared/templates/project/` is the smallest project `atc test`,
+`atc integrate` and the pre-push gate work on: one module, one test, and the
+files that connect them to the testkit.
+
+| File | Is |
+| --- | --- |
+| `pyproject.toml` | the testkit pin and its wheel, pytest's paths, `[tool.atc-testkit]` |
+| `conftest.py` | registers the testkit's plugin |
+| `scripts/gate.py` | the test selection and the pre-push gate |
+| `scripts/verify.py`, `scripts/integration-verify.json` | the integration verifier and its argv |
+| `.githooks/pre-push`, `.github/workflows/ci.yml` | the hook and the CI job; `atc_testkit.check` requires both |
+| `tests/unmarked-baseline.txt` | the legacy unmarked tests: none |
+| `AGENTS.md` | `## Integration verification` and `## Task records` |
+| `src/my_project/`, `tests/test_dates.py` | the module and its test |
+
+Set a project up before `atc add`, in the project's own checkout and from your
+own terminal:
+
+1. Copy the files from your clone of this repository, `<atc>` below. In macOS,
+   Linux or Git Bash:
+
+   ```sh
+   cp -Rn "<atc>/shared/templates/project/." .
+   ```
+
+   In PowerShell, where an exit code below 8 is success:
+
+   ```powershell
+   robocopy "<atc>\shared\templates\project" . /E /XC /XN /XO
+   ```
+
+   Neither replaces a file the project already has; some versions of `cp` exit 1
+   when they keep one. Compare each file you had with the template's and add
+   what is missing by hand: the two sections of
+   `AGENTS.md`, the tables of `pyproject.toml`, the lines of `.gitignore`. Then
+   name your package in `product_module_prefixes` and your own prefix, which no
+   other project of the workspace uses, in `## Task records`.
+
+2. Download the testkit's wheel and its record from the release (in PowerShell
+   on Windows, write `curl.exe` for `curl`):
+
+   ```sh
+   curl -fL --create-dirs --output-dir vendor -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v0.19.0/atc-testkit.json -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v0.19.0/atc_testkit-0.24.0-py3-none-any.whl
+   ```
+
+3. Lock, install, set the hook and check:
+
+   ```sh
+   uv lock
+   uv sync --locked
+   git config core.hooksPath .githooks
+   uv run python -m atc_testkit.check --installed --hooks
+   ```
+
+   The last command prints `testkit contract: PASS`, or one line per problem.
+4. Commit everything on `main`, `uv.lock` and `vendor/` included, and push it.
+   The second line keeps the hook executable in a commit made on Windows:
+
+   ```sh
+   git add --all
+   git add --chmod=+x .githooks/pre-push
+   git commit -m "Set up atc-testkit"
+   git push origin main
+   ```
+
+   Then run `atc add` (`README.md` § Installation).
+
+A project without pytest needs only `AGENTS.md` and the argv file of its own
+check; its tasks take the level `none`.
 
 ## Upgrading a project's testkit
 
@@ -59,13 +132,18 @@ point here.
    (each version's GitHub Release,
    <https://github.com/yulinnliu/agent-traffic-control/releases>): keys removed from `[tool.atc-testkit]`, removed
    tokens and API names, and new requirements.
-3. **Vendor the wheel**, in a task of the project. In a worktree of the
-   target release's tag (the workspace checkout stays on `main`), build the
-   wheel and its release record with `uv run --locked python
-   scripts/build_testkit_release.py --output-dir <fresh directory>` in
-   `adapters/python/` (the package's `README.md` § Distribution). Replace the wheel and `vendor/atc-testkit.json` under
-   the project's `vendor/`, pin `atc-testkit==<version>` in its development
-   dependencies, and update its `uv.lock`.
+3. **Vendor the wheel**, in a task of the project. Download the wheel and its
+   release record from the target release into `vendor/`, with that release's
+   `atc` version for `<atc>` and the `atc-testkit` version its notes name for
+   `<testkit>` (in PowerShell on Windows, write `curl.exe` for `curl`):
+
+   ```sh
+   curl -fL --output-dir vendor -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v<atc>/atc-testkit.json -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v<atc>/atc_testkit-<testkit>-py3-none-any.whl
+   ```
+
+   Delete the old wheel, write `<testkit>` in the `atc-testkit==` pin of the
+   development dependencies and in the wheel's path under `[tool.uv.sources]`,
+   and run `uv lock`.
 4. **Meet the vendored version's contract.** Run
    `python -m atc_testkit.check --installed` in the project and fix every
    problem it names (§ Adoption).
@@ -190,10 +268,12 @@ order. Each is one pytest invocation over the selected paths.
 - Each stage has its own data root (§ Isolated environment).
 - CI runs the same stages through the same runner and passes its own worker
   count or takes the default; it uses no host pool.
-- `slow` tests run in CI only, as one further invocation through the same
-  runner with the marker expression `slow` and `-n 0`, whatever other
-  markers a test carries. The `interactive` stage excludes `slow`, so this
-  invocation is the one run of a test that is both `slow` and
+- The three stages exclude `slow`, so neither the gate nor the verifier runs a
+  `slow` test. `atc test ID` and its `--mutants` do not exclude them: they run
+  the `slow` tests of the files they select. CI runs `slow` tests as one
+  further invocation through the same runner with the marker expression `slow`
+  and `-n 0`, whatever other markers a test carries. The `interactive` stage excludes `slow`, so this
+  invocation is CI's one run of a test that is both `slow` and
   `interactive_desktop`; it therefore runs on the desktop the CI job starts
   it from, with no private desktop, and the runner sets
   `ATC_DESKTOP_GUARD=0` for it unless the caller set the variable (§ Private
@@ -1094,8 +1174,8 @@ scratch entries. In order:
    `SCRATCH_NOT_CREATED` for a path that holds a file. The tree is the
    task's worktree or the export: `TREE_NOT_FOUND`. The interpreter is that
    of the tree's environment (§ Toolchain); without one, `VENV_MISSING`,
-   which names the project's `AGENTS.md` preparation, and never another
-   Python. Only then does the scratch get its registry line
+   whose hint names `uv sync --locked` and the project's `AGENTS.md`
+   preparation, and never another Python. Only then does the scratch get its registry line
    (`ATC_HOME.md` § Scratch registry) with the task, and after that its
    directory and `qdr`; a scratch whose line names another task stops with
    `SCRATCH_TASK_MISMATCH`, and one that cannot be made with

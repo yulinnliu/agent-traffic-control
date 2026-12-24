@@ -23,6 +23,10 @@ PINNED = {
     "adapters/python/atc-testkit/pyproject.toml": '[project]\nname = "atc-testkit"\ndynamic = ["version"]\n\n'
                                                   '[tool.setuptools.dynamic]\n'
                                                   'version = { attr = "atc_testkit.__version__" }\n',
+    "docs/TESTKIT.md": "curl -O https://example.invalid/v0.8.0/atc-testkit.json "
+                       "-O https://example.invalid/v0.8.0/atc_testkit-0.15.0-py3-none-any.whl\n",
+    "shared/templates/project/pyproject.toml": 'dev = ["atc-testkit==0.15.0"]\n'
+                                               'path = "vendor/atc_testkit-0.15.0-py3-none-any.whl"\n',
     "atc-manifest.yaml": "manifest: 1\nmin_atc: 0.8.0\nproject: []\n",
     "docs/releases/v0.8.0.md": "atc 0.8.0 (atc-testkit 0.15.0)\n\nThe notes of 0.8.0.\n",
     ".atc/tasks/ATC-0001.yaml": "task_id: ATC-0001\n",
@@ -110,6 +114,11 @@ def test_a_released_version_checks_its_pins_and_no_task_coverage(repo: Path) -> 
     ("adapters/python/uv.lock", 'version = "0.8.0"', 'version = "0.7.0"'),
     ("adapters/python/atc-testkit/README.md", "`atc-testkit==0.15.0`", "`atc-testkit==0.14.0`"),
     ("docs/releases/v0.8.0.md", "atc-testkit 0.15.0", "atc-testkit 0.14.0"),
+    ("docs/TESTKIT.md", "v0.8.0/atc-testkit.json", "v0.7.0/atc-testkit.json"),
+    ("docs/TESTKIT.md", "v0.8.0/atc_testkit-", "v0.7.0/atc_testkit-"),
+    ("docs/TESTKIT.md", "atc_testkit-0.15.0-py3", "atc_testkit-0.14.0-py3"),
+    ("shared/templates/project/pyproject.toml", "atc-testkit==0.15.0", "atc-testkit==0.14.0"),
+    ("shared/templates/project/pyproject.toml", "atc_testkit-0.15.0-py3", "atc_testkit-0.14.0-py3"),
 ])
 def test_a_pin_that_disagrees_is_a_version_mismatch(repo: Path, name: str, old: str, new: str) -> None:
     edit(repo, name, old, new)
@@ -224,6 +233,8 @@ def test_the_testkit_section_is_required_only_when_the_testkit_version_changes(r
     edit(repo, "adapters/python/atc-testkit/README.md", "`atc-testkit` 0.15.0", "`atc-testkit` 0.16.0")
     edit(repo, "adapters/python/atc-testkit/README.md", "`atc-testkit==0.15.0`", "`atc-testkit==0.16.0`")
     edit(repo, "adapters/python/pyproject.toml", '"atc-testkit==0.15.0"', '"atc-testkit==0.16.0"')
+    for name in ("docs/TESTKIT.md", "shared/templates/project/pyproject.toml"):
+        edit(repo, name, "0.15.0", "0.16.0")
     edit(repo, "docs/releases/v0.9.0.md", "atc-testkit 0.15.0", "atc-testkit 0.16.0")
     assert problems(repo) == ["RELEASE_SECTION_MISSING docs/releases/v0.9.0.md: ## atc-testkit 0.16.0"]
 
@@ -274,7 +285,7 @@ def test_each_required_section_is_named_when_missing(repo: Path, old: str, new: 
 def test_an_untagged_version_not_above_the_last_tag_is_not_ahead(repo: Path) -> None:
     for name, old in (("adapters/python/pyproject.toml", 'version = "0.8.0"'),
                       ("adapters/python/uv.lock", 'version = "0.8.0"'), ("README.md", "Version 0.8.0,"),
-                      ("README.zh-TW.md", "目前版本是 0.8.0")):
+                      ("README.zh-TW.md", "目前版本是 0.8.0"), ("docs/TESTKIT.md", "v0.8.0/")):
         edit(repo, name, old, old.replace("0.8.0", "0.7.9"))
     edit(repo, "atc-manifest.yaml", "0.8.0", "0.7.9")
     put(repo, {"docs/releases/v0.7.9.md": "atc 0.7.9 (atc-testkit 0.15.0)\n"})

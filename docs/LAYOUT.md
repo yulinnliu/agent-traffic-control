@@ -36,6 +36,9 @@ Operational description of the tree; governance semantics live under
   project copies to its `.pre-commit-config.yaml` to adopt the lint stage,
   and owns from then on (`docs/TESTKIT.md` § Lint stage); sync does not
   deliver it.
+  `shared/templates/project/` — a minimal project a user copies into a
+  repository before `atc add` (`docs/TESTKIT.md` § A minimal project); sync
+  does not deliver it.
 - `shared/lint/` — the shared lint rules sync keeps current in a project's
   `.atc/lint/` (`docs/TESTKIT.md` § Lint stage). This repository's own ruff
   and markdownlint settings extend them in place.

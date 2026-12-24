@@ -46,6 +46,12 @@ PINS = (
     Pin("adapters/python/atc-testkit/README.md", re.compile(r"`atc-testkit` (\d+\.\d+\.\d+);"), "testkit"),
     Pin("adapters/python/atc-testkit/README.md", re.compile(r"`atc-testkit==(\d+\.\d+\.\d+)`"), "testkit"),
     Pin("adapters/python/pyproject.toml", re.compile(r'"atc-testkit==(\d+\.\d+\.\d+)"'), "testkit"),
+    # The minimal project a user copies, and the command that downloads its testkit (docs/TESTKIT.md).
+    Pin("docs/TESTKIT.md", re.compile(r"v(\d+\.\d+\.\d+)/atc-testkit\.json"), "atc"),
+    Pin("docs/TESTKIT.md", re.compile(r"v(\d+\.\d+\.\d+)/atc_testkit-"), "atc"),
+    Pin("docs/TESTKIT.md", re.compile(r"/atc_testkit-(\d+\.\d+\.\d+)-py3"), "testkit"),
+    Pin("shared/templates/project/pyproject.toml", re.compile(r'"atc-testkit==(\d+\.\d+\.\d+)"'), "testkit"),
+    Pin("shared/templates/project/pyproject.toml", re.compile(r"vendor/atc_testkit-(\d+\.\d+\.\d+)-py3"), "testkit"),
 )
 TESTKIT_SOURCE, TESTKIT_PIN = PINS[4].path, PINS[4].pattern
 
