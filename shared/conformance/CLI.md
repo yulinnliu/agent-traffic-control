@@ -168,27 +168,40 @@ for machines, and `--private` and `--mutants` pass their output through.
 `atc` (the Python adapter, `adapters/python/pyproject.toml`) and
 `atc-testkit` (`adapters/python/atc-testkit/`) carry separate versions. A
 GitHub Release is named for the `atc` version (tag `v<version>`), and its
-notes give the `atc-testkit` version released with it, every breaking change,
-every deprecation and every removal.
+notes give the `atc-testkit` version released with it, every breaking change
+and every changed governance or skill rule.
 
-A **breaking change** changes any of these:
+From 1.0.0 on `atc` follows Semantic Versioning: a breaking change lands only
+in a major version, an addition in a minor one, and a patch version only
+fixes. A **breaking change** removes or renames one of these, changes its
+meaning, or refuses a value it accepted:
 
-- a command, subcommand, option or positional of the CLI, an exit code, a
-  verdict token, or a `--json` field's presence or meaning (a new field is
-  not breaking);
-- the task record schema;
-- the `atc.lock` format;
-- a governance contract under `shared/governance/`;
-- a conformance fixture's `args.json` or `expected/`.
+- a command, subcommand, option or positional of the CLI;
+- an exit code, or a verdict, refusal or reason token;
+- a `--json` field;
+- a file format a workspace, a project or its own tools read or write:
+  `workspace.yaml`, `atc-manifest.yaml`, `atc.lock`, task records, policies,
+  verification reports and evidence, and the integration ledger, whose lines
+  written by any release stay readable;
+- a conformance fixture's `args.json` or `expected/`;
+- the oldest `atc-testkit` a project may vendor.
 
-Help text, a new command, a new option and a new `--json` field are not.
+These are not breaking: a new command, option, token, `--json` field or
+optional file field; help text and the words after a token; the hook reading
+a denied command in one more spelling; a file only ATC reads and can rebuild;
+the adapter's internal modules and script paths; `atc-maintain`, which serves
+this repository's maintainers.
 
-Before 1.0, a breaking change lands only in a minor version (0.3 to 0.4) and a
-patch version only fixes; from 1.0 on, versions follow Semantic Versioning.
+A change to the text of `shared/governance/` or `shared/skills/` is not by
+itself breaking, also when it changes a rule: a project takes it by
+`atc sync`, at a revision it pins. The release notes list it under
+`## Governance and skills`. When it changes one of the items above too, it is
+breaking for that item. Governance text also goes through
+`shared/governance/GOVERNANCE_CHANGES.md`.
 
-A removed or renamed command, subcommand or option is not kept as an alias:
-the old spelling fails as a usage error. The adapter's internal module and
-script paths are not part of the CLI. A change to an exit code, a `--json`
-field's meaning, or the record or lock format lands in a minor version and the
-release notes mark it BREAKING. A breaking change to a governance contract
-also goes through governance `GOVERNANCE_CHANGES.md`.
+A removed or renamed command, subcommand or option keeps no alias: the old
+spelling fails as a usage error.
+
+`atc-testkit` stays on 0.x: a breaking change to its API, its
+`[tool.atc-testkit]` keys or its tokens lands in a minor version, and a patch
+version only fixes.

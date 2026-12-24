@@ -167,7 +167,7 @@ for tool in .claude .agents .dsh; do
   done
 done
 
-# In write order: the bootloader and vendored governance, CLAUDE.md, the pointer line, the lock, the old pin file last.
+# In write order: the bootloader and vendored governance, CLAUDE.md, the pointer line, the lock last.
 GOV="$REPO/.atc/governance"
 mkdir -p "$GOV"
 if [ ! -e "$REPO/.atc/README.md" ] || ! same "$ROOT/shared/templates/ATC_README.md" "$REPO/.atc/README.md"; then

@@ -28,11 +28,6 @@ uv tool install --force "agent-traffic-control==X.Y.Z"
 
 From PyPI the release is the tag `vX.Y.Z` the version names.
 
-A host whose `atc` is installed under the earlier distribution name
-`atc-python-adapter` (`uv tool list` shows it) runs
-`uv tool uninstall atc-python-adapter` first, since both provide the `atc`
-executable.
-
 ## Commands
 
 `atc --help` lists the commands and `atc <command> --help` gives the flags.

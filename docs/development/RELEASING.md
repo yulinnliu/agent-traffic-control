@@ -67,9 +67,11 @@ While the version has no tag, which is from `prepare` until the Owner tags:
 
 - the version is above the last tag (`RELEASE_NOT_AHEAD`);
 - the notes hold `## Breaking`, `## atc-testkit Y` when the testkit version
-  differs from the last tag's, `## Tasks`, `## Upgrade` with `### Projects`
-  linking to `docs/TESTKIT.md` § Upgrading a project's testkit, and
-  `## Assets` (`RELEASE_SECTION_MISSING`);
+  differs from the last tag's, `## Governance and skills` when a file under
+  `shared/governance/` or `shared/skills/` differs from the last tag,
+  `## Tasks`, `## Upgrade` with `### Projects` linking to `docs/TESTKIT.md`
+  § Upgrading a project's testkit, and `## Assets`
+  (`RELEASE_SECTION_MISSING`);
 - no `TODO(release)` is left (`RELEASE_PLACEHOLDER`), so the scaffold cannot
   be committed until it is written;
 - `## Tasks` lists, as `- <ID>: …` lines, exactly the tasks whose record
@@ -96,14 +98,18 @@ them, not how it was built.
 
 - **Summary.** One paragraph under the first line: what this release does,
   in the terms a user meets.
-- **Breaking.** Complete: every removed or renamed command, flag, output
-  token, exit code, record field, skill contract and governance rule, each
+- **Breaking.** Complete: every breaking change as
+  `shared/conformance/CLI.md` § Versions and compatibility defines it, each
   with its replacement and its task. Removed names keep no alias, so a reader
   who matched an old spelling finds it here.
 - **atc-testkit Y.** A project keeps the testkit wheel it vendors until it
   upgrades. One table row per testkit change: where it runs (the installed
   `atc` or the project's vendored testkit) and whether a project upgrade is
   required or skippable, with what a project that skips it loses.
+- **Governance and skills.** One line per changed rule of
+  `shared/governance/` or `shared/skills/`: the file, what a session does
+  differently, and its task. An edit that changes no rule is one line for all
+  of them.
 - **`min_atc`.** The lowest `atc` that reads what this release writes, such
   as the report and record formats of the new testkit's verifier. The notes
   state why that version, in one sentence.
@@ -122,30 +128,6 @@ them, not how it was built.
   closed until a rerun succeeds.
 - **Projects.** Only this version's delta for projects, and a link to
   `docs/TESTKIT.md` § Upgrading a project's testkit for the steps.
-
-## PyPI, once
-
-The Owner's setup for the first release that uploads:
-
-1. On GitHub, under Settings, Environments, create `pypi` with the Owner
-   as its required reviewer.
-2. On PyPI, under Publishing, add a pending Trusted Publisher for the
-   project `atc-testkit`: owner `yulinnliu`, repository
-   `agent-traffic-control`, workflow `publish.yml`, environment `pypi`. A
-   pending publisher reserves no name; the first upload creates the
-   project.
-3. In the first release, approve `publish-testkit` only. Its upload creates
-   `atc-testkit`, whose publisher is then no longer pending.
-4. Add the pending Trusted Publisher for `agent-traffic-control` with the
-   same four values, then approve `publish-atc`. PyPI refuses a second
-   pending publisher whose owner, repository, workflow and environment equal
-   one still pending for another project name ("A pending trusted publisher
-   matching this configuration has already been registered for a different
-   project name"), so this step waits for step 3.
-
-Both projects exist on PyPI since the release of 2026-12-20 (`atc-testkit`
-0.23.0, `agent-traffic-control` 0.17.0); a later release needs none of
-these steps.
 
 ## After integration
 

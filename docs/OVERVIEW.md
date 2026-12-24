@@ -151,9 +151,7 @@ uv tool install agent-traffic-control
 ```
 
 uv installs the distribution `agent-traffic-control`, whose command is `atc`,
-in its own tool environment (`docs/WORKFLOW.md` § Installing a release). On a
-machine where `atc` was installed under the earlier name `atc-python-adapter`,
-run `uv tool uninstall atc-python-adapter` first (`adapters/python/README.md`).
+in its own tool environment (`docs/WORKFLOW.md` § Installing a release).
 
 ## More on installing the workspace
 

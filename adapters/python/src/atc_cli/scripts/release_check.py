@@ -17,6 +17,8 @@ MANIFEST = "atc-manifest.yaml"
 TASKS = ".atc/tasks"
 LEDGER = "atc/integrations.jsonl"
 PLACEHOLDER = "TODO(release)"
+GUIDANCE = "Governance and skills"
+GUIDANCE_PATHS = ("shared/governance", "shared/skills")
 PROJECTS_LINK = "../TESTKIT.md#upgrading-a-projects-testkit"
 TESTKIT_PROJECT = "adapters/python/atc-testkit/pyproject.toml"
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
@@ -183,6 +185,11 @@ def check(root: Path) -> tuple[list[str], list[str]]:
     return problems, notes
 
 
+def guidance_changed(root: Path, tag: str) -> bool:
+    """Whether governance or a skill differs from ``tag``; a Git failure counts as changed."""
+    return git(root, "diff", "--name-only", tag, "--", *GUIDANCE_PATHS) != ""
+
+
 def notes_problems(root: Path, path: str, text: str, tag: str, testkit: str) -> list[str]:
     """The sections and task list of release notes in preparation."""
     problems = []
@@ -190,6 +197,8 @@ def notes_problems(root: Path, path: str, text: str, tag: str, testkit: str) -> 
     required = ["Breaking", "Tasks", "Upgrade", "Assets"]
     if tagged is None or tagged.group(1) != testkit:
         required.insert(1, f"atc-testkit {testkit}")
+    if guidance_changed(root, tag):
+        required.insert(required.index("Tasks"), GUIDANCE)
     problems += [f"RELEASE_SECTION_MISSING {path}: ## {title}" for title in required if section(text, title) is None]
     upgrade = section(text, "Upgrade") or ""
     projects = section(upgrade, "Projects", 3)
@@ -208,13 +217,15 @@ def notes_problems(root: Path, path: str, text: str, tag: str, testkit: str) -> 
     return problems
 
 
-def scaffold(atc: str, testkit: str, tasks: list[str], testkit_changed: bool) -> str:
+def scaffold(atc: str, testkit: str, tasks: list[str], testkit_changed: bool, guidance_changed: bool) -> str:
     todo = f"{PLACEHOLDER}: see docs/development/RELEASING.md"
     parts = [f"atc {atc} (atc-testkit {testkit})", "",
              f"{todo} § Release notes, the summary paragraph.", "",
              "## Breaking", "", f"{todo} § Breaking.", ""]
     if testkit_changed:
         parts += [f"## atc-testkit {testkit}", "", f"{todo} § The atc-testkit table.", ""]
+    if guidance_changed:
+        parts += [f"## {GUIDANCE}", "", f"{todo} § {GUIDANCE}.", ""]
     parts += ["## Tasks", "", *[f"- {task}: {PLACEHOLDER}" for task in tasks], "",
               "## Upgrade", "", "The Owner's steps on each host, in this order:", "",
               "1. Run no `atc test`, verifier or other `atc` command while uv replaces `atc`: `atc doctor`",
@@ -286,8 +297,8 @@ def prepare(root: Path, atc: str, testkit: str | None, min_atc: str | None) -> i
               "the records (docs/development/RELEASING.md § Tasks)")
     tagged = TESTKIT_PIN.search(git(root, "show", f"{tag[0]}:{TESTKIT_SOURCE}") or "")
     notes.parent.mkdir(parents=True, exist_ok=True)
-    notes.write_text(scaffold(atc, new["testkit"], ordered, tagged is None or tagged.group(1) != new["testkit"]),
-                     encoding="utf-8", newline="\n")
+    notes.write_text(scaffold(atc, new["testkit"], ordered, tagged is None or tagged.group(1) != new["testkit"],
+                              guidance_changed(root, tag[0])), encoding="utf-8", newline="\n")
     print(f"WROTE {NOTES}/v{atc}.md ({len(ordered)} tasks)")
     for earlier in sorted(path for path in notes.parent.iterdir() if path != notes and path.is_file()):
         earlier.unlink()

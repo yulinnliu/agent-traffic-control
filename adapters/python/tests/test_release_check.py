@@ -229,6 +229,34 @@ def test_the_testkit_section_is_required_only_when_the_testkit_version_changes(r
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("name", ["shared/governance/CORE.md", "shared/skills/atc-review/SKILL.md"])
+def test_a_changed_governance_or_skill_file_requires_its_section(repo: Path, name: str) -> None:
+    commit(repo, {name: "changed\n"})
+    release.main(["prepare", "0.9.0"], root=repo)
+    text = (repo / "docs/releases/v0.9.0.md").read_text(encoding="utf-8")
+    assert f"## Governance and skills\n\n{release.PLACEHOLDER}" in text
+    assert text.index("## Governance and skills") < text.index("## Tasks")
+    filled(repo, "0.9.0")
+    assert problems(repo) == []
+    edit(repo, "docs/releases/v0.9.0.md", "## Governance and skills\n", "## Rules\n")
+    assert problems(repo) == ["RELEASE_SECTION_MISSING docs/releases/v0.9.0.md: ## Governance and skills"]
+
+
+@pytest.mark.integration
+def test_no_changed_governance_or_skill_file_requires_no_section(repo: Path) -> None:
+    commit(repo, {"shared/policies/examples/hard-deny.yaml": "changed\n"})
+    release.main(["prepare", "0.9.0"], root=repo)
+    assert "## Governance and skills" not in filled(repo, "0.9.0")
+    assert problems(repo) == []
+
+
+@pytest.mark.integration
+def test_a_tag_git_cannot_compare_with_counts_as_a_guidance_change(repo: Path) -> None:
+    assert not release.guidance_changed(repo, "v0.8.0")
+    assert release.guidance_changed(repo, "v9.9.9")
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(("old", "new", "problem"), [
     ("## Breaking\n", "## Changes\n", "## Breaking"),
     ("## Assets\n", "## Downloads\n", "## Assets"),

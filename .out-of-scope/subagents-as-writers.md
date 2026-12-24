@@ -13,7 +13,7 @@ issuer's, which already follows from `CORE.md`.
 
 **Evidence.** Harnesses now offer per-subagent worktree isolation in their
 own private locations; those worktrees carry no cross-tool identity and are
-listed as legacy targets by the worktree tooling.
+listed by `atc doctor` as worktrees nothing accounts for.
 
 **Instead.** The rule lives in `CORE.md` under the one-active-writer
 principle. A parent that fans out work gives each subagent a disjoint scope

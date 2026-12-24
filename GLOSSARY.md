@@ -40,9 +40,8 @@ deployment authority. One aircraft per runway.
 `<harness>:<ID>` as the git worktree lock reason. Any tool reads it from
 git; a mismatch stops the resume.
 
-**Owner.** The tool identity holding a worktree, for example `claude` or
-`codex`. **Topic.** The short slug naming the work. **Session.** The
-harness session that currently holds the worktree.
+**Owner.** The person who holds a task's authority. Only the Owner approves
+an integration, by running its command.
 
 **Subagent.** An agent spawned by a session inside the same harness. Not a
 writer: it inherits the parent's bound branch and authority, never publishes,

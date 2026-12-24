@@ -76,7 +76,7 @@ also be able to retrieve the target Git object. A Git-ref delivery therefore
 must either name an authorized fetchable ref whose tip is exactly the target
 SHA, or use another explicitly approved transport.
 
-The initial migration path is a fetchable Git ref:
+A Git-ref delivery reports:
 
 ```text
 Published ref: refs/heads/agent/codex/example
@@ -84,17 +84,14 @@ Target SHA:    abc123...
 ```
 
 At delivery time, the published ref **must resolve exactly to the reported
-target SHA**. A ref that merely contains the target SHA is not sufficient for
-the initial Git-ref transport, because formal review and integration require
-the reviewed SHA to equal the topic branch tip.
+target SHA**. A ref that merely contains the target SHA is not sufficient,
+because formal review and integration require the reviewed SHA to equal the
+topic branch tip.
 
 The published ref must remain at that delivered/reviewed tip until the
 applicable review/integration decision completes. If the producer adds another
 commit, that creates a new delivery with a new target SHA and requires review
 of the new delta under the existing reviewed-SHA lifecycle.
-
-Canonical governance does not design bundle/patch transport in Phase A; such
-transports can be added later if a real workflow requires them.
 
 ### 8.2 Change-set Handoff
 

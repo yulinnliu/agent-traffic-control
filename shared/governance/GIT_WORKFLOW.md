@@ -82,39 +82,16 @@ the authoritative integration checkout's current `main`. Therefore it is
 compatible with a new task only when that creation base equals the task's bound
 `base_sha`. If they differ, do not silently start from a different commit and
 do not rewrite the task's base merely to fit the adapter; select another
-compatible execution context. No managed-worktree runtime change is required
-for this rule.
+compatible execution context.
 
 ## Topic branch
 
-A topic branch remains the unit of implementation ownership.
+A topic branch is the unit of implementation ownership.
 
-Canonical governance does not require a branch to share the worktree path's
-identity and does not require this naming form:
-
-```text
-<harness>+<task-id>
-```
-
-Hami Managed Worktree machine contract `2` names a task's worktree and branch
-this way. Branches of earlier contracts remain valid; `atc task close` finds
-them from the record's `branch`. The version number is an implementation
-compatibility detail, not the human-facing name.
-
-Future tasks may gradually adopt task-oriented names such as:
-
-```text
-task/<task-id>
-topic/<task>
-```
-
-Executor/model identity should not be required in the canonical branch name;
-writer ownership is governance metadata, not branch identity. Existing
-agent/tool-derived branch names remain valid and are not migrated in bulk.
-
-Branch naming migration is not required for governance adoption.
-
-Existing branches must not be mass-renamed.
+Hami Managed Worktree contract `2` names a task's worktree and its branch
+`<harness>+<task-id>`, a form of that tool. Governance does not require a
+branch name to carry the identity of its executor or model: writer ownership
+is governance metadata, not branch identity.
 
 ## Branch writer ownership
 
@@ -193,8 +170,7 @@ Pre-review status does not authorize force push. Any rewrite of already
 published history requires separately applicable force-push authority and a
 safe reconciliation of dependent consumers. A formally delivered/reviewed
 ref remains governed by the exact-SHA freeze and re-review rules below and
-by `DELIVERY.md`. Do not rename existing Managed Worktree branches solely
-for alignment with task-oriented branch naming.
+by `DELIVERY.md`.
 
 ## After formal review: reviewed commits are frozen
 

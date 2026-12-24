@@ -40,8 +40,8 @@ delivery:
   next_action
 ```
 
-`push_topic` is retained as the machine-facing field name for compatibility; in
-human-facing prose it means **permission to publish the owned topic branch**.
+`push_topic` is the machine-facing field name; in human-facing prose it means
+**permission to publish the owned topic branch**.
 Similarly, `FF`, `NO_FF`, and `STOP` remain machine decision codes while prose
 should prefer their descriptive names.
 
