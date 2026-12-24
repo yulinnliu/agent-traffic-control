@@ -1,0 +1,31 @@
+task_id: ATC-0144
+title: Remove legacy compatibility and state what 1.0 promises
+repository: yulinnliu/agent-traffic-control
+base_sha: f27468f12f358034598227a3930e05a37261bb4f
+scope: 'Prepare the tree for atc 1.0.0: remove the code and text that serve only formats no longer in use, and rewrite the compatibility promise. The release itself is a later task. Candidates for removal, each to be confirmed by the design with its evidence, every caller, its tests and what a host that still holds the old format would meet: - the verification report schemas /1 and /2 and the evidence schema /2 that wraps them (`integration_evidence.py`, `shared/conformance/verification-evidence/`); - the project contract of a testkit before 0.15.0 (`lint_scope` as an optional list, the `DIFF_CHECK_FAILED` wording; `atc_testkit.check`, `git_integrate.py`, `docs/TESTKIT.md`); - the static hook table `pretooluse.json` (`hook_state.py`, `guard.py`, `hook_report.py`, `doctor.py`, `docs/ENFORCEMENT.md`, `docs/ATC_HOME.md`); - the branch and lock names of worktree contracts before contract 2 (`managed_worktree.py`, governance `GIT_WORKFLOW.md`); - a recovery ref without a stored ledger line, as
+  0.15.0 or older left it (`git_integrate.py`); - transition wording in governance, docs and skills, such as "the initial migration path", "may gradually adopt" and the earlier distribution name, rewritten as the current state; - testkit definitions nothing uses: `worker_memory` in `stages.py`, `test_sources` and `reference_lookup` in `selection.py`. The design also searches for legacy the list misses. It keeps the readers of older ledger lines and the unmarked-test baseline. The compatibility promise in `shared/conformance/CLI.md` § Versions and compatibility is rewritten as the decision below states.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: f27468f12f358034598227a3930e05a37261bb4f
+branch: claude+ATC-0144
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-24 「開 task」, on the coordinator''s proposal: clean up first, then release 1.0.0 directly; the release waits for the Owner''s word.'
+- 'Same approval: from 1.0 the promise covers commands, exit codes, JSON output and file formats; a governance text change is marked in the release notes and is not by itself a breaking change.'
+- 'Same approval: readers of older integration ledger lines stay, since live ledgers hold such lines; the unmarked-test baseline stays and does not hold up 1.0.0.'
+- 'Same approval: atc-testkit keeps its own 0.x version.'
+- 'Standing rule of the Owner: a deletion needs their consent item by item, so the design lists every removal and the Owner rules on the list before the implementation starts.'
+- 'Owner 2026-12-24 on docs/design/ATC-0144.md § 9 choice 1, the removal list: 「20 項全刪」, items 1 to 20 with the optional 10, 11 and 20.'
+- 'Owner 2026-12-24, choice 2: 「刪掉，專案先改」; the project whose verifier writes report /2 moves to /3 in its own task before 1.0.0 is installed.'
+- 'Owner 2026-12-24, choice 3: 「0.22.0」 is the oldest atc-testkit accepted.'
+- 'Owner 2026-12-24, choices 4 to 6: 「三點都採用」; skill text counts like governance text, release check requires the notes section, and the promise leaves out atc-maintain.'
+- 'Owner 2026-12-24, after the design review, item 2: 「照刪，(the project) 先改」; the raw-byte digest goes, and the project whose own verifier digests raw bytes moves to digests without carriage returns in its own task before 1.0.0 is installed.'
+- 'Owner 2026-12-24, after the design review, item 12: 「只留一條」; the rule that executor or model identity is not required in a branch name stays, and the other rules the design review listed, with the one against mass renames, go.'
+- 'Owner 2026-12-24, after the design re-review, item 12: 「一起刪掉」; the second rename rule, "Do not rename existing Managed Worktree branches solely for alignment with task-oriented branch naming" (GIT_WORKFLOW.md § Before formal review), goes too.'
+- 'Owner 2026-12-24: 「一起改掉」; the comment at scripts/link-skills.sh:170 no longer names the old pin file.'
