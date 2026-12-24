@@ -584,6 +584,6 @@ def test_the_report_records_the_slack_the_environment_sets(tmp_path: Path) -> No
 
 @pytest.mark.unit
 def test_the_evidence_module_names_the_schemas_and_directory_atc_integrate_reads() -> None:
-    assert (ev.REPORT_SCHEMA, ev.RECORD_SCHEMA) == (integration_evidence.REPORT_SCHEMAS[-1],
+    assert (ev.REPORT_SCHEMA, ev.RECORD_SCHEMA) == (integration_evidence.REPORT_SCHEMA,
                                                     integration_evidence.EVIDENCE_SCHEMA)
     assert ev.EVIDENCE_DIR == integration_evidence.EVIDENCE_DIR

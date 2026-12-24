@@ -546,8 +546,7 @@ place.
 
   Under each row is one line per command. A record without `project` takes
   the project of its task's prefix; versions it lacks show as `-`.
-- No evidence record or report carries a time, so evidence written before
-  and after this section compares the same.
+- No evidence record or report carries a stage time.
 
 ## Pre-push gate
 

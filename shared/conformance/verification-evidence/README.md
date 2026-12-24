@@ -32,15 +32,13 @@ inputs              {"ran_on": str, "digest": str, "excluded": [str, ...]} | nul
   path from the repository root. A project whose toolchain lives in a
   subdirectory names those files with that directory, as the workspace root
   names `adapters/python/uv.lock`. The digest is the SHA-256 of the file's
-  bytes without carriage returns, so an LF and a CRLF copy have one digest. A
-  report of an earlier testkit holds the digest of the raw bytes.
+  bytes without carriage returns, so an LF and a CRLF copy have one digest.
 - `time_slack` is the slack the stages ran with, the default when the
   variable was unset (`docs/TESTKIT.md` § Time slack).
 - `inputs` names the run's input set (§ Input set): `ran_on` is the commit
   the verifier ran against, `excluded` the paths of that commit's tree outside
   the input set, sorted, and `digest` the input digest of that tree with
-  `excluded` left out. `null`, or a `/2` or `/1` report, records a run no
-  other commit can reuse.
+  `excluded` left out. `null` records a run no other commit can reuse.
 - Further keys (`python`, `classification`, `checks`, `durations`) are
   recorded and never compared.
 
@@ -112,8 +110,7 @@ carried_over_from    present only for a carried-over approval: the reviewed SHA 
 verdict              "FF" | "NO_FF"
 tasks                every task the integration names, as in its integrations.jsonl lines
 task                 the one entry of tasks, or null when tasks holds several
-authority            {"kind": "record", "task_id": str} | {"kind": "owner_words", "quote": str}
-                     | {"kind": "unclassified"}, which readers accept and no adapter writes
+authority            {"kind": "owner_words", "quote": str}
 verify_argv          the verifier argv that ran
 platform             {"system": str, "machine": str}
 verified_at          UTC timestamp, ISO 8601
@@ -126,16 +123,8 @@ reused               present only when the integration reused a candidate record
                      report then come from that record
 ```
 
-The adapter also wraps an `atc-verification-report/2` or `/1` report, the
-report of a project on an earlier testkit: `/1` has no `time_slack`, and
-neither has `inputs`. Such a record's `schema` is
-`atc-verification-evidence/2`, the format that testkit's gate reads, and it
-holds the fields above without `reused`, since no reuse takes a report
-without `inputs`. The gate of a testkit that writes `/2` reports reuses it
-under its own rows (`schema` `/2` or `/1`, `report.schema` `/2`, then the
-commit, tree, platform, dependency, argv, selector, stage, slack and
-selection rows); no reader of `/3` records does. The adapter
-writes no record when the report is missing (`NO_REPORT`), is not a valid
+The adapter writes no record when the report is missing (`NO_REPORT`), has
+another schema (`REPORT_SCHEMA_UNSUPPORTED`, with a `WARNING`), is not a valid
 report (`INVALID_REPORT`), or the file cannot be written
 (`WRITE_FAILED`); integration succeeds regardless. A recovered integration
 writes none (`RECOVERED`). The result names the record path, or `NONE` with
@@ -246,7 +235,7 @@ the verifier runs.
 | `verify_argv` equals the resolved verifier argv | `ARGV_MISMATCH` |
 | `timeout` equals the resolved timeout | `TIMEOUT_MISMATCH` |
 | `platform` equals the integrating host's platform | `PLATFORM_MISMATCH` |
-| Each digest in `report.dependency_inputs` is the one of that file as a checkout of the candidate tree writes it, without carriage returns or of the raw bytes; `absent` for a missing one | `DEPENDENCY_MISMATCH` |
+| Each digest in `report.dependency_inputs` is the one of that file as a checkout of the candidate tree writes it, without carriage returns; `absent` for a missing one | `DEPENDENCY_MISMATCH` |
 | When the candidate tree holds `vendor/atc-testkit.json`, `report.selector.version` equals its version | `SELECTOR_MISMATCH` |
 | `report.time_slack` equals the integrating process's time slack | `TIME_SLACK_MISMATCH` |
 

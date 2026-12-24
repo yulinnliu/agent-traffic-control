@@ -21,7 +21,8 @@ import task_records
 import verifier_turn
 from git_preflight import GitError, git, git_ok, rev
 from integration_evidence import (
-    EVIDENCE_SCHEMA, PASS, REUSED, candidate_record_path, host_platform, read_report, store,
+    EVIDENCE_SCHEMA, PASS, REPORT_SCHEMA_UNSUPPORTED, REUSED, SCHEMA_WARNING, candidate_record_path, host_platform,
+    read_report, store,
 )
 from integration_stop import Refused, stop
 from integration_target import RECORD_CHECK, Target
@@ -306,6 +307,8 @@ def build_and_verify(
             built.warning = warning
             built.log = None if log is None else str(log)
             built.report, built.evidence_reason = read_report(report_path)
+            if built.evidence_reason == REPORT_SCHEMA_UNSUPPORTED:
+                built.warning = "; ".join(filter(None, (built.warning, SCHEMA_WARNING)))
         built.verification = "PASS"
         built.seconds = round(time.monotonic() - started, 1)
         yield built

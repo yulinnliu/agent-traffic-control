@@ -1010,11 +1010,13 @@ def test_json_stop_carries_preflight(repo: Path, capsys: pytest.CaptureFixture[s
 
 
 REPORT = {
-    "schema": "atc-verification-report/1",
+    "schema": "atc-verification-report/3",
     "selector": {"name": "atc-testkit", "version": "0.6.0"},
     "selection": {"full": False, "paths": ["packages/a/tests"]},
     "stages": [{"name": "parallel", "marker": "not slow", "ignore": []}],
     "dependency_inputs": {"uv.lock": "0" * 64},
+    "time_slack": 1.0,
+    "inputs": None,
     "python": "3.13.14",
 }
 
@@ -1066,7 +1068,7 @@ def test_valid_report_writes_evidence_record(repo: Path, capsys: pytest.CaptureF
     assert record.pop("duration_seconds") >= 0
     assert record.pop("verified_at").endswith("+00:00")
     assert record == {
-        "schema": "atc-verification-evidence/2", "candidate_sha": tip,
+        "schema": "atc-verification-evidence/3", "candidate_sha": tip,
         "tree": run_git(repo, "rev-parse", f"{tip}^{{tree}}"), "clean": True,
         "expected_main": before, "reviewed": tip, "verdict": "FF",
         "task": "ATC-0001", "tasks": ["ATC-0001"],
@@ -1079,20 +1081,42 @@ def test_valid_report_writes_evidence_record(repo: Path, capsys: pytest.CaptureF
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("report", "schema"), [
-    (REPORT, "atc-verification-evidence/2"),
-    ({**REPORT, "schema": "atc-verification-report/2", "time_slack": 2.0}, "atc-verification-evidence/2"),
-    ({**REPORT, "schema": "atc-verification-report/3", "time_slack": 2.0, "inputs": None},
-     "atc-verification-evidence/3"),
-], ids=["report-1", "report-2", "report-3"])
-def test_the_record_takes_the_schema_the_reports_gate_reads(repo: Path, report: dict, schema: str) -> None:
-    """A project on testkit 0.10.0 writes a /2 report and its gate reads records /1 and /2 only: a /3 record made it
-    run its tests at every push (hami-quant-trading, 11-17, `evidence: SCHEMA_MISMATCH`)."""
-    declare_verifier(repo, report_command(json.dumps(report)))
+@pytest.mark.parametrize("version", ["1", "2", "4"])
+def test_a_report_of_another_schema_integrates_with_a_warning_and_no_record(
+        repo: Path, capsys: pytest.CaptureFixture[str], version: str) -> None:
+    schema = f"atc-verification-report/{version}"
+    declare_verifier(repo, report_command(json.dumps({**REPORT, "schema": schema})))
     tip = topic(repo, {"a.txt": "a2\n"})
-    assert integrate_with(repo, "topic", tip) == 0
-    record = json.loads((evidence_dir(repo) / f"{tip}.json").read_text(encoding="utf-8"))
-    assert (record["schema"], record["report"]) == (schema, report)
+    assert integrate_with(repo, "topic", tip, "--json") == 0
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert (data["verification"], data["evidence"], data["evidence_reason"]) == (
+        "PASS", None, "REPORT_SCHEMA_UNSUPPORTED")
+    assert data["verification_warning"] == integration_evidence.SCHEMA_WARNING
+    assert main_tip(repo) == tip and records(repo) == []
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(sys.platform != "win32", reason="the Job Object fallback exists only on Windows")
+def test_the_schema_warning_joins_the_isolation_warning(
+        repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(verifier_run, "_create_kill_on_close_job", lambda: None)
+    declare_verifier(repo, report_command(json.dumps({**REPORT, "schema": "atc-verification-report/2"})))
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert integrate_with(repo, "topic", tip, "--json") == 0
+    warning = json.loads(capsys.readouterr().out)["verification_warning"]
+    assert "not isolated by a Job Object" in warning and warning.endswith(f"; {integration_evidence.SCHEMA_WARNING}")
+
+
+@pytest.mark.integration
+def test_the_candidate_run_warns_of_a_report_of_another_schema_and_writes_no_record(
+        repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    declare_verifier(repo, report_command(json.dumps({**REPORT, "schema": "atc-verification-report/2"})))
+    base = main_tip(repo)
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert verify(repo, "topic", tip) == 0
+    assert f"WARNING {integration_evidence.SCHEMA_WARNING}" in capsys.readouterr().err
+    assert not integration_evidence.candidate_record_path(repo, "FF", base, tip).exists()
 
 
 def test_no_ff_record_names_the_merge_commit_only(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1130,10 +1154,11 @@ def test_verifier_without_report_integrates_and_writes_no_record(
     "not json",
     json.dumps(REPORT)[:40],
     json.dumps([REPORT]),
-    json.dumps({**REPORT, "schema": "atc-verification-report/4"}),
-    json.dumps({**REPORT, "schema": "atc-verification-report/3", "time_slack": 2.0, "inputs": {"digest": "d"}}),
-    json.dumps({**REPORT, "schema": "atc-verification-report/2"}),
-    json.dumps({**REPORT, "schema": "atc-verification-report/2", "time_slack": True}),
+    json.dumps({key: value for key, value in REPORT.items() if key != "schema"}),
+    json.dumps({**REPORT, "schema": 3}),
+    json.dumps({**REPORT, "inputs": {"digest": "d"}}),
+    json.dumps({key: value for key, value in REPORT.items() if key != "time_slack"}),
+    json.dumps({**REPORT, "time_slack": True}),
     json.dumps({key: value for key, value in REPORT.items() if key != "selection"}),
     json.dumps({**REPORT, "selection": {"full": "yes", "paths": []}}),
     json.dumps({**REPORT, "selection": {"full": True, "paths": [1]}}),
@@ -1141,7 +1166,7 @@ def test_verifier_without_report_integrates_and_writes_no_record(
     json.dumps({**REPORT, "stages": [{"name": "parallel", "marker": "not slow"}]}),
     json.dumps({**REPORT, "dependency_inputs": {"uv.lock": None}}),
     "",
-], ids=["not-json", "truncated", "not-object", "schema", "inputs-shape", "no-slack", "slack-type", "no-selection", "full-type", "paths-type",
+], ids=["not-json", "truncated", "not-object", "no-schema", "schema-type", "inputs-shape", "no-slack", "slack-type", "no-selection", "full-type", "paths-type",
         "selector", "stage-ignore", "input-digest", "empty"])
 def test_invalid_report_integrates_and_writes_no_record(
     repo: Path, capsys: pytest.CaptureFixture[str], text: str,

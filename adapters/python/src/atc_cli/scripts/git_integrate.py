@@ -24,7 +24,7 @@ import task_records
 from git_preflight import GitError, git, git_ok, is_ancestor, merge_preflight, rev
 from integration_candidate import Built, LOG_KEY, RECORDS_ONLY, VERIFIER_FAILURES, build_and_verify, record_candidate
 from integration_evidence import (
-    FAIL, PASS, candidate_tree, evidence_schema, host_platform, reuse_check, reuse_note, write_evidence,
+    EVIDENCE_SCHEMA, FAIL, PASS, candidate_tree, host_platform, reuse_check, reuse_note, write_evidence,
 )
 from integration_slot import IntegrationSlot
 from integration_stop import ERROR, Refused, STOP_AFTER_CANDIDATE, STOP_BEFORE_CANDIDATE, stop
@@ -391,7 +391,7 @@ def _record_run(t: Target, built: Built, main_before: str, reuse: dict | None, r
     if built.report is not None:
         try:
             result["evidence"] = str(write_evidence(repo, {
-                "schema": evidence_schema(built.report),
+                "schema": EVIDENCE_SCHEMA,
                 "candidate_sha": built.candidate_sha,
                 "tree": git_ok(repo, "rev-parse", f"{built.candidate_sha}^{{tree}}"),
                 "clean": True,

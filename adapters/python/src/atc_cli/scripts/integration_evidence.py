@@ -2,7 +2,6 @@
 (shared/conformance/verification-evidence/README.md)."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,13 +16,12 @@ from git_preflight import GitError, git, git_ok
 from integration_target import Target
 
 # Formats: shared/conformance/verification-evidence/README.md
-# Every report schema a record wraps: /2 adds the compared time_slack, /1 is a project on an earlier testkit.
-REPORT_SCHEMAS = ("atc-verification-report/1", "atc-verification-report/2", "atc-verification-report/3")
-# /3 carries the inputs the verifier ran on; only a /3 report is reused.
-INPUT_REPORT_SCHEMA = REPORT_SCHEMAS[-1]
+REPORT_SCHEMA = "atc-verification-report/3"
 EVIDENCE_SCHEMA = "atc-verification-evidence/3"
-# An integration record wrapping a /2 or /1 report is a /2 record, the format the gate of that report's testkit reads.
-EARLIER_EVIDENCE_SCHEMA = "atc-verification-evidence/2"
+REPORT_SCHEMA_UNSUPPORTED = "REPORT_SCHEMA_UNSUPPORTED"
+SCHEMA_WARNING = (f"{REPORT_SCHEMA_UNSUPPORTED}: the verifier's report is not {REPORT_SCHEMA}, so no record is written and "
+                  "every later gate and integration runs the tests; the project's verifier writes that format "
+                  "(shared/conformance/verification-evidence/README.md)")
 EVIDENCE_DIR = ("atc", "verification-evidence")
 EVIDENCE_RETENTION_SECONDS = 14 * 24 * 3600
 CANDIDATE_RECORDS = "verify"  # the subdirectory of EVIDENCE_DIR holding `atc test --candidate` records, which no gate reads
@@ -37,10 +35,10 @@ def _strings(value: object) -> bool:
 
 
 def _valid_report(report: object) -> bool:
-    if not isinstance(report, dict) or report.get("schema") not in REPORT_SCHEMAS:
+    if not isinstance(report, dict) or report.get("schema") != REPORT_SCHEMA:
         return False
     slack = report.get("time_slack")
-    if report["schema"] != REPORT_SCHEMAS[0] and (isinstance(slack, bool) or not isinstance(slack, (int, float))):
+    if isinstance(slack, bool) or not isinstance(slack, (int, float)):
         return False
     selector, selection, stages, inputs = (
         report.get(key) for key in ("selector", "selection", "stages", "dependency_inputs")
@@ -58,8 +56,7 @@ def _valid_report(report: object) -> bool:
         )
         and isinstance(inputs, dict)
         and all(isinstance(key, str) and isinstance(value, str) for key, value in inputs.items())
-        and (report["schema"] != INPUT_REPORT_SCHEMA or report.get("inputs") is None
-             or _valid_inputs(report["inputs"]))
+        and (report.get("inputs") is None or _valid_inputs(report["inputs"]))
     )
 
 
@@ -71,7 +68,7 @@ def _valid_inputs(value: object) -> bool:
 def inputs_match(repo: Path, tree: str, report: dict) -> bool:
     """Whether ``tree``'s input digest, outside the paths the report's run excluded, equals that run's."""
     recorded = report.get("inputs")
-    if report.get("schema") != INPUT_REPORT_SCHEMA or not _valid_inputs(recorded):
+    if not _valid_inputs(recorded):
         return False
     entries = inputs.entries(lambda *args: git(repo, *args).stdout, tree)
     return inputs.digest(entries, recorded["excluded"]) == recorded["digest"]
@@ -89,12 +86,9 @@ def read_report(path: Path) -> tuple[dict | None, str | None]:
         report = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None, "INVALID_REPORT"
+    if isinstance(report, dict) and isinstance(report.get("schema"), str) and report["schema"] != REPORT_SCHEMA:
+        return None, REPORT_SCHEMA_UNSUPPORTED
     return (report, None) if _valid_report(report) else (None, "INVALID_REPORT")
-
-
-def evidence_schema(report: dict) -> str:
-    """The integration record's schema for a valid ``report``: the one the gate of the report's testkit reads."""
-    return EVIDENCE_SCHEMA if report["schema"] == INPUT_REPORT_SCHEMA else EARLIER_EVIDENCE_SCHEMA
 
 
 def _evidence_dir(repo: Path) -> Path:
@@ -135,15 +129,15 @@ def host_platform() -> dict:
     return {"system": sys.platform, "machine": platform.machine()}
 
 
-def _checkout_digests(repo: Path, tree: str, name: str) -> tuple[str, ...]:
-    """The digests a report may hold for ``name`` as a checkout of ``tree`` writes it: without its carriage returns,
-    and of its raw bytes, which an earlier testkit reports; ``absent`` when the tree has none."""
+def _checkout_digest(repo: Path, tree: str, name: str) -> str:
+    """The digest a report holds for ``name`` as a checkout of ``tree`` writes it, without its carriage returns;
+    ``absent`` when the tree has none."""
     done = subprocess.run(["git", "cat-file", "--filters", f"{tree}:{name}"], cwd=repo, capture_output=True,
                           env={key: value for key, value in os.environ.items() if not key.startswith("GIT_")},
                           stdin=subprocess.DEVNULL)
     if done.returncode:
-        return ("absent",)
-    return inputs.text_digest(done.stdout), hashlib.sha256(done.stdout).hexdigest()
+        return "absent"
+    return inputs.text_digest(done.stdout)
 
 
 def _vendored_selector(repo: Path, tree: str) -> str | None:
@@ -232,7 +226,7 @@ def reuse_check(t: Target, verdict: str, expected_main: str) -> tuple[dict | Non
     if record["platform"] != host_platform():
         return None, "PLATFORM_MISMATCH", path
     dependencies = report["dependency_inputs"]
-    if any(digest not in _checkout_digests(t.repo, tree, name) for name, digest in dependencies.items()):
+    if any(digest != _checkout_digest(t.repo, tree, name) for name, digest in dependencies.items()):
         return None, "DEPENDENCY_MISMATCH", path
     vendored = _vendored_selector(t.repo, tree)
     if vendored is not None and report["selector"]["version"] != vendored:

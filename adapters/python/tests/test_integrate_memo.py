@@ -27,7 +27,7 @@ FRESH = {
     ("status", "--porcelain", "--untracked-files=no"),
 }
 # The git processes allowed to bypass `gp.run_git`, all read-only (§ 3.1).
-BYPASS = {"read_blob_bytes": ("cat-file",), "_checkout_digests": ("cat-file",), "project_of": ("rev-parse",),
+BYPASS = {"read_blob_bytes": ("cat-file",), "_checkout_digest": ("cat-file",), "project_of": ("rev-parse",),
           "common_directory": ("rev-parse",)}
 
 

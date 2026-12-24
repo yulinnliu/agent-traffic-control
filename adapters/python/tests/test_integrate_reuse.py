@@ -158,7 +158,7 @@ def tamper(repo: Path, base: str, tip: str, change) -> None:
     (lambda r: r.update(verify_argv=["other"]), "ARGV_MISMATCH"),
     (lambda r: r.update(platform={"system": "other", "machine": "x"}), "PLATFORM_MISMATCH"),
     (lambda r: r["report"]["dependency_inputs"].update({"uv.lock": "0" * 64}), "DEPENDENCY_MISMATCH"),
-    (lambda r: r["report"].update(schema="atc-verification-report/2"), "INPUTS_MISMATCH"),
+    (lambda r: r["report"].update(schema="atc-verification-report/2"), "SCHEMA_MISMATCH"),
     (lambda r: r.update(tree="0" * 40), "TREE_MISMATCH"),
 ])
 def test_a_mismatched_record_runs_the_verifier(repo: Path, counted: tuple[Path, Path],
@@ -176,12 +176,11 @@ def test_a_mismatched_record_runs_the_verifier(repo: Path, counted: tuple[Path, 
 
 
 @pytest.mark.parametrize(("reported", "reused"), [
-    (b"lock 1\n", True), (b"lock 1\r\n", True), (b"lock 2\n", False), (b"lock 1", False)])
-def test_a_dependency_digest_of_either_line_end_is_reused_and_of_other_content_is_not(
+    (b"lock 1\n", True), (b"lock 1\r\n", False), (b"lock 2\n", False), (b"lock 1", False)])
+def test_only_the_dependency_digest_without_carriage_returns_is_reused(
         repo: Path, counted: tuple[Path, Path], capsys: pytest.CaptureFixture[str], reported: bytes,
         reused: bool) -> None:
-    """The checkout writes CRLF here: the report holds the digest without carriage returns, or an earlier testkit's
-    digest of the raw bytes."""
+    """The checkout writes CRLF here, and the one digest a report holds is of the bytes without carriage returns."""
     runs, _failing = counted
     # on main: `git cat-file --filters` takes the attributes from the repository's checkout, not from the candidate tree
     base = commit(repo, ".gitattributes", "uv.lock text eol=crlf\n")
