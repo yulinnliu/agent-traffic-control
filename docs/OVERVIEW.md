@@ -157,7 +157,10 @@ in its own tool environment (`docs/WORKFLOW.md` § Installing a release).
 
 `add` also takes `--skills atc-worktree,hami-writing-for-agents` to install
 opt-in adapters beside the baseline ones, and accepts a checkout you already
-placed at `projects/<name>` when `--url` is omitted. The layout it expects is
+placed at `projects/<name>` when `--url` is omitted. `add` commits the files it
+creates on the project's `main` and records the commit, as `atc sync` does.
+When it stops, nothing is registered; fix what it names and run the same
+command again. The layout it expects is
 in `docs/LAYOUT.md`. `atc` finds the workspace from the nearest
 `workspace.yaml` above the working directory or from the checkout it was
 installed from; `ATC_ROOT` is an optional override, never a requirement.

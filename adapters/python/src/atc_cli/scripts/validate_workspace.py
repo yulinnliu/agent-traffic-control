@@ -716,12 +716,12 @@ def git_toplevel(path: Path) -> bool:
     return result.returncode == 0 and os.path.normcase(os.path.realpath(result.stdout.strip())) == os.path.normcase(os.path.realpath(path))
 
 
-def check_tracked(project_path: Path, label: str, canonical: dict[str, dict], source: Path | None = None) -> None:
+def check_tracked(project_path: Path, label: str, canonical: dict[str, dict], source: Path | None = None,
+                  report: bool = True) -> None:
     """Every file sync writes is committed (GIT_WORKFLOW.md § Governance sync commits).
 
-    A file Git ignores or excludes can never be committed and fails; a file
-    not committed yet, as `atc add` leaves its first sync, is
-    reported."""
+    A file Git ignores or excludes can never be committed and fails; the files
+    not committed yet are reported in one line, unless ``report`` is false."""
     paths = sync_written_paths(project_path, canonical, source)
     if not paths or not git_toplevel(project_path):
         return
@@ -734,8 +734,9 @@ def check_tracked(project_path: Path, label: str, canonical: dict[str, dict], so
 
     for path in untracked("--ignored", "--exclude-standard"):
         fail(f"{label}: {path} is written by sync but Git ignores or excludes it; every file sync writes is committed")
-    for path in untracked("--exclude-standard"):
-        print(f"sync --check: {label}: {path} is written by sync and not committed yet")
+    pending = untracked("--exclude-standard") if report else []
+    if pending:
+        print(f"sync --check: {label}: synced files not committed yet: {len(pending)}, first {pending[0]}")
 
 
 def check_root_atc() -> None:
@@ -811,8 +812,10 @@ def check_user_level_duplicates(canonical: dict[str, dict], home: Path) -> None:
 
 
 def check_projects(canonical: dict[str, dict], project_checkouts: dict[str, Path] | None = None,
-                   root_prefix: str | None = None) -> None:
-    """Local-only: check each configured project's adapters, if it exists."""
+                   root_prefix: str | None = None, names: list[str] | None = None,
+                   map_text: str | None = None) -> None:
+    """Local-only: check each configured project's adapters, if it exists. With ``names``, only those projects'
+    uncommitted synced files are reported; ``map_text`` is read in place of `workspace.yaml`."""
     project_checkouts = project_checkouts or {}
     prefixes: dict[str, str | None] = {"workspace root": root_prefix}
     real_workspace_yaml = ROOT / "workspace.yaml"
@@ -827,8 +830,8 @@ def check_projects(canonical: dict[str, dict], project_checkouts: dict[str, Path
             )
         return
 
-    root_val, safe_projects = load_and_check_workspace_yaml(real_workspace_yaml)
-    selected_tools = load_skill_harnesses(real_workspace_yaml)
+    root_val, safe_projects = load_and_check_workspace_yaml(real_workspace_yaml, map_text)
+    selected_tools = load_skill_harnesses(real_workspace_yaml, map_text)
 
     if root_val is not None:
         configured_root = Path(root_val).expanduser().resolve()
@@ -866,7 +869,7 @@ def check_projects(canonical: dict[str, dict], project_checkouts: dict[str, Path
                 fail(f"{label}.testkit: {problem}")
             check_project_pointer(project_path, label=label, source=source)
             check_atc_dir(project_path, label=label, source=source)
-            check_tracked(project_path, label, synced, source)
+            check_tracked(project_path, label, synced, source, report=not names or name in names)
             check_project_integration_verifier(project_path, label=label)
             check_project_enforcement(project_path, f"{label}.enforcement", name)
             report_state_rules(project_path, f"{label}.enforcement", name, entry)
@@ -934,11 +937,11 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def project_problems(root: Path, names: list[str] | None = None, tree: Path | None = None,
-                     repo: Path | None = None) -> list[str]:
+                     repo: Path | None = None, map_text: str | None = None) -> list[str]:
     """`atc sync --check`: the problems of each registered project on disk and of user-level skill copies;
     with ``names``, only the problems that name one of them or a user-level copy. Delivered content comes from
     ``tree`` (the sync target) and locks are checked against ``repo`` (the content repository); both default
-    to the workspace directory ``root``."""
+    to the workspace directory ``root``. ``map_text`` is the workspace map to check in place of the written one."""
     global ROOT, TREE, CONTENT_REPO
     original = ROOT, TREE, CONTENT_REPO
     FAILURES.clear()
@@ -946,7 +949,8 @@ def project_problems(root: Path, names: list[str] | None = None, tree: Path | No
         ROOT = Path(root).resolve()
         TREE, CONTENT_REPO = tree, repo
         canonical = load_canonical_skills()
-        check_projects(canonical, root_prefix=check_task_records(ROOT, label="workspace root"))
+        check_projects(canonical, root_prefix=check_task_records(ROOT, label="workspace root"), names=names,
+                       map_text=map_text)
         check_user_level_duplicates(canonical, user_home())
         found = [f for f in FAILURES if not names or "user-level" in f or any(name in f for name in names)]
     finally:

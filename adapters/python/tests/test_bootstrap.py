@@ -1,16 +1,66 @@
 from __future__ import annotations
 
+import json
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
-import shutil
-
 import bootstrap
 import sync_project
 import validate_workspace as validator
 from test_tooling import VERIFICATION_SECTION, make_workspace, release_workspace, run_git, user_home, write  # noqa: F401  (user_home: autouse)
+
+
+def identified(repo: Path) -> Path:
+    """``repo`` with a Git identity of its own, which a sync commit needs."""
+    run_git(repo, "config", "user.name", "t")
+    run_git(repo, "config", "user.email", "t@example.invalid")
+    return repo
+
+
+def new_project(project: Path, agents: str = "") -> Path:
+    """A project repository on main as `atc add` needs it: AGENTS.md and its verifier committed."""
+    project.mkdir(parents=True, exist_ok=True)
+    run_git(project, "init", "-q", "-b", "main")
+    write(project / "AGENTS.md", agents or "# AGENTS.md\n\nIntro.\n\n## What this is\n\nA project.\n\n" + VERIFICATION_SECTION)
+    write(project / "scripts/integration-verify.json", '["python", "-c", "pass"]\n')
+    return committed(identified(project), "start")
+
+
+def committed(repo: Path, message: str) -> Path:
+    run_git(repo, "add", "-A")
+    run_git(repo, "commit", "-q", "-m", message)
+    return repo
+
+
+def git_out(repo: Path, *args: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+
+@pytest.fixture
+def released(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A workspace `atc init` wrote, released on main with its map and directories untracked, as a user's are."""
+    root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
+    run_git(root, "rm", "-q", "--cached", "--ignore-unmatch", "workspace.yaml")
+    write(root / ".git/info/exclude", "/workspace.yaml\n/worktrees/\n/state/\n")
+    bootstrap.init(root, "owner/repo", force=True, environ={})
+    release_workspace(root)
+    return root
+
+
+@pytest.fixture
+def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project `atc add --url` clones: a local repository, and a home whose Git configuration has an identity."""
+    home = tmp_path / "git-home"
+    write(home / ".gitconfig", "[user]\n\tname = t\n\temail = t@example.invalid\n")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setattr(bootstrap, "URL", re.compile("."))
+    return new_project(tmp_path / "remote")
 
 
 def test_init_writes_map_and_directories(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -65,19 +115,12 @@ def test_init_without_remote_needs_explicit_source(tmp_path: Path) -> None:
     assert not (root / "workspace.yaml").exists()
 
 
-def test_add_registers_onboards_and_validates(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
-    shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
-    project = root / "projects" / "second"
-    project.mkdir(parents=True)
-    run_git(project, "init", "-q", "-b", "main")
-    run_git(project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start")
-    write(project / "AGENTS.md", "# AGENTS.md\n\nIntro.\n\n## What this is\n\nSecond.\n\n" + VERIFICATION_SECTION)
-    write(project / "scripts/integration-verify.json", '["python", "-c", "pass"]\n')
-    release_workspace(root)
+def test_add_registers_onboards_and_validates(released: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = released
+    project = new_project(root / "projects" / "second")
 
     assert bootstrap.add(root, "second", None, []) == 0
+    assert capsys.readouterr().out.endswith("ADDED second projects/second\n")
 
     data = yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8"))
     assert data["projects"]["second"] == {"repo": "projects/second", "worktrees": "worktrees/second", "state": "state/second-data"}
@@ -89,6 +132,115 @@ def test_add_registers_onboards_and_validates(tmp_path: Path, tmp_path_factory: 
     assert (project / ".atc/governance/INDEX.md").is_file()
     for tool in (".claude", ".agents"):
         assert (project / tool / "skills" / "demo-skill" / "SKILL.md").is_file()
+    assert git_out(project, "status", "--porcelain") == ""
+    [line] = (project / ".git/atc/integrations.jsonl").read_text(encoding="utf-8").splitlines()
+    record = json.loads(line)
+    assert (record["kind"], record["candidate_sha"]) == ("sync", git_out(project, "rev-parse", "HEAD"))
+    assert sync_project.main(["second"], root=root) == 0
+    assert capsys.readouterr().out == "second current\n"
+
+
+@pytest.mark.integration
+def test_add_clones_a_url_and_commits_what_it_renders(released: Path, remote: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 0
+    project = released / "projects" / "cloned"
+    assert git_out(project, "status", "--porcelain") == ""
+    assert git_out(project, "rev-list", "--count", "origin/main..main") == "1"
+    capsys.readouterr()
+    assert sync_project.main(["cloned"], root=released) == 0
+    assert capsys.readouterr().out == "cloned current\n"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["no section", "dirty", "synced and dirty", "not on main", "prefix twice"])
+def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
+        released: Path, remote: Path, case: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Every stop, one that validation finds included, leaves the map as it was (README.md § Installation)."""
+    prefixed = "# AGENTS.md\n\n" + VERIFICATION_SECTION + "\n## Task records\n\n- Task prefix: KT\n"
+    if case == "prefix twice":
+        new_project(released / "projects" / "first", prefixed)
+        assert bootstrap.add(released, "first", None, []) == 0
+        write(remote / "AGENTS.md", prefixed)
+        committed(remote, "prefix")
+    elif case == "no section":
+        write(remote / "AGENTS.md", "# AGENTS.md\n")
+        committed(remote, "no section")
+    project = released / "projects" / "cloned"
+    if case == "synced and dirty":  # its ATC files are committed, so only the stopped sync keeps it out of the map
+        unregistered = (released / "workspace.yaml").read_bytes()
+        assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 0
+        (released / "workspace.yaml").write_bytes(unregistered)
+        (released / "worktrees" / "cloned").rmdir()
+        (released / "state" / "cloned-data").rmdir()
+        write(project / "notes.txt", "mine\n")
+    elif case in ("dirty", "not on main"):
+        run_git(released, "clone", "-q", remote.as_posix(), str(project))
+        if case == "dirty":
+            write(project / "notes.txt", "mine\n")
+        else:
+            run_git(project, "checkout", "-q", "-b", "topic")
+    before = (released / "workspace.yaml").read_bytes()
+    capsys.readouterr()
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 1
+    out, err = capsys.readouterr()
+    token, named = {"no section": ("NOT_ADDED", "STOP VERIFICATION_SECTION_MISSING"),
+                    "dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"),
+                    "synced and dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"), "not on main": ("NOT_ADDED", "STOP NOT_MAIN"),
+                    "prefix twice": ("PROJECT_PROBLEMS", "PROBLEM task prefix KT is declared by")}[case]
+    assert named in out and f"STOP {token}: " in err and "workspace.yaml is unchanged" in err
+    assert "run the same atc add again" in err and "ADDED cloned" not in out
+    assert (released / "workspace.yaml").read_bytes() == before
+    assert not (released / "worktrees" / "cloned").exists() and not (released / "state" / "cloned-data").exists()
+    if case == "not on main":
+        run_git(project, "checkout", "-q", "main")
+    elif case in ("dirty", "synced and dirty"):
+        committed(project, "notes")
+    elif case == "no section":
+        write(project / "AGENTS.md", "# AGENTS.md\n\n" + VERIFICATION_SECTION)
+        committed(project, "section")
+    else:
+        text = (project / "AGENTS.md").read_text(encoding="utf-8")
+        write(project / "AGENTS.md", text.replace("prefix: KT", "prefix: TW"))
+        committed(project, "own prefix")
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 0
+    assert "cloned" in yaml.safe_load((released / "workspace.yaml").read_text(encoding="utf-8"))["projects"]
+    assert (released / "worktrees" / "cloned").is_dir() and (released / "state" / "cloned-data").is_dir()
+
+
+@pytest.mark.integration
+def test_add_names_a_project_whose_text_it_cannot_read(released: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project = new_project(released / "projects" / "latin")
+    (project / "AGENTS.md").write_bytes(b"# AGENTS.md\n\ncaf\xe9\n\n" + VERIFICATION_SECTION.encode())
+    committed(project, "latin-1")
+    before = (released / "workspace.yaml").read_bytes()
+    assert bootstrap.add(released, "latin", None, []) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ERROR SYNC latin: ") and "must be UTF-8 text" in err
+    assert (released / "workspace.yaml").read_bytes() == before
+
+
+@pytest.mark.integration
+def test_add_keeps_a_checkout_of_another_origin_out_of_the_url(released: Path, remote: Path, tmp_path: Path,
+                                                               capsys: pytest.CaptureFixture[str]) -> None:
+    other = new_project(tmp_path / "other")
+    run_git(released, "clone", "-q", other.as_posix(), str(released / "projects" / "cloned"))
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 1
+    assert "STOP PROJECT_EXISTS: " in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_an_uncommitted_project_is_reported_in_one_line_and_never_by_the_add_of_another(
+        released: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    first = new_project(released / "projects" / "first")
+    assert bootstrap.add(released, "first", None, []) == 0
+    run_git(first, "rm", "-q", "-r", "--cached", ".atc", "CLAUDE.md")
+    capsys.readouterr()
+    sync_project.main(["first", "--check"], root=released)
+    notes = [line for line in capsys.readouterr().out.splitlines() if "not committed yet" in line]
+    assert len(notes) == 1 and notes[0].startswith("sync --check: projects.first: synced files not committed yet: ")
+    new_project(released / "projects" / "second")
+    assert bootstrap.add(released, "second", None, []) == 0
+    assert "projects.first" not in capsys.readouterr().out
 
 
 def test_add_rejects_non_repository_and_bad_names(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
@@ -115,37 +267,39 @@ def test_add_refuses_the_reserved_root_name_before_writing(tmp_path: Path, tmp_p
     assert (root / "workspace.yaml").read_text(encoding="utf-8") == before
 
 
-def test_add_installs_requested_opt_in_adapter(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
-    shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
-    write(root / "shared/skills/optional-skill/SKILL.md", "---\nname: optional-skill\ndescription: test skill\n---\n\n# Optional\n")
-    sync_project.apply_plan(sync_project.root_adapter_plan(root), "sync")
-    adapter = (root / ".claude/skills/optional-skill/SKILL.md").read_text(encoding="utf-8")
-    project = root / "projects" / "third"
-    project.mkdir(parents=True)
-    run_git(project, "init", "-q", "-b", "main")
-    run_git(project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start")
-    write(project / "AGENTS.md", "# AGENTS.md\n\n## What this is\n\nThird.\n\n" + VERIFICATION_SECTION)
-    write(project / "scripts/integration-verify.json", '["python", "-c", "pass"]\n')
-    release_workspace(root)
-
-    assert bootstrap.add(root, "third", None, ["optional-skill"]) == 0
-    assert (project / ".claude/skills/optional-skill/SKILL.md").read_text(encoding="utf-8") == adapter
-    with pytest.raises(SystemExit):
-        bootstrap.install_opt_in(root, project, ["no-such-skill"])
+@pytest.fixture
+def opt_in(released: Path) -> Path:
+    """The released workspace with an opt-in skill and its supporting file."""
+    write(released / "shared/skills/optional-skill/SKILL.md", "---\nname: optional-skill\ndescription: test skill\n---\n\n# Optional\n")
+    write(released / "shared/skills/optional-skill/references/guide.md", "# Guide\n")
+    sync_project.apply_plan(sync_project.root_adapter_plan(released), "sync")
+    release_workspace(released, "v0.0.2")
+    return released
 
 
-def test_opt_in_install_carries_supporting_files_and_leaves_an_unowned_directory(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, project = make_workspace(tmp_path, tmp_path_factory)
-    write(root / "shared/skills/optional-skill/SKILL.md", "---\nname: optional-skill\ndescription: test skill\n---\n\n# Optional\n")
-    write(root / "shared/skills/optional-skill/references/guide.md", "# Guide\n")
+@pytest.mark.integration
+def test_add_commits_a_requested_opt_in_skill_and_its_supporting_files(opt_in: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project = new_project(opt_in / "projects" / "third")
+    before = (opt_in / "workspace.yaml").read_bytes()
+    assert bootstrap.add(opt_in, "third", None, ["no-such-skill"]) == 2
+    assert capsys.readouterr().err.startswith("ERROR SKILL_UNKNOWN no-such-skill")
+    assert (opt_in / "workspace.yaml").read_bytes() == before and not (project / ".atc").exists()
+    assert bootstrap.add(opt_in, "third", None, ["optional-skill"]) == 0
+    skill = ".claude/skills/optional-skill"
+    assert (project / skill / "SKILL.md").read_text(encoding="utf-8") == (opt_in / skill / "SKILL.md").read_text(encoding="utf-8")
+    assert (project / skill / "references/guide.md").read_text(encoding="utf-8") == "# Guide\n"
+    assert git_out(project, "status", "--porcelain") == ""
+
+
+@pytest.mark.integration
+def test_an_unowned_opt_in_directory_stops_add_and_stays(opt_in: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project = new_project(opt_in / "projects" / "third")
     write(project / ".agents/skills/optional-skill/notes/mine.md", "mine\n")
-    with pytest.raises(SystemExit):
-        bootstrap.install_opt_in(root, project, ["optional-skill"])
-    assert (project / ".claude/skills/optional-skill/references/guide.md").read_text(encoding="utf-8") == "# Guide\n"
-    assert (project / ".agents/skills/optional-skill/notes/mine.md").is_file()
-    assert not (project / ".agents/skills/optional-skill/SKILL.md").exists()
+    committed(project, "mine")
+    assert bootstrap.add(opt_in, "third", None, ["optional-skill"]) == 1
+    out, err = capsys.readouterr()
+    assert "! .agents/skills/optional-skill/SKILL.md" in out and "STOP NOT_ADDED: " in err
+    assert git_out(project, "status", "--porcelain") == "" and not (project / ".atc").exists()
 
 
 def _registered(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, skill_harness: bool = False) -> tuple[Path, Path]:

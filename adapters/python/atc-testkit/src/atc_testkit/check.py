@@ -177,7 +177,8 @@ def repository_problems(root: Path, *, installed: bool = False, hooks: bool = Fa
             directory = Path(result.stdout.strip())
             active = (directory if directory.is_absolute() else root / directory) / 'pre-push'
             if result.returncode or not active.is_file() or active.read_text(encoding='utf-8') != hook_text:
-                problems.append('installed pre-push hook is missing or differs; run clone setup')
+                problems.append('installed pre-push hook is missing or differs; in this clone run: git config '
+                                f"core.hooksPath {Path(config['hook']).parent.as_posix()}")
     except (OSError, ValueError, KeyError, TypeError, SyntaxError, yaml.YAMLError,
             zipfile.BadZipFile, importlib.metadata.PackageNotFoundError) as error:
         problems.append(f'testkit contract unavailable: {type(error).__name__}: {error}')

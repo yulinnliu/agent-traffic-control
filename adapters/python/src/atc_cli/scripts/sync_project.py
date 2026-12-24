@@ -15,8 +15,7 @@ harness directory the project no longer selects, commits what it writes on each 
 records the commit in `integrations.jsonl`; `--check` writes nothing and also validates the projects. The
 workspace directory's own copies are checked by `workspace_adapter_plan`. `atc-maintain sync --root`
 (`root_main`) renders the adapters of the checkout it runs in and commits nothing. The rules:
-GIT_WORKFLOW.md "Governance sync commits". `apply()` creates a new project's missing files from the same
-target, updates nothing and commits nothing (`atc add`).
+GIT_WORKFLOW.md "Governance sync commits". `atc add` runs the same commit for a project it then registers.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -224,11 +223,11 @@ def checkout_target(root: Path) -> Target:
 
 
 def build_plan(project_path: Path, root: Path = ROOT, target: Target | None = None,
-               tool_dirs: tuple[str, ...] = validator.TOOL_DIRS) -> list[PlanItem]:
+               tool_dirs: tuple[str, ...] = validator.TOOL_DIRS, adopt: Collection[str] = ()) -> list[PlanItem]:
     """Every file sync writes, in its write order: `.atc/` bootloader and governance, the pointer line,
     `CLAUDE.md`, the adapters in each of ``tool_dirs`` (the project's `skill_harnesses`), the prunes, then the
     lock. Rendered from ``target`` (the checkout ``root`` by default); the source name and the lock's
-    history check come from ``root``."""
+    history check come from ``root``. An opt-in skill named in ``adopt`` counts as adopted."""
     target = target or checkout_target(root)
     tree = target.tree
     found = target.delivery()
@@ -236,18 +235,11 @@ def build_plan(project_path: Path, root: Path = ROOT, target: Target | None = No
     atc_collision = any(item.action == "collision" for item in plan)
     plan.append(pointer_plan(project_path, validator.pointer_line(tree)))
     plan.extend(create_only_plan(project_path, tree, found))
-    import testkit_contract
-    testkit_record = testkit_contract.record(project_path)
-    if testkit_record is not None:
-        problems = testkit_contract.problems(project_path)
-        plan.append(PlanItem('collision' if problems else 'skip',
-                             testkit_record,
-                             '; '.join(problems) if problems else 'testkit contract current; project configuration preserved'))
 
     canonical = canonical_skills(tree)
     for skill, metadata in canonical.items():
         # An opt-in skill managed in one selected directory is adopted, so every selected directory gets it.
-        adopted = metadata.get("adoption") == "baseline" or any(
+        adopted = metadata.get("adoption") == "baseline" or skill in adopt or any(
             managed_adapter(project_path / tool_dir / "skills" / skill / "SKILL.md", skill) for tool_dir in tool_dirs)
         for tool_dir in tool_dirs:
             adapter = project_path / tool_dir / "skills" / skill / "SKILL.md"
@@ -446,7 +438,7 @@ def apply_plan(plan: list[PlanItem], mode: str) -> None:
             if mode == "sync":
                 shutil.rmtree(item.path)
             continue
-        if item.action == "create" and mode in ("apply", "sync"):
+        if item.action == "create" and mode == "sync":
             if item.content is None:
                 item.path.mkdir(parents=True, exist_ok=True)
                 if not any(item.path.iterdir()):
@@ -488,6 +480,9 @@ STOP_HINTS = {
     "CONTENT_CACHE_MISSING": "run atc sync, which fetches the content cache",
     "GOVERNANCE_CHECKOUT_UNSET": "add governance_checkout: . to workspace.yaml",
     "GIT_FAILED": "check the project's Git state",
+    "GIT_IDENTITY_MISSING": 'git config --global user.name "<name>" and git config --global user.email "<email>", '
+                            "then run it again",
+    "TESTKIT_CONTRACT_FAILED": "fix them in the project and commit (docs/TESTKIT.md § Adoption), then run it again",
 }
 COLLISION_HINT = "the file is not ATC-managed; move it aside or ask the Owner, then sync again"
 SIGNS = {"create": "+", "update": "~", "prune": "-", "collision": "!", "skip": "="}
@@ -543,9 +538,10 @@ class SyncStop(Exception):
         self.detail = detail
 
 
-def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+def _git(repo: Path, *args: str, check: bool = True, data: str | None = None) -> subprocess.CompletedProcess:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, encoding="utf-8", env=env)
+    result = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, text=True, encoding="utf-8",
+                            env=env)
     if check and result.returncode:
         raise SyncStop("GIT_FAILED", f"git {' '.join(args)}: {(result.stderr or result.stdout).strip()}")
     return result
@@ -712,6 +708,38 @@ def sync_label(revision: str, tags: tuple[str | None, str | None]) -> str:
     return f"{revision[:7]} (after {after})" if after else revision[:7]
 
 
+def take_back(project_path: Path, plan: list[PlanItem]) -> bool:
+    """Undo what sync wrote for ``plan`` in a checkout that was clean before it, also when a commit hook rewrote
+    those files: the paths `HEAD` holds return to it, the others are deleted with the directories they leave
+    empty. False, with no file deleted, when Git cannot restore them."""
+    def relative(item: PlanItem) -> str:
+        return os.path.relpath(item.path, project_path).replace(os.sep, "/")
+
+    head = [path for path in _git(project_path, "ls-tree", "-r", "-z", "--name-only", "HEAD", check=False).stdout.split("\0")
+            if path]
+    written = {relative(item) for item in plan if item.action in ("create", "update")}
+    pruned = tuple(relative(item) + "/" for item in plan if item.action == "prune")
+    known = [path for path in head if path in written or path.startswith(pruned)]
+    new = sorted({relative(item) for item in plan if item.action == "create"} - set(head))
+    restored = True
+    for command, paths in ((("rm", "-q", "-f", "--cached", "--ignore-unmatch"), new),
+                           (("restore", "--source=HEAD", "--staged", "--worktree"), known)):
+        if paths:
+            done = _git(project_path, *command, "--pathspec-from-file=-", "--pathspec-file-nul", check=False,
+                        data="\0".join(paths))
+            restored = restored and done.returncode == 0
+    if not restored:
+        return False
+    for path in new:
+        target = project_path / path
+        target.unlink(missing_ok=True)
+        for directory in target.parents:
+            if directory == project_path or not directory.is_dir() or any(directory.iterdir()):
+                break
+            directory.rmdir()
+    return True
+
+
 def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision: str,
                 tags: tuple[str | None, str | None] = (None, None)) -> str | None:
     """Commit the files sync just wrote and record the commit; None when nothing tracked changed."""
@@ -723,9 +751,13 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
     if stray:
         raise SyncStop("UNMANAGED_CHANGE", "changed outside the synced files, left uncommitted: " + ", ".join(stray))
     before = _git(project_path, "rev-parse", "HEAD").stdout.strip()
-    _git(project_path, "add", "-A")
-    _git(project_path, "commit", "-q", "-m", f"chore(governance): sync from {source} {sync_label(revision, tags)}",
-         "-m", f"Rendered by `atc sync` from {source} at {revision}.")
+    try:
+        _git(project_path, "add", "-A")
+        _git(project_path, "commit", "-q", "-m", f"chore(governance): sync from {source} {sync_label(revision, tags)}",
+             "-m", f"Rendered by `atc sync` from {source} at {revision}.")
+    except SyncStop as stop:
+        left = "were taken back" if take_back(project_path, plan) else "are left in the checkout"
+        raise SyncStop(stop.code, f"{stop.detail}; the rendered files {left}") from None
     sha = _git(project_path, "rev-parse", "HEAD").stdout.strip()
     common = Path(_git(project_path, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     record_file = common / "atc" / "integrations.jsonl"
@@ -750,7 +782,12 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
 
 def sync_and_commit(project_path: Path, plan: list[PlanItem], source: str, revision: str,
                     tags: tuple[str | None, str | None] = (None, None)) -> str | None:
-    """Write the plan into the project's main checkout and commit it, holding the project's Integration Slot."""
+    """Write the plan into the project's main checkout and commit it, holding the project's Integration Slot.
+    Without a Git identity to commit with, nothing is written."""
+    if any(item.action in ("create", "update", "prune") for item in plan):
+        for identity in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT"):
+            if _git(project_path, "var", identity, check=False).returncode:
+                raise SyncStop("GIT_IDENTITY_MISSING", "Git has no user name and email to commit with")
     check_project_checkout(project_path)
     slot = IntegrationSlot(project_path)
     if not slot.acquire(blocking=False):
@@ -765,13 +802,16 @@ def sync_and_commit(project_path: Path, plan: list[PlanItem], source: str, revis
 
 def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: bool = False,
         verbose: bool = False, target: Target | None = None,
-        tools: dict[str, tuple[str, ...]] | None = None, render_root: bool = False) -> int:
+        tools: dict[str, tuple[str, ...]] | None = None, render_root: bool = False,
+        adopt: Collection[str] = ()) -> int:
     """``commit`` makes a sync commit on each project's main (GIT_WORKFLOW.md "Governance sync commits").
     Projects are rendered from ``target``, the checkout ``root`` as it stands by default, into the harness
-    directories ``tools`` names for them (`skill_harnesses`; every one for a project it does not name). The
-    checkout's own adapters are reported only when they would change; ``render_root`` writes them."""
+    directories ``tools`` names for them (`skill_harnesses`; every one for a project it does not name), the
+    opt-in skills ``adopt`` names included. The checkout's own adapters are reported only when they would
+    change; ``render_root`` writes them."""
+    import testkit_contract
     tools = tools or {}
-    has_collision = has_pending = has_updates = has_stop = False
+    has_collision = has_pending = has_stop = False
     if target is None:  # source mode: the checkout's own copies from its own tree
         target, checkout = checkout_target(root), True
         root_plan = root_adapter_plan(root)
@@ -818,7 +858,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
                 EVENTS.append({"project": name, "path": str(project_path), "mode": mode, "summary": "ahead",
                                "items": []})
             continue
-        plan = build_plan(project_path, root, target, tools.get(name, validator.TOOL_DIRS))
+        plan = build_plan(project_path, root, target, tools.get(name, validator.TOOL_DIRS), adopt)
         gate = verification_gate(project_path, target.tree)
         ignored = ignored_outputs(project_path, plan)
         stops = []
@@ -826,6 +866,9 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             stops.append(("VERIFICATION_SECTION_MISSING", gate))
         if ignored:
             stops.append(("IGNORED_OUTPUT", f"Git ignores or excludes: {', '.join(ignored)}"))
+        contract = testkit_contract.problems(project_path)
+        if contract:
+            stops.append(("TESTKIT_CONTRACT_FAILED", "; ".join(contract)))
         project_collision = any(item.action == "collision" for item in plan)
         if stops:
             report_plan(name, project_path, plan, mode, verbose, stops=stops)
@@ -833,7 +876,6 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             continue
         has_collision |= project_collision
         has_pending |= any(item.action in ("create", "update", "prune") for item in plan)
-        has_updates |= any(item.action == "update" for item in plan)
         sha = None
         if commit and not project_collision:
             try:
@@ -851,8 +893,6 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         print("STOP DRIFT: the files above would change", file=sys.stderr)
         print(f"hint: atc sync{''.join(' ' + name for name, _ in targets) if len(targets) == 1 else ''}",
               file=sys.stderr)
-        return cli_conventions.STOP
-    if mode == "apply" and has_updates:
         return cli_conventions.STOP
     return cli_conventions.OK
 
@@ -996,24 +1036,6 @@ def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
     except ValueError as exc:
         print(f"ERROR SYNC {exc}", file=sys.stderr)
         print("hint: fix workspace.yaml or the canonical skills it names", file=sys.stderr)
-        return cli_conventions.ERROR
-
-
-def apply(name: str, root: Path = ROOT, target: Target | None = None) -> int:
-    """Create the missing owned files of the registered project ``name`` from ``target`` (the sync target,
-    resolved when None); update nothing, commit nothing."""
-    try:
-        projects = load_projects(root)
-        if name not in projects:
-            print(f"ERROR PROJECT_UNKNOWN '{name}' is not registered in workspace.yaml", file=sys.stderr)
-            return cli_conventions.ERROR
-        targets = [(name, (root / projects[name]["repo"]).resolve())]
-        tools = validator.load_skill_harnesses(root / "workspace.yaml")
-        if target is not None:
-            return run("apply", targets, root, target=target, tools=tools)
-        return run_at_target("apply", targets, root, tools=tools)
-    except ValueError as exc:
-        print(f"ERROR SYNC {exc}", file=sys.stderr)
         return cli_conventions.ERROR
 
 

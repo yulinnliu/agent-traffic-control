@@ -3,17 +3,16 @@
 
 `init` writes `workspace.yaml` with this checkout as `workspace_root`, creates `projects/`, `worktrees/` and
 `state/`, and prints how to put the `atc` command on PATH. `add` registers one project: clones `--url` into
-`projects/NAME` or expects a checkout there, appends the entry to `workspace.yaml`, creates its worktree and
-state directories, installs the requested opt-in skills into the harness directories its `skill_harnesses`
-selects, runs sync's apply step and validates. `remove` drops a project's entry and its `skill_harnesses`
-setting and an empty `worktrees/NAME/`, and deletes nothing else. Project-owned files are never rewritten.
+`projects/NAME`, or takes the checkout there, commits what sync renders with the requested opt-in skills on its
+`main` (`sync_project.run`), validates it, appends the entry to `workspace.yaml` and creates its worktree and
+state directories. Every stop leaves the map as it was, and the same command continues. `remove` drops a
+project's entry and its `skill_harnesses` setting and an empty `worktrees/NAME/`, and deletes nothing else.
+Project-owned files are never rewritten.
 """
 
 from __future__ import annotations
 
 import argparse
-import contextlib
-import io
 import os
 import re
 import shutil
@@ -141,10 +140,9 @@ def hook_refusal(root: Path, text: str) -> cli_conventions.Refusal | None:
                                    "workspace.yaml is unchanged")
 
 
-def register(root: Path, name: str, text: str | None = None) -> dict:
-    """Write the map with ``name`` registered; ``text`` is the map `registration` returned, when the caller has it."""
-    entry, composed = registration(root, name)
-    text = composed if text is None else text
+def register(root: Path, name: str) -> dict:
+    """Write the map, as it stands now, with ``name`` registered."""
+    entry, text = registration(root, name)
     if text is not None:
         path = root / "workspace.yaml"
         path.write_text(text, encoding="utf-8", newline="\n")
@@ -152,23 +150,12 @@ def register(root: Path, name: str, text: str | None = None) -> dict:
     return entry
 
 
-def install_opt_in(root: Path, project: Path, skills: list[str],
-                   tool_dirs: tuple[str, ...] = validate_workspace.TOOL_DIRS) -> None:
-    """Render the opt-in ``skills`` from the canonical skills of the tree ``root`` (the sync target's)."""
-    for skill in skills:
-        if not (validate_workspace.skills_dir(root) / skill / "SKILL.md").is_file():
-            raise SystemExit(_error("SKILL_UNKNOWN", skill, "name a skill under shared/skills/"))
-        for tool_dir in tool_dirs:
-            target = project / tool_dir / "skills" / skill / "SKILL.md"
-            if target.exists():
-                continue
-            if sync_project.holds_files(target.parent):
-                raise SystemExit(_stop("COLLISION", f"{target.relative_to(project).as_posix()}: "
-                                                    f"{sync_project.UNOWNED_DIRECTORY}",
-                                       "move the directory aside, then run it again"))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(sync_project.validator.render_adapter(root, skill, tool_dir), encoding="utf-8", newline="\n")
-            sync_project.apply_plan(sync_project.supporting_plan(root, skill, target.parent), "sync")
+def _origin(project: Path) -> str | None:
+    """The URL of the checkout's `origin`, as its configuration writes it."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
+    found = subprocess.run(["git", "-C", str(project), "config", "--get", "remote.origin.url"], capture_output=True,
+                           text=True, encoding="utf-8", env=env)
+    return found.stdout.strip() if found.returncode == 0 else None
 
 
 def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool = False) -> int:
@@ -186,11 +173,12 @@ def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool
         return _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
     project = root / "projects" / name
     if url:
-        if project.exists():
+        if not project.exists():
+            cloned = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
+            if cloned.returncode != 0:
+                return _error("CLONE_FAILED", f"git clone {url}: {cloned.stderr.strip()}", "check the URL and access")
+        elif not (project / ".git").exists() or _origin(project) != url:
             return _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
-        cloned = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
-        if cloned.returncode != 0:
-            return _error("CLONE_FAILED", f"git clone {url}: {cloned.stderr.strip()}", "check the URL and access")
     if not (project / ".git").exists():
         return _stop("PROJECT_NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
                      "clone it there, or pass --url")
@@ -199,32 +187,36 @@ def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool
         refusal = hook_refusal(root, text)
         if refusal is not None:
             return cli_conventions.refuse(refusal)
-    entry = register(root, name, text)
-    for key in ("worktrees", "state"):
-        (root / entry[key]).mkdir(parents=True, exist_ok=True)
     try:
         with sync_project.exported_target(root, None) as target:
-            return _add_files(root, name, project, skills, target, verbose)
+            return _add_from(root, name, project, skills, target, text, verbose)
     except sync_project.SyncStop as stop:
         return _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
+    except ValueError as exc:
+        return _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
+                      "and the canonical skills valid; workspace.yaml is unchanged; then run the same atc add again")
 
 
-def _add_files(root: Path, name: str, project: Path, skills: list[str], target, verbose: bool) -> int:
-    """The opt-in skills, sync's apply step and the checks of `atc add`, all from the sync ``target``'s tree."""
-    install_opt_in(target.tree, project, skills,
-                   validate_workspace.load_skill_harnesses(root / "workspace.yaml").get(name, validate_workspace.TOOL_DIRS))
-    buffer = io.StringIO()
-    with contextlib.redirect_stdout(buffer):
-        applied = sync_project.apply(name, root=root, target=target)
-    if verbose or applied:
-        sys.stdout.write(buffer.getvalue())
-    if applied:
-        return applied
-    problems = validate_workspace.project_problems(root, [name], target.tree, target.repo)
+def _add_from(root: Path, name: str, project: Path, skills: list[str], target, text: str | None, verbose: bool) -> int:
+    """Commit and validate ``project`` from the sync ``target``, then register it; ``text`` is the map with it,
+    None when it is registered already."""
+    for skill in skills:
+        if not (validate_workspace.skills_dir(target.tree) / skill / "SKILL.md").is_file():
+            return _error("SKILL_UNKNOWN", skill, "name a skill under shared/skills/")
+    unchanged = f"workspace.yaml is unchanged and projects/{name} is kept"
+    again = (f"fix what the lines above name; commit and git push any change you make in projects/{name}, then run the "
+             "same atc add again")
+    tools = validate_workspace.load_skill_harnesses(root / "workspace.yaml", text)
+    if sync_project.run("sync", [(name, project)], root, commit=True, verbose=verbose, target=target, tools=tools,
+                        adopt=skills):
+        return _stop("NOT_ADDED", f"{name}: sync stopped; {unchanged}", again)
+    problems = validate_workspace.project_problems(root, [name], target.tree, target.repo, map_text=text)
     if problems:
         print(*(f"PROBLEM {p}" for p in problems), sep="\n")
-        return _stop("PROJECT_PROBLEMS", f"{len(problems)} found in {name}",
-                     "each PROBLEM line names the file and the fix")
+        return _stop("PROJECT_PROBLEMS", f"{len(problems)} found in {name}; {unchanged}", again)
+    entry = register(root, name)
+    for key in ("worktrees", "state"):
+        (root / entry[key]).mkdir(parents=True, exist_ok=True)
     print(f"ADDED {name} projects/{name}")
     return cli_conventions.OK
 
@@ -313,9 +305,10 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         return parser
     if command == "add":
         parser = argparse.ArgumentParser(prog="atc add", allow_abbrev=False, **cli_conventions.form(
-            "Register one project, create the files ATC owns in it and validate the result.",
-            exit="0 registered and its files created; 1 STOP from sync or validation; 2 ERROR (invalid name or URL, "
-                 "a failed clone)", see=see))
+            "Clone or take one project, commit the files ATC owns on its main, validate it and register it.",
+            exit="0 registered and its files committed; 1 STOP from sync or validation, nothing registered (run the "
+                 "same command again); 2 ERROR (invalid name or URL, an unknown skill, a failed clone, a file sync "
+                 "cannot read)", see=see))
         parser.add_argument("name", metavar="NAME", help="the project's name in workspace.yaml and under projects/")
         parser.add_argument("--url", metavar="URL", help="git URL to clone into projects/NAME")
         parser.add_argument("--skills", default="", metavar="NAME,...", help="comma-separated opt-in skills to install")

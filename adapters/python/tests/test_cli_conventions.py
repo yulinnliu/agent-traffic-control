@@ -122,11 +122,11 @@ def test_bootstrap_init_exits_2_on_an_invalid_governance_source_and_writes_nothi
     assert bootstrap.init(tmp_path, "owner-1/repo.name_2", force=False, environ={}) == 0
 
 
-def test_sync_apply_names_an_unknown_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_sync_names_an_unknown_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     import sync_project
     (tmp_path / "workspace.yaml").write_text(f"version: 1\nworkspace_root: {tmp_path.as_posix()}\nprojects: {{}}\n",
                                              encoding="utf-8")
-    assert sync_project.apply("absent", root=tmp_path) == 2
+    assert sync_project.main(["absent"], root=tmp_path) == 2
     assert capsys.readouterr().err.startswith("ERROR PROJECT_UNKNOWN ")
 
 

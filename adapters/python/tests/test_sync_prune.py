@@ -161,7 +161,7 @@ def test_a_project_without_agents_md_gets_a_minimal_one(tmp_path: Path, tmp_path
     (project / "AGENTS.md").unlink()
     item = next(i for i in sync_project.build_plan(project, root) if i.path == project / "AGENTS.md")
     assert item.action == "create"
-    sync_project.apply_plan([item], "apply")
+    sync_project.apply_plan([item], "sync")
     text = (project / "AGENTS.md").read_text(encoding="utf-8")
     assert text.splitlines() == ["# AGENTS.md", "", validator.pointer_line(root), "",
                                  "This project's own rules go in this file, below the line above."]
@@ -253,10 +253,12 @@ def test_bootstrap_add_installs_opt_in_skills_in_the_selected_tool_dirs_only(tmp
     project = root / "projects" / "third"
     project.mkdir(parents=True)
     run_git(project, "init", "-q", "-b", "main")
-    run_git(project, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m",
-            "start")
+    run_git(project, "config", "user.name", "t")
+    run_git(project, "config", "user.email", "t@example.invalid")
     write(project / "AGENTS.md", "# AGENTS.md\n\n## What this is\n\nThird.\n\n" + VERIFICATION_SECTION)
     write(project / "scripts/integration-verify.json", '["python", "-c", "pass"]\n')
+    run_git(project, "add", "-A")
+    run_git(project, "commit", "-q", "-m", "start")
     release_workspace(root)
     assert bootstrap.add(root, "third", None, ["optional-skill"]) == 0
     assert (project / ".agents/skills/optional-skill/SKILL.md").is_file()

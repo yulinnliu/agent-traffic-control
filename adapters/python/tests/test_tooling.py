@@ -242,7 +242,7 @@ def test_missing_claude_entrypoint_is_created_from_workspace_root(tmp_path: Path
     root, project = make_workspace(tmp_path, tmp_path_factory)
     plan = sync_project.build_plan(project, root)
     assert claude_item(plan, project).action == "create"
-    sync_project.apply_plan(plan, "apply")
+    sync_project.apply_plan(plan, "sync")
     assert (project / "CLAUDE.md").read_text(encoding="utf-8") == (root / "CLAUDE.md").read_text(encoding="utf-8")
 
 
@@ -689,6 +689,8 @@ def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_fac
         "projects.absent.repo", "projects.absent.worktrees", "projects.absent.state",
         "pretooluse entries",
     ]
+    status = {check.name: check.status for check in doctor.diagnose(root, {})}
+    assert (status["projects.demo.testkit"], status["projects.demo.integration"]) == ("ERROR", "READY")
 
 
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:

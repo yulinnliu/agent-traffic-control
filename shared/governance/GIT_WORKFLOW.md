@@ -590,8 +590,8 @@ the lock. Add the section and the file in the project first, then sync.
 
 ## Governance sync commits
 
-`atc sync <project>` and `atc sync` commit what they render on each
-project's `main` and append the commit to
+`atc sync <project>`, `atc sync` and `atc add` commit what they render on
+each project's `main` and append the commit to
 `<git common dir>/atc/integrations.jsonl` with `kind: sync`. Such a commit
 bypasses `## Integrate`: it needs no review and no `integrate_main` authority
 of its own, because the ATC revision it names determines its content and
@@ -609,11 +609,13 @@ items instead. Per project
 it takes the Integration Slot and writes nothing when the checkout is not on
 `main`, has uncommitted or untracked changes, or does not contain
 `origin/main`. A changed path outside the files sync owns stops the project
-with the change left uncommitted; a failed `git commit`, such as a hook
-refusal, stops it with the rendered files written and staged. Either way the
-next sync stops as dirty until the Owner resolves the checkout. Every file
-sync writes is committed: a project that ignores or excludes one stops before
-anything is written, and `atc sync --check` reports it.
+with the change left uncommitted, and the next sync stops as dirty until the
+Owner resolves the checkout. Without a Git identity sync writes nothing. A
+failed `git add` or `git commit`, such as a hook refusal, stops it with the
+rendered files taken back, so the checkout is as it was; when Git cannot take
+them back, the stop says so. Every file sync writes is committed: a project
+that ignores or excludes one stops before anything is written, and
+`atc sync --check` reports it.
 `atc push` accepts a sync commit by its `sync` line in the integration ledger.
 
 A change sync does not render, such as a project file that cites a renamed

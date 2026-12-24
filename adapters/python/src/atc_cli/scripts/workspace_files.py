@@ -53,11 +53,12 @@ def skill_harnesses_problems(value: object, projects: object) -> list[str]:
     return problems
 
 
-def load_skill_harnesses(path: Path) -> dict[str, tuple[str, ...]]:
-    """{project: tool directories} for every project ``skill_harnesses`` in ``path`` names; an unlisted project
-    gets every tool directory. Shape problems are load_and_check_workspace_yaml's to report."""
+def load_skill_harnesses(path: Path, text: str | None = None) -> dict[str, tuple[str, ...]]:
+    """{project: tool directories} for every project ``skill_harnesses`` in ``path`` names, or in ``text``, the
+    map's content before it is written there; an unlisted project gets every tool directory. Shape problems are
+    load_and_check_workspace_yaml's to report."""
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text) or {}
     except (OSError, yaml.YAMLError):
         return {}
     value = doc.get(SKILL_HARNESSES) if isinstance(doc, dict) else None
@@ -114,20 +115,21 @@ def looks_absolute(path_str: str) -> bool:
     )
 
 
-def load_and_check_workspace_yaml(path: Path) -> tuple[str | None, dict[str, dict]]:
+def load_and_check_workspace_yaml(path: Path, text: str | None = None) -> tuple[str | None, dict[str, dict]]:
     """Parse and shape-check a workspace.yaml-style file (used for both
-    workspace.yaml.example and the real local workspace.yaml).
+    workspace.yaml.example and the real local workspace.yaml), or ``text``,
+    its content before it is written to ``path``.
 
     Never raises — every shape problem is recorded via fail(), and a
     malformed project entry is simply dropped rather than returned. Returns
     (workspace_root value or None, {name: entry} for every project entry
     that passed all shape checks).
     """
-    if not path.exists():
+    if text is None and not path.exists():
         fail(f"{path}: missing")
         return None, {}
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text) or {}
     except yaml.YAMLError as e:
         fail(f"{path}: not valid YAML ({e})")
         return None, {}

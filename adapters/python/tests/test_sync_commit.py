@@ -410,6 +410,127 @@ def test_change_outside_the_synced_files_is_left_uncommitted(
     assert records(project) == []
 
 
+def refusing_hook(project: Path, body: str = "") -> Path:
+    hook = project / ".git/hooks/pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n{body}\necho refused >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    return hook
+
+
+def outdated_project(project: Path) -> None:
+    """The demo project with a file sync creates, one it updates and one it prunes."""
+    from test_tooling import managed_adapter
+    write(project / ".claude/skills/demo-skill/SKILL.md", managed_adapter("demo-skill"))
+    write(project / ".agents/skills/old-skill/SKILL.md", managed_adapter("old-skill"))
+    run_git(project, "add", "-A")
+    run_git(project, *COMMIT, "outdated")
+
+
+def test_without_a_git_identity_sync_writes_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "empty"))
+    run_git(project, "config", "--remove-section", "user")
+    run_git(project, "config", "user.useConfigOnly", "true")
+    assert sync_project.main(["demo"], root=root) == 1
+    out = capsys.readouterr().out
+    assert "STOP GIT_IDENTITY_MISSING: " in out and "git config --global user.name" in out
+    assert git_out(project, "status", "--porcelain") == "" and not (project / ".atc").exists()
+    run_git(project, "config", "user.name", "t")
+    run_git(project, "config", "user.email", "t@example.invalid")
+    assert sync_project.main(["demo"], root=root) == 0
+    run_git(project, "config", "--unset", "user.name")
+    run_git(project, "config", "--unset", "user.email")
+    capsys.readouterr()
+    assert sync_project.main(["demo"], root=root) == 0
+    assert capsys.readouterr().out == "demo current\n"
+
+
+@pytest.mark.parametrize("identity", ["AUTHOR", "COMMITTER"])
+def test_each_git_identity_is_checked(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+                                      monkeypatch: pytest.MonkeyPatch, identity: str) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    for name in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(tmp_path / "empty"))
+    run_git(project, "config", "--remove-section", "user")
+    run_git(project, "config", "user.useConfigOnly", "true")
+    other = {"AUTHOR": "committer", "COMMITTER": "author"}[identity]
+    run_git(project, "config", f"{other}.name", "t")
+    run_git(project, "config", f"{other}.email", "t@example.invalid")
+    assert sync_project.main(["demo"], root=root) == 1
+    assert "STOP GIT_IDENTITY_MISSING: " in capsys.readouterr().out
+    assert git_out(project, "status", "--porcelain") == ""
+
+
+REWRITE = ("for f in .atc/atc.lock .claude/skills/demo-skill/SKILL.md; do echo hook >> $f; done; "
+           "mkdir -p .agents/skills/old-skill; echo hook > .agents/skills/old-skill/SKILL.md")
+
+
+@pytest.mark.parametrize("case", ["hook refuses", "hook rewrites", "add fails"])
+def test_a_failed_commit_takes_the_rendered_files_back(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+                                                       case: str) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    outdated_project(project)
+    if case == "add fails":
+        run_git(project, "config", "core.autocrlf", "true")
+        run_git(project, "config", "core.safecrlf", "true")
+    else:
+        hook = refusing_hook(project, REWRITE if case == "hook rewrites" else "")
+    head = git_out(project, "rev-parse", "HEAD")
+    assert sync_project.main(["demo"], root=root) == 1
+    out = capsys.readouterr().out
+    assert "STOP GIT_FAILED: " in out and "; the rendered files were taken back" in out
+    assert git_out(project, "status", "--porcelain", "--untracked-files=all") == ""
+    assert git_out(project, "rev-parse", "HEAD") == head and records(project) == []
+    assert not (project / ".atc").exists() and (project / ".agents/skills/old-skill/SKILL.md").is_file()
+    if case == "add fails":
+        run_git(project, "config", "core.safecrlf", "false")
+    else:
+        hook.unlink()
+    assert sync_project.main(["demo"], root=root) == 0
+
+
+def test_what_a_refusing_hook_changes_outside_the_synced_files_stays(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    write(project / "other.md", "old\n")
+    run_git(project, "add", "-A")
+    run_git(project, *COMMIT, "other")
+    refusing_hook(project, "echo theirs >> other.md; echo theirs > .atc/theirs.md")
+    assert sync_project.main(["demo"], root=root) == 1
+    changed = sorted(sync_project.changed_paths(project))
+    assert changed == [".atc/theirs.md", "other.md"]
+    assert "theirs" in (project / "other.md").read_text(encoding="utf-8")
+
+
+def test_files_git_cannot_restore_are_left_and_named(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    write(project / ".git/index.lock", "")
+    assert sync_project.main(["demo"], root=root) == 1
+    out = capsys.readouterr().out
+    assert "index.lock" in out and "; the rendered files are left in the checkout" in out
+    assert (project / ".atc/atc.lock").is_file() and (project / "CLAUDE.md").is_file()
+
+
+@pytest.mark.parametrize("argv", [["demo"], ["demo", "--check"]], ids=["sync", "check"])
+def test_a_broken_testkit_contract_has_its_own_stop(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+                                                    argv: list[str]) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    write(project / "vendor/atc-testkit.json", "{}\n")
+    run_git(project, "add", "-A")
+    run_git(project, *COMMIT, "record")
+    assert sync_project.main(argv, root=root) == 1
+    out = capsys.readouterr().out
+    assert "STOP TESTKIT_CONTRACT_FAILED: testkit contract unavailable" in out
+    assert "hint: fix them in the project and commit" in out and "not ATC-managed" not in out
+    assert git_out(project, "status", "--porcelain") == "" and not (project / ".atc").exists()
+    assert sync_project.main([*argv, "--json"], root=root) == 1
+    [event] = [e for e in json.loads(capsys.readouterr().out)["checkouts"] if e["project"] == "demo"]
+    assert [stop["reason"] for stop in event["stops"]] == ["TESTKIT_CONTRACT_FAILED"]
+    assert not any(item["action"] == "collision" for item in event["items"])
+
+
 def test_sync_root_renders_the_topic_checkout_and_commits_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _ = committed_workspace(tmp_path, tmp_path_factory)
     run_git(root, "checkout", "-q", "-b", "topic")
@@ -516,7 +637,7 @@ def test_validate_fails_on_an_ignored_synced_file_and_notes_an_uncommitted_one(
     capsys.readouterr()
     validator.check_tracked(project, "projects.demo", canonical)
     assert validator.FAILURES == ["projects.demo: .atc/atc.lock is written by sync but Git ignores or excludes it; every file sync writes is committed"]
-    assert "projects.demo: .atc/README.md is written by sync and not committed yet" in capsys.readouterr().out
+    assert "projects.demo: synced files not committed yet: 1, first .atc/README.md\n" in capsys.readouterr().out
     validator.FAILURES.clear()
 
 

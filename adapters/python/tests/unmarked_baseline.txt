@@ -1,11 +1,9 @@
 # Tests of the adapter that carry no category yet (atc-testkit/README.md); a test leaves this list when it gets one.
-tests/test_bootstrap.py::test_add_installs_requested_opt_in_adapter
 tests/test_bootstrap.py::test_add_registers_onboards_and_validates
 tests/test_bootstrap.py::test_add_rejects_non_repository_and_bad_names
 tests/test_bootstrap.py::test_init_refuses_to_overwrite_without_force
 tests/test_bootstrap.py::test_init_without_remote_needs_explicit_source
 tests/test_bootstrap.py::test_init_writes_map_and_directories
-tests/test_bootstrap.py::test_opt_in_install_carries_supporting_files_and_leaves_an_unowned_directory
 tests/test_codex_rules.py::test_every_denied_prefix_is_forbidden
 tests/test_codex_rules.py::test_unlisted_command_parses_without_a_decision
 tests/test_conformance.py::test_conformance_case
@@ -80,7 +78,6 @@ tests/test_shell_install.py::test_managed_directory_is_repaired_whatever_its_fil
 tests/test_testkit_check.py::test_ci_check_cannot_be_conditional_or_run_before_sync
 tests/test_testkit_check.py::test_missing_and_empty_required_tests_are_errors
 tests/test_testkit_check.py::test_miswiring_is_an_error
-tests/test_testkit_check.py::test_onboarding_reports_testkit_drift_without_rewriting_project_config
 tests/test_testkit_check.py::test_optional_data_of_the_right_shape_passes
 tests/test_testkit_check.py::test_the_hook_carries_the_named_uv_options
 tests/test_testkit_check.py::test_the_supplied_data_is_checked

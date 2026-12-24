@@ -106,6 +106,15 @@ def test_ci_check_cannot_be_conditional_or_run_before_sync(repository, mutation)
     assert repository_problems(repository)
 
 
+@pytest.mark.integration
+def test_a_missing_hook_names_the_command_with_the_folder_of_the_configured_hook(repository):
+    import subprocess
+    subprocess.run(['git', 'init', '-q', str(repository)], check=True)
+    problems = repository_problems(repository, hooks=True)
+    assert problems == ['installed pre-push hook is missing or differs; in this clone run: '
+                        'git config core.hooksPath scripts/git-hooks']
+
+
 def test_missing_and_empty_required_tests_are_errors(repository):
     (repository/'tests/test_case.py').unlink()
     assert any('missing or empty' in p for p in repository_problems(repository))
@@ -124,7 +133,8 @@ def test_workspace_bridge_only_inspects_opted_in_projects(repository, tmp_path):
 
 
 
-def test_onboarding_reports_testkit_drift_without_rewriting_project_config(repository,tmp_path,monkeypatch):
+@pytest.mark.integration
+def test_onboarding_leaves_the_project_and_testkit_config_as_they_are(repository,tmp_path,monkeypatch):
     import sync_project
     workspace=tmp_path/'workspace'
     (workspace/'shared/templates').mkdir(parents=True)
@@ -141,13 +151,8 @@ def test_onboarding_reports_testkit_drift_without_rewriting_project_config(repos
     monkeypatch.setattr(sync_project,'checkout_target',lambda root:sync_project.Target(root,'0'*40,manifest=found,repo=root))
     before={str(p):p.read_bytes() for p in repository.rglob('*') if p.is_file()}
     plan=sync_project.build_plan(repository,workspace)
-    assert any('testkit contract current' in item.detail for item in plan)
     sync_project.apply_plan(plan,'sync')
     assert before=={str(p):p.read_bytes() for p in repository.rglob('*') if p.is_file()}
-    path=repository/'pyproject.toml'
-    path.write_text(path.read_text().replace('atc-testkit==0.22.0','atc-testkit>=0.22.0'))
-    plan=sync_project.build_plan(repository,workspace)
-    assert any(item.action=='collision' and item.path.name=='atc-testkit.json' for item in plan)
 
 
 @pytest.mark.parametrize(('relative', 'old', 'new'), [
