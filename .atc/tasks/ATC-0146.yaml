@@ -1,0 +1,20 @@
+task_id: ATC-0146
+title: The documents answer what a new user still has to guess
+repository: yulinnliu/agent-traffic-control
+base_sha: 3e6d850b16a69f480d13c7eb1d4c2b4ffe837ba8
+scope: 'A second install test by the public documents alone reached an integrated, pushed and closed task with no failed command. It left six places where a new user has to guess. Change the documents, in English and in the Traditional Chinese README, so that each is answered where the user meets it: 1. The writer commits before `atc test`: a run on uncommitted changes is not recorded, and the step report then says the tests are missing. 2. README, `docs/WORKFLOW.md` and `docs/TASKS.md` give the reviewer three different sets of commands. 3. The minimal project has no lint stage, so runs print `LINT_NOT_CONFIGURED`, which reads like a failure. 4. The form of a review verdict cannot be reached from the README, nor whether `atc integrate` needs a verdict file. 5. `docs/TESTKIT.md` § A minimal project assumes a repository and a remote that a new project does not have yet. 6. The README does not say which folder the reviewer''s, the coordinator''s and the Owner''s commands run in; `docs/OVERVIEW.md`
+  names a way of finding the workspace that an install from PyPI does not have. Text only: no code, message, template, fixture or skill changes.'
+tests: none
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 3e6d850b16a69f480d13c7eb1d4c2b4ffe837ba8
+branch: claude+ATC-0146
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- Owner 2026-12-25 「開 task」, answering the proposal of one text-only task, reviewed once, that fixes the six findings before 1.0.0.
+- 'Tests: none, as part of that proposal: the change is text only (Owner 2026-12-25).'
