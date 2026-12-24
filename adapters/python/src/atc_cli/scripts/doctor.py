@@ -247,8 +247,8 @@ def leftover_checks(found: dict[str, list]) -> list[Check]:
 
 
 def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
-    """The PreToolUse hook: its entries, its baseline, whether its table composes, what the baseline keeps, a
-    legacy table (docs/ENFORCEMENT.md § PreToolUse hook). Composes in memory; writes nothing."""
+    """The PreToolUse hook: its entries, its baseline, whether its table composes, what the baseline keeps
+    (docs/ENFORCEMENT.md § PreToolUse hook). Composes in memory; writes nothing."""
     import generate_enforcement as ge
     import hook_report
     home = Path(home) if home is not None else ge.default_home()
@@ -270,8 +270,7 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
                             + ("cached" if table["cached"] else "recomposes on the next call")))
     else:
         checks.append(Check("pretooluse table", "ERROR", f"{table['token']}: {table['detail']}"))
-    checks += [Check("pretooluse retained" if "rules kept" in line else "pretooluse legacy", "WARN", line)
-               for line in hook_report.warnings(found)]
+    checks += [Check("pretooluse retained", "WARN", line) for line in hook_report.warnings(found)]
     return checks
 
 

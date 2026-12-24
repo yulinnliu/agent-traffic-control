@@ -39,13 +39,11 @@ def compose(workspace: Path, home: Path, atc_home: Path) -> dict:
 
 
 def _table_of(path: Path) -> dict | None:
-    """The table held by a baseline, a cache record or a legacy table file; None when it holds none."""
+    """The table held by a baseline or a cache record; None when it holds none."""
     try:
         data = hook_state.read_json(path)
     except (OSError, ValueError):
         return None
-    if hook_state.valid_table(data):
-        return data
     table = data.get("table") if isinstance(data, dict) else None
     return table if hook_state.valid_table(table) else None
 
@@ -70,8 +68,6 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
                           "inputs": result.get("inputs"), "cached": bool(cached and record.get("table"))}
     found["retained"] = (hook_state.ratchet(baseline["table"], result["table"])[1]
                          if baseline is not None and "table" in result else {"rules": [], "write_roots": []})
-    found["legacy"] = (str(paths["legacy"]) if paths["legacy"].is_file()
-                       and all(state == "current" for state in found["entries"].values()) else None)
     return found
 
 
@@ -98,6 +94,4 @@ def warnings(found: dict) -> list[str]:
                      + (f"; write roots not in effect: {', '.join(retained['write_roots'])}"
                         if retained["write_roots"] else "")
                      + "; the Owner runs atc guard --reset to drop them")
-    if found["legacy"]:
-        lines.append(f"{found['legacy']} is the static table of an older entry; atc guard --reset removes it")
     return lines

@@ -54,8 +54,6 @@ commands:
       argv_prefix: [gh, secret]
 """
 
-# The retired cd guard's file name, joined at run time so the test selector reads no edge to that module.
-CD_GUARD = "_".join(("worktree", "cd", "guard.py"))
 CWD = "C:\\hami\\projects\\x"
 
 
@@ -518,15 +516,6 @@ def test_g31_a_first_install_takes_the_fresh_write_roots(workspace, home):
     assert baseline["written_by"] == "install"
 
 
-def test_g32_a_legacy_table_seeds_the_baseline(workspace, home):
-    legacy = paths(workspace, home)["legacy"]
-    table = compose(workspace, home)
-    table["commands"].append({"id": "gh-legacy", "argv_prefix": ["gh", "legacy"], "source": "old"})
-    hook_state.write_json(legacy, table)
-    assert install(workspace, home) == 0
-    assert "gh-legacy" in (verdict(workspace, home, "gh legacy x") or "")
-
-
 def test_g43_install_keeps_what_the_baseline_holds(workspace, home):
     assert install(workspace, home) == 0
     commit(workspace.parent / "projects" / "p", {"policies/hard-deny.yaml": PROJECT_POLICY.replace(
@@ -787,13 +776,11 @@ def test_the_engine_allows_silently_through_the_composed_table(workspace, home):
 # atc guard: install
 
 
-def test_install_writes_the_baseline_and_replaces_the_retired_guards(workspace, home):
+def test_install_writes_the_baseline_and_replaces_the_managed_entry(workspace, home):
     claude = home / ".claude" / "settings.json"
     claude.parent.mkdir()
     claude.write_text("\ufeff" + json.dumps({"model": "x", "hooks": {"PreToolUse": [
-        {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": f'python "C:/x/{CD_GUARD}"'}]},
-        {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "python \"C:/h/write_scope_guard.py\""},
-                                            {"type": "command", "command": "bash keep.sh"}]},
+        {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "bash keep.sh"}]},
         {"matcher": "Bash", "hooks": [{"type": "command", "command": "atc hook --harness claude"}]},
     ], "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python ctx.py"}]}]}}), encoding="utf-8")
     assert install(workspace, home) == 0
@@ -869,7 +856,6 @@ def test_g49_g51_reset_lists_what_it_drops_and_writes_fresh(workspace, home, cap
     git(p, "update-ref", "refs/remotes/origin/main", "main")
     assert install(workspace, home) == 0
     table_now(workspace, home)
-    hook_state.write_json(paths(workspace, home)["legacy"], compose(workspace, home))
     sha = drop_gh_secret(workspace)
     workspace.write_text(workspace.read_text(encoding="utf-8").replace("  - ~/.atc\n", ""), encoding="utf-8")
     capsys.readouterr()
@@ -880,7 +866,7 @@ def test_g49_g51_reset_lists_what_it_drops_and_writes_fresh(workspace, home, cap
     baseline = hook_state.read_baseline(paths(workspace, home)["baseline"])
     assert baseline["table"] == guard.compose(workspace, home, atc_home(home))["table"]
     assert baseline["written_by"] == "reset"
-    assert not paths(workspace, home)["cache"].exists() and not paths(workspace, home)["legacy"].exists()
+    assert not paths(workspace, home)["cache"].exists()
     assert verdict(workspace, home, "gh secret list") is None
 
 
@@ -951,16 +937,6 @@ def test_g53_retained_rules_are_a_warning(workspace, home, capsys):
     assert out.startswith("CURRENT guard") and "WARN 1 rules kept from earlier inputs" in out
 
 
-def test_g54_a_legacy_table_is_listed_only_beside_new_entries(workspace, home):
-    hook_state.write_json(paths(workspace, home)["legacy"], compose(workspace, home))
-    ge.install_hook(home / ".claude" / "settings.json", ge.hook_group("claude", "atc hook --harness claude"))
-    assert guard.report(workspace, home, atc_home(home))["legacy"] is None
-    assert install(workspace, home) == 0
-    hook_state.write_json(paths(workspace, home)["legacy"], compose(workspace, home))
-    assert guard.report(workspace, home, atc_home(home))["legacy"] == str(paths(workspace, home)["legacy"])
-    assert [c.status for c in doctor.hook_checks(workspace, home) if c.name == "pretooluse legacy"] == ["WARN"]
-
-
 def test_g79_doctor_reports_the_baseline(workspace, home):
     assert [c.status for c in doctor.hook_checks(workspace, home)] == ["NOT_INITIALIZED"]
     assert install(workspace, home) == 0
@@ -1023,19 +999,24 @@ def test_install_replaces_the_entry_of_an_engine_named_by_path(tmp_path):
     assert not any(ge._managed({"command": c}) for c in ("my-own-hook", "hatc hook", "atc hooks", "atc doctor"))
 
 
-def test_live_drift_compares_the_composed_table(workspace, home, capsys):
-    table = home / "t" / ge.HOOK_TABLE
-    assert ge.main(["--workspace", str(workspace), "--hook-out", str(table.parent)]) == 0
-    assert ge.main(["--workspace", str(workspace), "--check", "--live-hook-table", str(table)]) == 0
-    drop_gh_secret(workspace)
+@pytest.mark.parametrize("harness, option", [("claude", "--live-claude-hooks"), ("codex", "--live-codex-hooks")])
+def test_a_live_check_compares_the_installed_entry(workspace, home, monkeypatch, capsys, harness, option):
+    monkeypatch.setattr(ge, "default_home", lambda: home)
+    settings = home / "settings.json"
+    command = ge.engine_command(workspace, harness, home, atc_home(home))
+    argv = ["--workspace", str(workspace), "--check", option, str(settings)]
+    ge.install_hook(settings, ge.hook_group(harness, command))
+    assert ge.main(argv) == 0
+    ge.install_hook(settings, ge.hook_group(harness, command + " --payload x"))
     capsys.readouterr()
-    assert ge.main(["--workspace", str(workspace), "--check", "--live-hook-table", str(table)]) == 1
-    assert "live-hook-table" in capsys.readouterr().out
+    assert ge.main(argv) == 1
+    assert f"DRIFT {option[2:]} ({settings})" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("args, message", [
     (["--install-hooks"], "unrecognized arguments: --install-hooks"),
-    (["--workspace", "w.yaml", "--live-hook-table", "t.json"], "require --check"),
+    (["--workspace", "w.yaml", "--live-claude-hooks", "t.json"], "require --check"),
+    (["--workspace", "w.yaml", "--check", "--hook-out", "d"], "--hook-out writes; --check compares"),
     (["--policies", "p"], "unrecognized arguments: --policies"),
     (["--hook-out", "d"], "require --workspace"),
     ([], "give --hook-out DIR"),

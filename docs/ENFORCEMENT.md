@@ -379,7 +379,7 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 | `COMPOSE_TIMEOUT`, `COMPOSE_FAILED` | composing took past the deadline, or its process exited without a result | no |
 | `COMPOSE_BUSY` | another process held the lock past the deadline | no |
 | `BASELINE_MISSING`, `BASELINE_INVALID` | no baseline, or one that cannot be read; the Owner runs `atc guard --reset` | no |
-| `USAGE` | an entry with both `--workspace` and `--table` | no |
+| `USAGE` | an entry with both `--workspace` and `--table`, or with neither | no |
 
 A failure cached by key follows from the key's inputs alone, so it denies at
 once until an input changes. A timeout, a killed composing process or a
@@ -396,10 +396,9 @@ no such option: there a hook that cannot start lets the call run.
 **Installation.** `atc guard --install`, run once per host by the Owner,
 composes the table in the Owner's terminal, refuses on the checks of
 `--reset` below (replace refs, alternates, a diverged `main`), writes the
-baseline (the old baseline ⊕ fresh ⊕ a legacy `pretooluse.json`), deletes
-the map's cache, and replaces, in `~/.claude/settings.json` and
-`~/.codex/hooks.json`, every PreToolUse entry running the engine or one of
-the retired guards (`worktree_cd_guard.py`, `write_scope_guard.py`) with:
+baseline (the old baseline ⊕ fresh), deletes the map's cache, and replaces,
+in `~/.claude/settings.json` and `~/.codex/hooks.json`, every PreToolUse
+entry running the engine with:
 
 | Harness | Matcher | Command |
 | --- | --- | --- |
@@ -418,8 +417,8 @@ block the call (`onFailure: block`), while Codex blocks only on exit 2 and
 runs the call unchecked. So the Owner installs when no session runs and checks
 that `atc` resolves in the shell each harness starts from. Codex then
 asks the Owner to trust the entry once in `/hooks`. `atc hook --table FILE`
-(or neither option, `~/.atc/enforcement/pretooluse.json`) reads a static
-table instead; `--workspace` with `--table` is a `USAGE` deny.
+reads a static table instead; `--workspace` with `--table`, or neither of
+them, is a `USAGE` deny.
 
 **Reset.** `atc guard --reset`, from the Owner's terminal, is the one way to
 loosen the table. It refuses unless both entries are current; refuses on
@@ -428,17 +427,17 @@ loosen the table. It refuses unless both entries are current; refuses on
 `refs/remotes/origin/main` (`MAIN_DIVERGED`; nothing is fetched, so this
 check informs and does not prove); prints each input as `<label>
 <repo>@<sha>` and the rules and write roots the baseline would drop (against
-the cache, else the legacy table, labelled `no baseline: compared with ...`,
-when there is no baseline); asks `[y/N]`, or takes `--yes` (`--json` writes
-only with `--yes`); then, under the lock, writes the baseline as the fresh
-table and deletes the cache and the legacy table.
+the cache, labelled `no baseline: compared with ...`, when there is no
+baseline); asks `[y/N]`, or takes `--yes` (`--json` writes only with
+`--yes`); then, under the lock, writes the baseline as the fresh table and
+deletes the cache.
 
 **Agents.** The workspace policy denies agents `atc guard --install` and
 `--reset`, `atc hook --workspace`, `atc init --force` and `uv tool
 install`/`upgrade`/`uninstall`, so they run from the Owner's terminal, which
 no hook sees. `atc guard` without an option reports the entries, the
-baseline, whether the table composes, what is retained and a legacy table,
-and writes nothing; `atc doctor` prints the same lines.
+baseline, whether the table composes and what is retained, and writes
+nothing; `atc doctor` prints the same lines.
 
 **Matching uv.** uv's options before the subcommand are dropped, with the
 value of those that take one, so `uv --quiet tool install x` matches
@@ -451,21 +450,20 @@ copies with the policy's render, after line-ending normalisation, and for
 `.claude/settings.json` only its `permissions.deny` list. A consuming project
 runs the same comparison in CI against its committed copy.
 
-`atc-maintain guard --check`, with `--workspace`, compares installed copies of
-the hook with a fresh compose from each repository's `main`:
+`atc-maintain guard --check`, with `--workspace`, composes the table and
+compares installed hook entries with the rendered ones:
 
 | Option | Compares |
 | --- | --- |
-| `--live-hook-table PATH` | the whole PreToolUse hook table |
-| `--live-claude-hooks PATH` | the PreToolUse entries of a Claude settings file that run the engine or a retired guard: exactly the rendered entry |
+| `--live-claude-hooks PATH` | the PreToolUse entries of a Claude settings file that run the engine: exactly the rendered entry |
 | `--live-codex-hooks PATH` | the same for a Codex `hooks.json` |
 
 `--check` compares content only, never file modes. `atc sync --check` fails
 a project whose `generated/enforcement/` or kept copies differ from its
 `policies/hard-deny.yaml`, so the enforcement surface changes only through a
 reviewed diff of the policy. It also reports, without failing or writing, a
-`${state}/` rule of a project the map gives no `state`, and an installed hook
-table or entry that differs from a fresh compose, as a `pretooluse hook`
-line; `atc guard` stops with the same refusal, and `atc doctor` lists it
-under its `pretooluse entries`, `pretooluse baseline` and
-`pretooluse table` checks.
+`${state}/` rule of a project the map gives no `state`, and a hook entry
+that is not current, a baseline that cannot be read or a table that does not
+compose, as a `pretooluse hook` line; `atc guard` stops with the same
+refusal, and `atc doctor` lists it under its `pretooluse entries`,
+`pretooluse baseline` and `pretooluse table` checks.

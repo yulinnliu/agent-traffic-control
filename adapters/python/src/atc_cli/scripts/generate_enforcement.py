@@ -49,9 +49,6 @@ HOOK_COMMAND = "atc hook"
 # A hook entry ATC manages: `atc hook`, or an engine named by path, as a release copy's entry wrote it.
 MANAGED_COMMAND = re.compile(r"(?:^|[\s\"'/\\])atc(?:\.exe)?[\"']?\s+hook\b")
 ENGINE_DIR = Path(__file__).resolve().parent
-# The hook scripts the engine replaces (the worktree cd guard and the write scope guard); install drops their
-# entries. A pattern, so the test selector reads no edge to the cd guard's module.
-RETIRED_GUARDS = re.compile(r"\b(?:worktree_cd|write_scope)_guard\.py\b")
 CLAUDE_MATCHER = "Bash|PowerShell|Edit|Write|NotebookEdit|Read|Grep|Glob"
 CODEX_MATCHER = "Bash|apply_patch"
 HOOK_TIMEOUT = 10
@@ -457,7 +454,7 @@ def _managed(hook: object) -> bool:
     if not isinstance(hook, dict):
         return False
     text = f"{hook.get('command', '')} {' '.join(map(str, hook.get('args') or []))}"
-    return ENGINE in text or MANAGED_COMMAND.search(text) is not None or RETIRED_GUARDS.search(text) is not None
+    return ENGINE in text or MANAGED_COMMAND.search(text) is not None
 
 
 def _settings(path: Path) -> dict:
@@ -471,7 +468,7 @@ def _settings(path: Path) -> dict:
 
 
 def install_hook(path: Path, group: dict) -> None:
-    """Replace every PreToolUse entry running the engine or a retired guard with `group`; keep the rest."""
+    """Replace every PreToolUse entry running the engine with `group`; keep the rest."""
     doc = _settings(path)
     hooks = doc.setdefault("hooks", {})
     kept = []
@@ -485,7 +482,7 @@ def install_hook(path: Path, group: dict) -> None:
 
 
 def hooks_current(path: Path, group: dict) -> bool:
-    """The file's PreToolUse entries that run the engine or a retired guard are exactly `group`."""
+    """The file's PreToolUse entries that run the engine are exactly `group`."""
     return entry_state(path, group) == "current"
 
 
@@ -526,7 +523,8 @@ def _read(path: Path) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     import cli_conventions
     parser = argparse.ArgumentParser(prog="atc-maintain guard", allow_abbrev=False, **cli_conventions.form(
-        "Write the PreToolUse hook's table as the hook composes it, or check installed copies against it.",
+        "Write the PreToolUse hook's table as the hook composes it, or check installed hook entries against the "
+        "rendered ones.",
         "A project renders its own enforcement files with `atc policy render`.",
         exit="0 written, or current under --check; 1 drift under --check, or a table that does not compose; "
              "2 usage error",
@@ -537,9 +535,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hook-out", type=Path, metavar="DIR",
                         help=f"write the PreToolUse hook's {HOOK_TABLE} to DIR")
     parser.add_argument("--check", action="store_true",
-                        help="write nothing; exit 1 when a --live-* copy differs from a fresh compose")
-    parser.add_argument("--live-hook-table", type=Path, metavar="FILE",
-                        help="with --check: an installed hook table that must match")
+                        help="write nothing; exit 1 when the hook entry in a --live-* file differs from the rendered one")
     parser.add_argument("--live-claude-hooks", type=Path, metavar="FILE",
                         help="with --check: a Claude settings file whose hook entry must match")
     parser.add_argument("--live-codex-hooks", type=Path, metavar="FILE",
@@ -548,11 +544,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="policy schema directory (default: the copy packaged with atc)")
     cli_conventions.add_json(parser)
     args = parser.parse_args(argv)
-    live_hooks = args.live_hook_table or args.live_claude_hooks or args.live_codex_hooks
+    live_hooks = args.live_claude_hooks or args.live_codex_hooks
     if not args.check and live_hooks:
         parser.error("the --live-* options require --check")
     if args.check and args.hook_out is not None:
-        parser.error("--hook-out writes; with --check use --live-hook-table")
+        parser.error("--hook-out writes; --check compares")
     if args.hook_out is None and not (args.check and live_hooks):
         parser.error("give --hook-out DIR, or --check with a --live-* option")
     if not args.workspace:
@@ -583,17 +579,15 @@ def main(argv: list[str] | None = None) -> int:
               for h in ("claude", "codex")}
     if args.check:
         found = []
-        if args.live_hook_table and _read(args.live_hook_table) != table:
-            found.append(f"live-hook-table ({args.live_hook_table})")
         if args.live_claude_hooks and not hooks_current(args.live_claude_hooks, groups["claude"]):
             found.append(f"live-claude-hooks ({args.live_claude_hooks})")
         if args.live_codex_hooks and not hooks_current(args.live_codex_hooks, groups["codex"]):
             found.append(f"live-codex-hooks ({args.live_codex_hooks})")
         if found:
             return done("DRIFT", ["DRIFT " + ", ".join(found)], 1,
-                        ("DRIFT", "the installed hook copies differ from a fresh compose",
+                        ("DRIFT", "the installed hook entries differ from the rendered ones",
                          "the Owner runs atc guard --install"), drift=found)
-        return done("CURRENT", ["CURRENT hook table and entries"], 0, drift=[])
+        return done("CURRENT", ["CURRENT hook entries"], 0, drift=[])
     target = args.hook_out / HOOK_TABLE
     target.parent.mkdir(parents=True, exist_ok=True)
     write_if_changed(target, table)

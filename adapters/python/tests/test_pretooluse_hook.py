@@ -1,6 +1,6 @@
 """The PreToolUse hook's engine against fixed tables (docs/ENFORCEMENT.md § PreToolUse hook).
 
-Roots C:\\hami and C:\\tmpok need not exist; the write-scope cases are those of the retired write guard.
+Roots C:\\hami and C:\\tmpok need not exist; the write-scope cases name paths under them.
 """
 
 from __future__ import annotations
@@ -172,7 +172,7 @@ def test_a_push_from_an_unresolvable_directory_counts_as_main(tmp_path):
     assert "`git-push-main`" in decide("Bash", cwd=str(tmp_path / "nowhere"), command="git push")
 
 
-# Paths (the retired write guard's cases)
+# Paths (the write-scope cases)
 
 
 @pytest.mark.parametrize("path", ["C:\\out\\f.txt", "/c/out/f.txt", "C:/out/f.txt", "..\\..\\..\\out\\f"])
@@ -514,6 +514,25 @@ def test_a_payload_file_is_read_as_utf8(tmp_path, capsys):
     payload.write_bytes(json.dumps(CJK_WRITE, ensure_ascii=False).encode("utf-8"))
     assert hook.main(["--table", str(path), "--payload", str(payload)]) == 0
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("both", [False, True], ids=["neither", "both"])
+def test_an_entry_names_exactly_one_table(tmp_path, monkeypatch, capsys, both):
+    """An entry with neither option is denied, whatever table file the home holds."""
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = tmp_path / ".atc" / "enforcement" / "pretooluse.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(table()), encoding="utf-8")
+    payload = tmp_path / "payload.json"
+    payload.write_text(json.dumps(CJK_WRITE), encoding="utf-8")
+    options = ["--workspace", str(tmp_path / "w.yaml"), "--table", str(path)] if both else []
+    assert hook.main([*options, "--payload", str(payload)]) == 0
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny"
+    assert ("USAGE: --workspace and --table exclude each other" if both
+            else "USAGE: give --workspace or --table") in out["permissionDecisionReason"]
 
 
 def test_codex_apply_patch_paths_are_checked():

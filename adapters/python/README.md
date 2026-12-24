@@ -71,7 +71,7 @@ part of the installed `atc`.
 | `validate` | `validate_workspace.py` | canonical skills versus rendered adapters, root contract, task records and their declaration; `--json` (§ validate) | `docs/LAYOUT.md`, `docs/ENFORCEMENT.md` § Drift |
 | `policies` | `policies.py` | `check DIR`: schema-validate a policy directory, refuse contradictions and unresolved `${...}` tokens | `shared/policies/schemas/` |
 | `task check` | `task_records.py` | `[DIR]`: task records and their `## Task records` declaration | `docs/TASKS.md` |
-| `guard` | `generate_enforcement.py` | `--hook-out DIR`, or `--check` with `--live-hook-table`, `--live-claude-hooks`, `--live-codex-hooks`: the PreToolUse hook's table as the hook composes it | `docs/ENFORCEMENT.md` § PreToolUse hook |
+| `guard` | `generate_enforcement.py` | `--hook-out DIR` writes the PreToolUse hook's table as the hook composes it; `--check` with `--live-claude-hooks` or `--live-codex-hooks` compares an installed hook entry with the rendered one | `docs/ENFORCEMENT.md` § PreToolUse hook |
 | `release` | `release_check.py` | `prepare VERSION [--testkit VERSION] [--min-atc VERSION]`: version pins and the notes' scaffold; `check [--json]`: pins, `min_atc` and the notes of an untagged version, run by the lint stage | `docs/development/RELEASING.md` |
 | | `select_tests.py` | the test files a change can affect: a count and one reason per path, each file's cause with `--explain`, a JSON array with `--json` (§ Selected tests) | |
 

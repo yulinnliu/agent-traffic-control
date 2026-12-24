@@ -51,12 +51,13 @@ COMMANDS = {
     "checkout": "build_checkout",
 }
 HOOK = "hook"
-HOOK_USAGE = """usage: atc hook [--harness {claude,codex}] [--workspace MAP --home DIR --atc-home DIR | --table FILE]
+HOOK_USAGE = """usage: atc hook [--harness {claude,codex}] (--workspace MAP --home DIR --atc-home DIR | --table FILE)
                 [--payload FILE]
 
 Decide one PreToolUse hook call: read the payload on stdin, or from --payload, and print a deny decision or
 nothing. With --workspace it uses the table composed from MAP and each repository's main, cached under
---atc-home; with --table, or neither, a static table. It runs before root resolution and the checkout guard.
+--atc-home; with --table, the static table in FILE; both, or neither, is a deny. It runs before root
+resolution and the checkout guard.
 
 Exit: 0 decided (a deny decision on stdout, or nothing); 2 the decision could not be written
 See: docs/ENFORCEMENT.md § PreToolUse hook"""

@@ -26,7 +26,6 @@ DEADLINE = 6.0
 KILL_MARGIN = 0.8
 OWNER_TIMEOUT = 60.0
 ENFORCEMENT = "enforcement"
-LEGACY = "pretooluse.json"
 MAX_POLICY_BYTES = 256 * 1024
 SCRIPTS = Path(__file__).resolve().parent
 SCHEMA = SCRIPTS.parent / "schemas" / "hard-deny.schema.json"
@@ -71,7 +70,7 @@ def state_paths(atc_home: Path, workspace: Path) -> dict[str, Path]:
     directory = Path(atc_home) / ENFORCEMENT
     m = map_id(workspace)
     return {"dir": directory, "baseline": directory / f"baseline-{m}.json", "cache": directory / f"table-{m}.json",
-            "lock": directory / f"compose-{m}.lock", "legacy": directory / LEGACY}
+            "lock": directory / f"compose-{m}.lock"}
 
 
 def read_json(path: Path) -> object:

@@ -35,7 +35,6 @@ else:
     IMPORT_ERROR = None
 
 TABLE_VERSION = 1
-DEFAULT_TABLE = Path.home() / ".atc" / "enforcement" / "pretooluse.json"
 REPAIR = "atc doctor"
 # Interpreter start-up before STARTED counts against the harness's timeout too.
 STARTUP_ALLOWANCE = 0.3
@@ -486,6 +485,8 @@ def parse(argv: list[str]) -> dict[str, str]:
         raise UsageError(f"--harness must be claude or codex, got {options['--harness']!r}")
     if options["--workspace"] and options["--table"]:
         raise UsageError("--workspace and --table exclude each other")
+    if not options["--workspace"] and not options["--table"]:
+        raise UsageError("give --workspace or --table")
     if options["--workspace"] and not (options["--home"] and options["--atc-home"]):
         raise UsageError("--workspace needs --home and --atc-home")
     return options
@@ -493,9 +494,9 @@ def parse(argv: list[str]) -> dict[str, str]:
 
 def table_of(options: dict[str, str]) -> dict:
     """The table the call is decided by: composed for --workspace (hook_state.Failure when it cannot be), else
-    the --table file, `~/.atc/enforcement/pretooluse.json` by default."""
+    the --table file."""
     if not options["--workspace"]:
-        return load_table(Path(options["--table"]) if options["--table"] else DEFAULT_TABLE)
+        return load_table(Path(options["--table"]))
     until = STARTED + hook_state.DEADLINE - STARTUP_ALLOWANCE
     return hook_state.table_for(Path(options["--workspace"]), Path(options["--home"]),
                                 Path(options["--atc-home"]), until)

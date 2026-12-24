@@ -72,7 +72,6 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
                                 until the Owner runs atc guard --reset
     table-<m>.json              the keyed cache of the last composition; regenerable
     compose-<m>.lock            the composition lock, one locked byte
-    pretooluse.json             legacy static table of an older entry; atc guard --reset deletes it
   content/                      regenerable
     <owner>/<repo>.git          bare cache of governance_source, the content repository of a workspace without governance_checkout (`LAYOUT.md` § The manifest)
   cache/                        regenerable

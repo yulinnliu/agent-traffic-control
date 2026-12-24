@@ -136,10 +136,9 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
         return result
     paths = hook_state.state_paths(atc_home, workspace)
     table = result["table"]
-    for earlier in (paths["baseline"], paths["legacy"]):
-        before = _table_of(earlier)
-        if before is not None:
-            table = hook_state.ratchet(before, table)[0]
+    before = _table_of(paths["baseline"])
+    if before is not None:
+        table = hook_state.ratchet(before, table)[0]
     lock = hook_state.Lock(paths["lock"])
     try:
         lock.acquire(float("inf"))
@@ -172,8 +171,8 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
 def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool, answer=input) -> int:
     for harness, state in entries(workspace, home, atc_home).items():
         if state != "current":
-            return _refuse(f"ENTRY_{state.upper()}", f"the {harness} hook entry is {state}; a reset with it would "
-                           "leave its static table behind", "the Owner runs atc guard --install first", as_json)
+            return _refuse(f"ENTRY_{state.upper()}", f"the {harness} hook entry is {state}; a hook with it "
+                           "would not read the table a reset writes", "the Owner runs atc guard --install first", as_json)
     result = _composed(workspace, home, atc_home, as_json, "--reset")
     if isinstance(result, int):
         return result
@@ -183,8 +182,6 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
         before, against = hook_state.read_baseline(paths["baseline"])["table"], "the baseline"
     except hook_state.Failure:
         before, against = _table_of(paths["cache"]), "no baseline: compared with the cache"
-        if before is None:
-            before, against = _table_of(paths["legacy"]), "no baseline: compared with the legacy table"
         if before is None:
             against = "no baseline: compared with nothing"
     dropped = hook_state.ratchet(before, fresh)[1]["rules"] if before else []
@@ -214,7 +211,6 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
                                                   "inputs": result.get("inputs"), "written_by": "reset",
                                                   "at": hook_state._now()})
         hook_state.remove(paths["cache"])
-        hook_state.remove(paths["legacy"])
     finally:
         lock.release()
     if as_json:
