@@ -27,7 +27,6 @@ from .pytest_options import is_test
 
 TAIL_LINES = 15
 GUARD_EXIT = 8
-LOCATION_EXIT = 9
 PRIVATE_DESKTOP_VARIABLE = "ATC_PRIVATE_DESKTOP"
 INTERACTIVE_EXCLUSION = stages.PRIVATE_EXCLUSION
 EXCLUSION_NOTE = (f"NOTE private desktop: interactive_desktop tests are excluded; {PRIVATE_DESKTOP_VARIABLE}=0 "

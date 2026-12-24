@@ -692,7 +692,7 @@ def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_fac
 
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
-    write(root / validator.POLICY_RELATIVE, "# INDEX.md\n")
+    write(root / validator.GOVERNANCE_INDEX_RELATIVE, "# INDEX.md\n")
     return root
 
 
@@ -1128,7 +1128,7 @@ def write_minimal_workspace(root: Path) -> None:
     """Just enough workspace that doctor has no unrelated error to report."""
     run_git(root, "init", "-q", "-b", "main")
     write(root / "workspace.yaml", f"version: 1\nworkspace_root: {root.as_posix()}\nprojects: {{}}\n")
-    write(root / validator.POLICY_RELATIVE, "# Policy\n")
+    write(root / validator.GOVERNANCE_INDEX_RELATIVE, "# Policy\n")
 
 
 def test_doctor_exposes_the_managed_worktree_capability_when_it_loads() -> None:

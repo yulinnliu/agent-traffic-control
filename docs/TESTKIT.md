@@ -29,12 +29,12 @@ execution commands, parallelism, platform initialization and diagnostics.
   static checks stay in the project's Python file.
 - A project keeps no script of its own for a targeted isolated run;
   `atc test ID` against the task's worktree is that run.
-- `atc_testkit.check` judges a project by the contract of the testkit it
-  vendors, read as the `version` of `vendor/atc-testkit.json`
-  (`MAJOR.MINOR.PATCH`). The lint-stage rules (`lint_scope` is no key;
-  `pre-commit` in the development dependencies of a repository with
-  `.pre-commit-config.yaml`) hold from 0.15.0 on; before it, `lint_scope`
-  is an optional list. A record that is unreadable, lacks `version`, or
+- `atc_testkit.check` states one contract, for a vendored testkit from
+  0.22.0 on, the version read as the `version` of
+  `vendor/atc-testkit.json` (`MAJOR.MINOR.PATCH`). An older one is one
+  problem that names both versions. `lint_scope` is no key, and a repository
+  with `.pre-commit-config.yaml` has `pre-commit` in its development
+  dependencies. A record that is unreadable, lacks `version`, or
   holds a version that is not `MAJOR.MINOR.PATCH` is the one problem
   `testkit contract unavailable: <error>`, so `atc sync`, `atc doctor` and
   the verifier's contract row refuse the project. `atc sync` and
@@ -51,8 +51,9 @@ point here.
 
 1. **Re-sync first.** `atc sync <project>` moves the project's
    `.atc/atc.lock` to the installed release; until then the task flow stops
-   with `STOP RELEASE_MISMATCH`. Sync judges the project by the testkit it
-   vendors (§ Adoption), so it needs no upgrade first.
+   with `STOP RELEASE_MISMATCH`. Sync refuses a project whose vendored
+   testkit is older than the oldest accepted (§ Adoption); that project
+   upgrades first, under the `atc` release its `.atc/atc.lock` pins.
 2. **Collect the deltas.** Read the `atc-testkit` table and § Breaking of
    every release note from the vendored version to the target one
    (each version's GitHub Release,
@@ -67,13 +68,9 @@ point here.
    dependencies, and update its `uv.lock`.
 4. **Meet the vendored version's contract.** Run
    `python -m atc_testkit.check --installed` in the project and fix every
-   problem it names; the contract is the vendored version's (§ Adoption).
-   From 0.15.0 on, `lint_scope` is no key, and a project that holds
-   `.pre-commit-config.yaml` pins `pre-commit`.
+   problem it names (§ Adoption).
 5. **Replace the removed names** step 2 listed in the project's gate, CI,
-   verifier and scripts; for 0.15.0, `DIFF_CHECK_FAILED`,
-   `RUFF_CHECK_FAILED` and `DOCUMENTATION_REFERENCE_FAILED` become
-   `LINT_FAILED`.
+   verifier and scripts.
 6. **Hand ATC-managed paths to the testkit.** Pass `root` to the project's
    `SelectionPolicy` and remove the project's own list of files ATC writes
    (§ ATC-managed paths). `<gate> --paths` for the paths of a sync commit

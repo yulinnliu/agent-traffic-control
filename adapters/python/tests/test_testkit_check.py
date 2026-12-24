@@ -20,9 +20,9 @@ def repository(tmp_path):
         path.write_text(content, encoding='utf-8')
         return path
     write('pyproject.toml', '''[dependency-groups]
-dev = ["atc-testkit==0.2.0", "pytest-xdist==3.6.1", "pre-commit==4.7.0"]
+dev = ["atc-testkit==0.22.0", "pytest-xdist==3.6.1", "pre-commit==4.7.0"]
 [tool.uv.sources]
-atc-testkit = { path = "vendor/atc_testkit-0.2.0-py3-none-any.whl" }
+atc-testkit = { path = "vendor/atc_testkit-0.22.0-py3-none-any.whl" }
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 [tool.atc-testkit]
@@ -46,15 +46,15 @@ product_module_prefixes = ["fixture_"]
       - run: uv sync --all-packages --frozen
       - run: uv run python -m atc_testkit.check --installed
 ''')
-    wheel = tmp_path / 'vendor/atc_testkit-0.2.0-py3-none-any.whl'
+    wheel = tmp_path / 'vendor/atc_testkit-0.22.0-py3-none-any.whl'
     wheel.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(wheel, 'w') as archive:
         archive.writestr('atc_testkit/__init__.py', b'')
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    write('vendor/atc-testkit.json', json.dumps(dict(managed_by='agent-traffic-control',version='0.2.0',wheel=wheel.name,wheel_sha256=digest)))
+    write('vendor/atc-testkit.json', json.dumps(dict(managed_by='agent-traffic-control',version='0.22.0',wheel=wheel.name,wheel_sha256=digest)))
     write('uv.lock', f'''[[package]]
 name = "atc-testkit"
-version = "0.2.0"
+version = "0.22.0"
 source = {{ path = "vendor/{wheel.name}" }}
 wheels = [{{ hash = "sha256:{digest}" }}]
 ''')
@@ -68,9 +68,9 @@ def test_valid_contract_is_read_only(repository):
 
 
 @pytest.mark.parametrize(('relative','old','new'), [
-    ('pyproject.toml', 'atc-testkit==0.2.0', 'atc-testkit>=0.2.0'),
-    ('pyproject.toml', 'vendor/atc_testkit-0.2.0', 'other/atc_testkit-0.2.0'),
-    ('uv.lock', 'version = "0.2.0"', 'version = "0.1.1"'),
+    ('pyproject.toml', 'atc-testkit==0.22.0', 'atc-testkit>=0.22.0'),
+    ('pyproject.toml', 'vendor/atc_testkit-0.22.0', 'other/atc_testkit-0.22.0'),
+    ('uv.lock', 'version = "0.22.0"', 'version = "0.1.1"'),
     ('uv.lock', 'sha256:', 'wrong:'),
     ('vendor/atc-testkit.json', 'agent-traffic-control', 'project-owned'),
     ('scripts/prepush_select.py', 'from atc_testkit import selection', '# from atc_testkit import selection'),
@@ -145,7 +145,7 @@ def test_onboarding_reports_testkit_drift_without_rewriting_project_config(repos
     sync_project.apply_plan(plan,'sync')
     assert before=={str(p):p.read_bytes() for p in repository.rglob('*') if p.is_file()}
     path=repository/'pyproject.toml'
-    path.write_text(path.read_text().replace('atc-testkit==0.2.0','atc-testkit>=0.2.0'))
+    path.write_text(path.read_text().replace('atc-testkit==0.22.0','atc-testkit>=0.22.0'))
     plan=sync_project.build_plan(repository,workspace)
     assert any(item.action=='collision' and item.path.name=='atc-testkit.json' for item in plan)
 
@@ -175,9 +175,9 @@ def test_the_supplied_data_is_checked(repository, relative, old, new):
 
 def vendoring(repository, version):
     """The fixture repository as one that vendors atc-testkit ``version``: its pin, release record and lock entry."""
-    for relative, old, new in (('pyproject.toml', 'atc-testkit==0.2.0', f'atc-testkit=={version}'),
-                               ('vendor/atc-testkit.json', '"version": "0.2.0"', f'"version": "{version}"'),
-                               ('uv.lock', 'version = "0.2.0"', f'version = "{version}"')):
+    for relative, old, new in (('pyproject.toml', 'atc-testkit==0.22.0', f'atc-testkit=={version}'),
+                               ('vendor/atc-testkit.json', '"version": "0.22.0"', f'"version": "{version}"'),
+                               ('uv.lock', 'version = "0.22.0"', f'version = "{version}"')):
         path = repository / relative
         text = path.read_text(encoding='utf-8')
         assert old in text
@@ -185,13 +185,10 @@ def vendoring(repository, version):
     return repository
 
 
-def with_lint_scope(repository, value='["src"]'):
+def with_lint_scope(repository):
     path = repository / 'pyproject.toml'
-    text = path.read_text(encoding='utf-8')
-    if 'lint_scope = ' in text:
-        text = '\n'.join(line for line in text.splitlines() if not line.startswith('lint_scope = ')) + '\n'
-    path.write_text(text.replace('gate = "scripts/prepush_select.py"',
-                                 f'gate = "scripts/prepush_select.py"\nlint_scope = {value}'), encoding='utf-8')
+    path.write_text(path.read_text(encoding='utf-8').replace(
+        'gate = "scripts/prepush_select.py"', 'gate = "scripts/prepush_select.py"\nlint_scope = ["src"]'), encoding='utf-8')
 
 
 def without_pre_commit(repository):
@@ -205,27 +202,29 @@ PRE_COMMIT_MISSING = ('development dependencies must include pre-commit, which r
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('version', ['0.10.1', '0.14.0'])
-def test_a_project_on_an_older_testkit_is_judged_by_its_own_contract(repository, version):
+@pytest.mark.parametrize('version', ['0.10.1', '0.21.9'])
+def test_a_project_on_a_testkit_below_the_oldest_accepted_has_the_one_problem(repository, version):
     vendoring(repository, version)
     with_lint_scope(repository)
-    without_pre_commit(repository)
-    assert repository_problems(repository) == []
-    with_lint_scope(repository, '"src"')
-    assert repository_problems(repository) == ['[tool.atc-testkit] lint_scope must be a list of strings']
+    assert repository_problems(repository) == [
+        f'atc-testkit {version} is older than 0.22.0, the oldest accepted: upgrade it under the atc release '
+        ".atc/atc.lock pins (docs/TESTKIT.md § Upgrading a project's testkit)"]
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize('version', ['0.15.0', '1.0.0'])
-def test_a_project_on_testkit_0_15_0_or_later_takes_the_lint_stage_rules(repository, version):
-    vendoring(repository, version)
+@pytest.mark.parametrize('version', ['0.22.0', '0.22.1', '1.0.0'])
+def test_a_project_on_the_oldest_accepted_testkit_or_later_passes(repository, version):
+    assert repository_problems(vendoring(repository, version)) == []
+
+
+@pytest.mark.unit
+def test_lint_scope_is_no_key(repository):
     with_lint_scope(repository)
     assert repository_problems(repository) == [LINT_SCOPE_REFUSED]
 
 
 @pytest.mark.unit
 def test_a_repository_without_the_lint_config_has_not_adopted_the_stage_and_needs_no_pre_commit(repository):
-    vendoring(repository, '0.15.0')
     without_pre_commit(repository)
     assert repository_problems(repository) == [PRE_COMMIT_MISSING]
     (repository / '.pre-commit-config.yaml').unlink()

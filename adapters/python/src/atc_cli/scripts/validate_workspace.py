@@ -60,7 +60,6 @@ SUPPORTING_PATH = re.compile(r"[A-Za-z0-9._/-]+")
 HARDCODED_GOVERNANCE_SOURCE = re.compile(r"[A-Za-z0-9_.-]+/agent-traffic-control\b")
 POINTER_MARKER = "<!-- atc:governance -->"
 GOVERNANCE_INDEX_RELATIVE = Path("shared") / "governance" / "INDEX.md"
-POLICY_RELATIVE = GOVERNANCE_INDEX_RELATIVE
 VENDORED_GOVERNANCE = ATC_DIR / "governance"
 ATC_README = ATC_DIR / "README.md"
 TASKS_DIR = ATC_DIR / "tasks"

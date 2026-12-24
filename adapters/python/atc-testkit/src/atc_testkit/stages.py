@@ -317,11 +317,6 @@ def worker_memory_source(root: Path | None, environ: Mapping[str, str] | None = 
     return host_workers.PER_WORKER_MIB * host_workers.MIB, MEMORY_DEFAULT
 
 
-def worker_memory(root: Path | None, environ: Mapping[str, str] | None = None) -> int:
-    """Bytes one worker is counted to need (``worker_memory_source``)."""
-    return worker_memory_source(root, environ)[0]
-
-
 def resolve_workers(flag: int | None = None, environ: Mapping[str, str] | None = None,
                     config: Path | None = None, root: Path | None = None) -> Workers:
     """The flag, then a nesting run's 1, then ``test_workers`` in the host file unless ``CI`` is set, then the
