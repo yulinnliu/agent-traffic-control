@@ -17,9 +17,9 @@ prints one verdict line on success; a refusal prints `STOP <TOKEN>: ...` or
 | Step | Who | Command |
 | --- | --- | --- |
 | 1. Open the task | coordinator | `atc task create "<title>" --project <project> [--tests <level>]` |
-| 2. Work and test | writer | `atc test <ID>`; under `strict` the step report lists the guards |
+| 2. Work and test | writer | commit, then `atc test <ID>`; under `strict` the step report lists the guards |
 | 3. Check and report | writer | `atc task report <ID> --done "<text>"`: checks the tip against `main` and writes the step report `~/.atc/reports/<ID>-<sha>.md` |
-| 4. Review | reviewer | `atc test <ID> --sha <sha>`, `atc test <ID> --candidate --sha <sha>`; under `strict` also `atc test <ID> --mutants <file> --sha <sha>`; verdict to `~/.atc/reports/<ID>-<sha>-review.md` |
+| 4. Review | reviewer | `atc test <ID> --lint --sha <sha>`, `atc test <ID> --candidate --sha <sha>`; under `strict` also `atc test <ID> --mutants <file> --sha <sha>`, before the candidate; verdict to `~/.atc/reports/<ID>-<sha>-review.md` |
 | 5. Integrate | the Owner | `atc integrate <ID> --sha <sha>` |
 | 6. Close | coordinator | `atc task close <ID> --check`, then `atc task close <ID>` |
 | 7. Push | the Owner | `atc push <project>` after the coordinator's `atc push <project> --check` |
@@ -65,7 +65,10 @@ atc test <ID> -- tests/test_one.py
 
 `atc test <ID>` runs the tests related to the task's changes since its
 `base_sha`, in the worktree's test directory, isolated in the scratch
-`<ID>`; it prints `LOG <path>` and one summary line. `--all` runs the full
+`<ID>`; it prints `LOG <path>` and one summary line. A run counts for the
+worktree's `HEAD`, so the writer commits the change before the run the step
+report is to show: one made earlier is not at the tip, and the report then says
+`Tests: MISSING` (`TASKS.md` § Step report). `--all` runs the full
 suite and `-v` streams pytest's output. A command that opens windows runs
 under `atc test --private -- <command>` (`docs/TESTKIT.md` § Private
 desktop). A root writer also runs the checks root `AGENTS.md` § Changing
@@ -95,20 +98,27 @@ The reviewer, as `atc-review` `references/reviewer.md` "Reviewer: the
 review" says:
 
 ```text
-atc test <ID> --sha <sha>
-atc test <ID> --candidate --sha <sha>
+atc test <ID> --lint --sha <sha>
 atc test <ID> --mutants <mutants.json> --sha <sha>
+atc test <ID> --candidate --sha <sha>
 ```
 
-`--sha` exports the reviewed commit into the scratch `<ID>-<sha7>` and builds
-its environment once. `--candidate` runs the integration verifier on the
+The lint stage runs before the reviewer reads the diff, the mutants only under
+`strict` (`VERIFICATION.md` § Independent review). In a project without a lint
+stage `--lint` prints `LINT_NOT_CONFIGURED`, checks nothing and exits 0
+(`TESTKIT.md` § Lint stage). A test the reviewer chooses itself runs with
+`atc test <ID> --sha <sha> -- <test>`. `--sha` exports the reviewed commit into
+the scratch `<ID>-<sha7>` and builds its environment once.
+
+`--candidate` runs the integration verifier on the
 candidate `atc integrate` would build, without a slot, a ref update or the
 Owner's run; its PASS is recorded, and `atc integrate` reuses it while the
 candidate and its inputs are unchanged
 (`shared/conformance/verification-evidence/README.md` § Integration reuse).
 Run it while no integration runs. A refusal is a blocker finding. The
 verdict's first line is its token; a PASS ends with
-`atc integrate <ID> --sha <sha>`.
+`atc integrate <ID> --sha <sha>`. Its whole form is in the `atc-review` skill,
+[Reviewer: the verdict block](../shared/skills/atc-review/references/reviewer.md#reviewer-the-verdict-block).
 
 ## 5. The Owner integrates
 
@@ -120,8 +130,11 @@ atc integrate <ID> --sha <sha>
 ```
 
 The ID names the repository by its prefix and the branch by the record's
-`branch`; without `--sha` the newest PASS review report names the reviewed
-SHA. A branch rebased onto `main` after the review carries the approval over
+`branch`. With `--sha` it reads no review report, so the Owner reads the verdict
+first; without `--sha` the newest PASS review report names the reviewed SHA, and
+with none the run stops with `NO_PASS_REVIEW`.
+
+A branch rebased onto `main` after the review carries the approval over
 when every patch-id matches; the command still names the reviewed SHA, and
 `atc integrate` takes the rebased tip from the record's branch and records it
 as `reviewed`, with the reviewed SHA as `carried_over_from`. A command naming

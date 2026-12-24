@@ -61,6 +61,13 @@ files that connect them to the testkit.
 | `AGENTS.md` | `## Integration verification` and `## Task records` |
 | `src/my_project/`, `tests/test_dates.py` | the module and its test |
 
+It has no lint stage, so runs print `LINT_NOT_CONFIGURED`, which is not a failure;
+step 7 of § Upgrading a project's testkit adds one.
+
+A new project needs a repository first: create an empty one on your Git host and
+`git clone` it. In the clone, `git branch --show-current` prints `main`; when it
+prints another name, run `git switch -c main`.
+
 Set a project up before `atc add`, in the project's own checkout and from your
 own terminal:
 

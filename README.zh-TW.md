@@ -210,24 +210,32 @@ flowchart LR
 在 workspace 資料夾（也就是 clone 下來的 `atc`）啟動 coordinator，告訴它你要做
 什麼：「用 atc-coordinator skill，在 my-project 開一個任務修日期解析。」它會開
 任務，再啟動 writer 和 reviewer，或把各自的 brief 交給你去啟動。writer 在
-`atc task create` 印出的 worktree（`worktrees/my-project/<tool>+<ID>`）裡工作。
-新的 worktree 沒有執行環境：writer 先建立它（`uv sync --locked`），並在
-`atc task report` 之前 commit 變更。
+`atc task create` 印出的 worktree（`worktrees/my-project/<tool>+<ID>`）裡工作，
+其他角色的指令都在 workspace 資料夾執行。新的 worktree 沒有執行環境：writer 先建立它
+（`uv sync --locked`）。writer 要先 commit 變更再跑 `atc test`，因為
+`atc task report` 只列出它所報告的那個 commit 的測試執行。
 
-`<ID>` 是任務 ID，`<sha>` 是審過的 commit，指令如下：
+`<ID>` 是任務 ID，`<sha>` 是審過的 commit，`standard` 等級的任務指令如下：
 
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator：任務紀錄、branch、worktree
-atc test <ID>                                               # writer：這次變更影響到的測試
+atc test <ID>                                               # writer，commit 之後：這次變更影響到的測試
 atc task report <ID> --done "<text>"                        # writer：能不能整合？並寫出報告
+atc test <ID> --lint --sha <sha>                            # reviewer：讀變更之前先跑 lint
 atc test <ID> --candidate --sha <sha>                       # reviewer：在結果上跑專案的檢查
 atc integrate <ID> --sha <sha>                              # Owner：移動 main
 atc task close <ID>                                         # coordinator：worktree、branch、scratch
 atc push my-project                                         # Owner：發布 main
 ```
 
-session 之間的流程由 `atc-coordinator` 和 `atc-review` 兩個 skill 負責；每一步
-可能遇到的拒絕寫在 [`docs/WORKFLOW.md`](docs/WORKFLOW.md)。
+輸出裡的 `LINT_NOT_CONFIGURED` 不是失敗，只是專案沒有 lint 階段。reviewer 會把
+verdict 存成檔案，格式見
+[atc-review skill](shared/skills/atc-review/references/reviewer.md#reviewer-the-verdict-block)
+（英文）；整合前請自己先讀過，因為 `atc integrate` 加了 `--sha` 就不會去讀它。
+
+session 之間的流程由 [`atc-coordinator`](shared/skills/atc-coordinator/SKILL.md)
+和 [`atc-review`](shared/skills/atc-review/SKILL.md) 兩個 skill 負責；每一步可能
+遇到的拒絕寫在 [`docs/WORKFLOW.md`](docs/WORKFLOW.md)。
 
 ## 指令
 

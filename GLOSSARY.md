@@ -21,8 +21,8 @@ authority, never chosen for convenience, and never mixed across modules.
 
 **Workspace map.** `workspace.yaml`: the machine-local file resolving a
 logical project name to its repository, worktree and state directories.
-The `atc` command finds it from the nearest parent directory or from the
-checkout it was installed from; `ATC_ROOT` is an optional override. Project
+The `atc` command finds it in the working directory or the
+nearest directory above it; `--root` and `ATC_ROOT` are optional overrides. Project
 repositories never need to know where it is.
 
 **Persistent state.** A project's accumulated data under `state/`, produced

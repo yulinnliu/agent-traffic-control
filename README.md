@@ -240,25 +240,35 @@ Start the coordinator in the workspace folder, the `atc` clone, and tell it
 what you want: "Use the atc-coordinator skill: open a task in my-project to fix
 the date parser." It opens the task, then starts the writer and the reviewer or
 gives you the brief to start each with. The writer works in the worktree
-`atc task create` prints, `worktrees/my-project/<tool>+<ID>`. A new worktree has
-no environment: the writer first builds it (`uv sync --locked`), and commits its
-change before `atc task report`.
+`atc task create` prints, `worktrees/my-project/<tool>+<ID>`; the other roles'
+commands run in the workspace folder. A new worktree has no environment: the
+writer first builds it (`uv sync --locked`). The writer commits its change before
+`atc test`, because `atc task report` lists only the test runs of the commit it
+reports.
 
-With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands are:
+With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands of a
+`standard` task are:
 
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator: record, branch, worktree
-atc test <ID>                                               # writer: the tests the change affects
+atc test <ID>                                               # writer, after the commit: the tests the change affects
 atc task report <ID> --done "<text>"                        # writer: would it integrate? writes the report
+atc test <ID> --lint --sha <sha>                            # reviewer: the lint stage, before reading the change
 atc test <ID> --candidate --sha <sha>                       # reviewer: the project's check on the result
 atc integrate <ID> --sha <sha>                              # Owner: move main
 atc task close <ID>                                         # coordinator: worktree, branch, scratch
 atc push my-project                                         # Owner: publish main
 ```
 
-The `atc-coordinator` and `atc-review` skills carry the protocol between the
-sessions, and [`docs/WORKFLOW.md`](docs/WORKFLOW.md) gives each step's
-refusals.
+`LINT_NOT_CONFIGURED` in a run's output is not a failure: the project has no lint
+stage. The reviewer saves its verdict as a file in
+[this form](shared/skills/atc-review/references/reviewer.md#reviewer-the-verdict-block);
+read it before you integrate, because `atc integrate` with `--sha` does not.
+
+The [`atc-coordinator`](shared/skills/atc-coordinator/SKILL.md) and
+[`atc-review`](shared/skills/atc-review/SKILL.md) skills carry the protocol
+between the sessions, and [`docs/WORKFLOW.md`](docs/WORKFLOW.md) gives each
+step's refusals.
 
 ## Commands
 

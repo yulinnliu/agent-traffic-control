@@ -162,9 +162,10 @@ placed at `projects/<name>` when `--url` is omitted. `add` commits the files it
 creates on the project's `main` and records the commit, as `atc sync` does.
 When it stops, nothing is registered; fix what it names and run the same
 command again. The layout it expects is
-in `docs/LAYOUT.md`. `atc` finds the workspace from the nearest
-`workspace.yaml` above the working directory or from the checkout it was
-installed from; `ATC_ROOT` is an optional override, never a requirement.
+in `docs/LAYOUT.md`. Run `atc` inside the workspace folder: it takes the nearest
+`workspace.yaml` in the working directory or above it, unless `--root` or
+`ATC_ROOT` names another workspace (`shared/conformance/CLI.md` § Root
+resolution).
 
 ## Keeping installed files current
 
