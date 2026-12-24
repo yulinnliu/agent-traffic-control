@@ -1,0 +1,25 @@
+task_id: ATC-0145
+title: A new user reaches the first integrated task from the documents alone
+repository: yulinnliu/agent-traffic-control
+base_sha: 53b4ce0e18b1f2d1deb7e8fd9d7fd6b13f9eca23
+scope: 'A test of 0.19.0 followed only the public documents in an isolated environment on Windows and did not reach an integrated task. This task fixes what it found, before 1.0.0. The design confirms each finding on the current `main` with its evidence before it proposes a change, and says so where a finding does not hold. Blocking: - `atc add` leaves the files it creates uncommitted; `atc task create` then stops with `NO_GOVERNANCE_BINDING` and the hint `atc sync`, and `atc sync` stops with `CHECKOUT_DIRTY` on those same files. A commit made by hand is one `atc push` refuses as unrecorded. `atc add` ends with the recorded commit `atc sync` makes, on both of its forms (`--url` and an existing checkout). - No document shows how to set a project up for `atc test`. The documents hold a minimal project in full, with the command that brings in the testkit, and a test keeps that example working. Slowing: - `atc guard --install` writes to the default Claude and Codex folders when `CLAUDE_CONFIG_DIR`
+  or `CODEX_HOME` names another, so the hook is absent without a word there. - A set `CODEX_HOME` makes `atc task create` stop with `HARNESS_UNKNOWN` in a Claude Code session, and the message names no variable. - The install instructions name `## Integration verification` but not `## Task records`, and do not say how either reaches `main` so that `atc push` accepts it. - `atc doctor` ends `NOT_READY` after a correct install and says "run clone setup", which no document defines. - A Git identity is not named as a prerequisite, and an `atc sync` that fails at its commit leaves its files staged. - `VENV_MISSING` in a new worktree gives a hint that does not fix it, and the task walkthrough does not mention the environment. - `atc add --url` refuses a local path; the README does not name the other form. - The README does not say in which folder each session starts or how the first one is started. - `ATC_TMP_UNSUITABLE` does not say what to do. Also: `atc add` of a second project repeats the first
+  one''s lines, and prints one line per file. After the integration the coordinator repeats the test of the documents; that run is not part of this task.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 53b4ce0e18b1f2d1deb7e8fd9d7fd6b13f9eca23
+branch: claude+ATC-0145
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-24 「開 task」, on the coordinator''s proposal: one task for all eleven findings, then the test again, and 1.0.0 only after it passes.'
+- 'Same approval: `atc add` commits its own files; the documents gain a minimal project that can be copied and that a test keeps working.'
+- 'Owner 2026-12-24, design choice 1: a stopped atc add keeps the clone, registers nothing, and the same command continues.'
+- 'Owner 2026-12-24, design choice 2, a governance change: when the commit of a sync fails, the files sync wrote return to HEAD; another writer''s change is never taken back.'
+- 'Owner 2026-12-24, design choice 3: the minimal project is files in the repository, shared/templates/project/, explained in docs/TESTKIT.md.'
+- 'Owner 2026-12-24, design choice 4: atc guard follows CLAUDE_CONFIG_DIR and CODEX_HOME, and the settings file there is write-protected.'
