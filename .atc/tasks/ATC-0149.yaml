@@ -1,0 +1,22 @@
+task_id: ATC-0149
+title: The hook reads a command behind a PowerShell assignment, eval, a quoted cmd /c, a line continuation and a shift
+repository: yulinnliu/agent-traffic-control
+base_sha: cc9511a974510e0597c37076c5710abad3a80ab5
+scope: '- The PreToolUse hook (`adapters/python/src/atc_cli/scripts/pretooluse_hook.py`, `shell_words.py`; specification `docs/ENFORCEMENT.md` § PreToolUse hook) lets five spellings of a denied call pass. Each is reproduced first by a test that fails on the base, then fixed. - 1. PowerShell, the command whose output a variable takes: `$x = git push origin main` is not compared with the command rules, and `$x = iex ''...''` and `$x = Start-Process ...` are not read for write targets. The known limit in `docs/ENFORCEMENT.md` that says so goes. - 2. Bash `eval "git push origin main"`: the string is not compared with the command rules. - 3. `cmd /c "git push origin main"`, the line quoted as one string: the same. `docs/ENFORCEMENT.md` § Matching says `cmd /c` resolves to the command it launches; the text and the behaviour agree afterwards. - 4. A Bash line continuation: `git push origin \` with `main` on the next line. - 5. A shift in a Bash arithmetic expression read as a heredoc, which hides
+  every line after it: `X=$((1<<n | 2))`, `X=$(( (1<<n) + 1 ))` (`shell_words.py`, `HEREDOC`). A real heredoc''s body is still not read as commands. - For each item, both harnesses and both shells where the spelling exists there, and the write-target reading beside the command rules. The counterpart that is harmless stays allowed and has a test (`$x = git status`, `eval "echo hi"`, `cmd /c "dir"`, a continued `git status`, a real heredoc whose body holds a denied text). - What stays unread is a known limit in `docs/ENFORCEMENT.md`, not a new item here. A further bypass found on the way is reported, not fixed, unless the same change closes it. - No design document: the choices are settled here. If one turns out to need the Owner, the writer reports it before implementing that item. - Out of scope: `policies/hard-deny.yaml`, new command rules, version numbers, release notes.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: cc9511a974510e0597c37076c5710abad3a80ab5
+branch: claude+ATC-0149
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-25: the command whose output a PowerShell variable takes is read by the hook in a task of its own, opened after ATC-0148 is integrated and finished before 1.0.0.'
+- 'Owner 2026-12-25: 「併入下一個 hook task」, on `eval`, `cmd /c` quoted whole and the line continuation.'
+- 'Owner 2026-12-25: 「已整合，開下一個 hook task」, after hearing that the shift read as a heredoc and the wording on `cmd /c` are part of it.'
+- 'Owner 2026-12-25: 「一起補」, before the review, on three more spellings the writer found: a command behind a wrapper such as timeout, xargs, nice and sudo; a substitution inside double quotes, as in X="$(git push origin main)"; and the string of PowerShell iex. The other known limits stay as documented.'
