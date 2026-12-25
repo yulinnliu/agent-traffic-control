@@ -133,7 +133,8 @@ point here.
    `.atc/atc.lock` to the installed release; until then the task flow stops
    with `STOP RELEASE_MISMATCH`. Sync refuses a project whose vendored
    testkit is older than the oldest accepted (§ Adoption); that project
-   upgrades first, under the `atc` release its `.atc/atc.lock` pins.
+   upgrades first, from step 2 on, under the `atc` release its
+   `.atc/atc.lock` pins, to the testkit of the release it moves to.
 2. **Collect the deltas.** Read the `atc-testkit` table and § Breaking of
    every release note from the vendored version to the target one
    (each version's GitHub Release,

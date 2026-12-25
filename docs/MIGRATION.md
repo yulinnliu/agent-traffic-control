@@ -7,14 +7,41 @@ first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
 ## Upgrade
 
 1. In each project, under the installed 0.x: bring what the table marks with
-   **first** to its new form, on `main`.
-2. With no session running, the Owner installs 1.0.0 (`WORKFLOW.md` § Installing
-   a release).
+   **first** to its new form, on `main`. § Finding the first rows says where to
+   look; `atc doctor` of 0.19.0 reports none of them.
+2. With no session running, the Owner brings the workspace to the release, then
+   installs 1.0.0 (`WORKFLOW.md` § Installing a release). When `workspace.yaml`
+   has `governance_checkout`, run this in the checkout it names, clean and on
+   `main` (`.` is the workspace directory itself); without that key there is
+   nothing to bring, since `atc sync` fetches the release:
+
+   ```text
+   git fetch origin --tags
+   git merge --ff-only v1.0.0
+   ```
+
 3. `atc guard`; when it reports an entry as missing or outdated,
    `atc guard --install`.
 4. `atc sync`. Until then a project's task commands stop with
    `RELEASE_MISMATCH`.
 5. Change old command spellings in the project's scripts and CI, then push.
+
+When 1.0.0 is installed already and `atc sync` refuses a project with
+`TESTKIT_CONTRACT_FAILED`, a row marked **first** is still open there: take
+§ Way back, finish the rows, then upgrade again.
+
+## Finding the first rows
+
+- Testkit: the wheel's version in `vendor/`, and `lint_scope` in
+  `pyproject.toml`.
+- Reports and digests, only in a project with its own verifier: search it for
+  `atc-verification-report/` and for the code that fills `dependency_inputs`.
+- Decisions: in `.atc/tasks/`, on `main` and on the branch of each open task, a
+  `decisions:` followed by `key:` lines in place of `- ` lines.
+- Branches and locks: `git worktree list --porcelain` in the project prints
+  both for each worktree.
+
+§ Check does not report an old report schema, a digest, a branch or a lock.
 
 ## Old and new
 
@@ -25,18 +52,19 @@ An old command or option is a usage error, exit 2.
 | `atc test --list [ID]` | `atc scratch list [ID]`; its `--json` rows are under `scratches`, not `items` |
 | `atc test ID --clean` | `atc scratch clean ID`; it exits 3, not 1, when it deleted a scratch and was refused another |
 | `atc sync`, `push`, `add` and `guard --install` exit 1 or 2 when they stopped after a change | they exit 3; their 1 and 2 mean that nothing changed |
-| `atc test ID --json` without `--candidate` | a usage error; a run ignored it |
+| `atc test --json` without `--candidate` or `--timings` | a usage error; a run ignored it |
 | `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
-| `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks`, `--live-codex-hooks` |
+| `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |
 | `atc doctor` exits 1 on a NOTE | exits 1 on an ERROR alone |
 | `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, `PROJECT_PROBLEMS` |
 | `atc guard --json`: `legacy` | gone |
-| **first**: `atc-testkit` older than 0.22.0 | 0.22.0 or later (`TESTKIT.md` § Upgrading a project's testkit) |
+| **first**: `atc-testkit` older than 0.22.0 | the testkit of 1.0.0, which its release notes name, vendored under 0.x from step 2 of `TESTKIT.md` § Upgrading a project's testkit |
 | **first**: `[tool.atc-testkit]` `lint_scope` | no key |
-| **first**: reports `atc-verification-report/1`, `/2` | `/3`; another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |
+| **first**: reports `atc-verification-report/1`, `/2` | `/3` (`shared/conformance/verification-evidence/README.md` § Report); another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |
 | **first**: a digest of raw bytes in `dependency_inputs` | the SHA-256 of the bytes without carriage returns |
 | **first**: a task record's `decisions` as an object | a list of text lines |
-| **first**: an open task on a branch `worktree-<harness>+<ID>`, or with a lock other than `<harness>:<ID>` | integrated or closed; later it is `IDENTITY_MISMATCH` |
+| **first**: an open task's lock other than `<harness>:<ID>` | that lock: in the project, `git worktree unlock <worktree>`, then `git worktree lock --reason <harness>:<ID> <worktree>`; until then the close is `IDENTITY_MISMATCH`, for most such locks under 0.19.0 too |
+| **first**: an open task on a branch `worktree-<harness>+<ID>` | closed, once its lock is right: `atc task close <ID>` after its integration, or with `--abandon`; later it is `IDENTITY_MISMATCH` |
 | evidence `atc-verification-evidence/2` | `/3` alone |
 | `~/.atc/enforcement/pretooluse.json` | read by nothing; delete it |
 | lines without `project` in `~/.atc/run/timings.jsonl` | skipped |
@@ -52,6 +80,8 @@ An old command or option is a usage error, exit 2.
 
 With no session running, the Owner installs v0.19.0 again and runs
 `atc sync --revision 7d03cc6e6b87239f7242d4deaa82cff569e88a99`, the commit of
-v0.19.0. Scripts and CI take the old spellings again; the rows marked **first**
-stay, since 0.19.0 accepts their new form. `atc doctor` of 0.19.0 reports
-`ATC_BELOW_MIN` while `main` asks for 1.0.0.
+v0.19.0; push the commits it makes in the projects. Scripts and CI take the old
+spellings again; the rows marked **first** stay, since 0.19.0 accepts their new
+form. While `main` asks for 1.0.0, `atc doctor` of 0.19.0 reports
+`ATC_BELOW_MIN`, prints `NOT_READY` and exits 1; task commands work all the
+same.
