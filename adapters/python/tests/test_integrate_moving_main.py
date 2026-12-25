@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import atc_cli
 import git_integrate as gi
 import git_preflight as gp
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
@@ -275,6 +276,15 @@ def test_a_rebase_that_is_not_equivalent_is_refused(
     assert after == "hint: the rebased tip needs a fresh review; integrate the SHA that review names"
     assert not marker.exists()
     assert main_tip(repo) == before
+
+
+def test_a_refused_carry_over_prints_the_refusals_verdict(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    reviewed, _rebased = squashed(repo)
+    assert atc_cli.main(["--root", str(repo.parent), "integrate", "ATC-0001", "--sha", reviewed, "--json"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    assert (data["verdict"], data["refusal"]["verdict"], data["refusal"]["reason"]) == (
+        "STOP", "STOP", "CARRY_OVER_REFUSED")
+    assert data["reason"] == "FAST_FORWARD"
 
 
 def test_a_conflicting_replay_is_refused_even_when_the_patch_ids_match(

@@ -94,6 +94,8 @@ def test_the_envelope_leads_with_command_verdict_exit_code_and_hint() -> None:
     assert wrapped == {"command": "atc x", "verdict": "STOP", "exit_code": 1, "hint": "do y", "detail": 1}
     refused = cli_conventions.envelope("atc x", 1, {"refusal": {"verdict": "STOP", "hint": "do z"}})
     assert (refused["verdict"], refused["hint"]) == ("STOP", "do z")
+    stopped = cli_conventions.envelope("atc x", 3, {"verdict": "FF", "refusal": {"verdict": "PARTIAL"}})
+    assert stopped["verdict"] == "PARTIAL"
     assert cli_conventions.envelope("atc tests list", 0, [1], "scratches") == {
         "command": "atc tests list", "verdict": "OK", "exit_code": 0, "hint": None, "scratches": [1]}
     assert cli_conventions.envelope("atc y", 3, {})["verdict"] == "PARTIAL"
@@ -203,7 +205,9 @@ def test_every_json_result_starts_with_the_same_four_keys(tmp_path: Path, tmp_pa
             continue
         if (list(result)[:4] != ["command", "verdict", "exit_code", "hint"] or result["exit_code"] != code
                 or result["command"] != "atc " + " ".join(words) or code != expected
-                or not isinstance(result["hint"], str | None)):
+                or not isinstance(result["hint"], str | None)
+                or "refusal" in result and (not {"verdict", "reason", "detail", "hint"} <= set(result["refusal"])
+                                            or result["refusal"]["verdict"] != result["verdict"])):
             wrong[command] = (code, result, captured.err)
     assert not wrong, "\n".join(f"{command}: {found}" for command, found in wrong.items())
 
@@ -256,18 +260,21 @@ def test_remove_asks_on_stderr_and_an_end_of_input_is_no(
         assert worktrees.is_dir() and path.read_bytes() == before
 
 
+@pytest.mark.parametrize(("command", "argv"), [("test", ["--candidate"]), ("integrate", [])],
+                         ids=["candidate", "integrate"])
 def test_a_candidate_run_the_testkit_refuses_prints_its_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                capsys: pytest.CaptureFixture[str]) -> None:
+                                                                capsys: pytest.CaptureFixture[str], command: str,
+                                                                argv: list[str]) -> None:
     import git_integrate
 
     def refuse(*_args, **_kwargs):
         raise git_integrate.locations.Refusal("TMP_UNSUITABLE", "too long")
     monkeypatch.setattr(git_integrate.locations, "enter", refuse)
-    assert call(["--root", str(tmp_path), "test", TASK, "--candidate", "--json"]) == 9
+    assert call(["--root", str(tmp_path), command, TASK, *argv, "--json"]) == 9
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert list(result.values())[:4] == ["atc test", "REFUSED", 9, None]
-    assert result["refusal"]["reason"] == "TMP_UNSUITABLE" and captured.err == "STOP TMP_UNSUITABLE: too long\n"
+    assert list(result.values())[:4] == [f"atc {command}", "REFUSED", 9, None]
+    assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("REFUSED", "TMP_UNSUITABLE") and captured.err == "STOP TMP_UNSUITABLE: too long\n"
 
 
 @pytest.mark.parametrize(("name", "token"), [("Bad_Name", "PROJECT_NAME_INVALID"), ("root", "PROJECT_NAME_RESERVED")])

@@ -148,10 +148,12 @@ def refuse(refusal: Refusal, as_json: bool = False, **fields) -> int:
 
 
 def envelope(command: str, exit_code: int, payload: object, list_key: str = "items") -> dict:
-    """The `--json` object: `command`, `verdict`, `exit_code`, `hint`, then the command's own fields."""
+    """The `--json` object: `command`, `verdict`, `exit_code`, `hint`, then the command's own fields. Beside a
+    `refusal` the verdict is the refusal's (shared/conformance/CLI.md § Output)."""
     fields = dict(payload) if isinstance(payload, dict) else {list_key: payload}
     refusal = fields.get("refusal") if isinstance(fields.get("refusal"), dict) else {}
-    verdict = fields.get("verdict") if isinstance(fields.get("verdict"), str) else refusal.get("verdict")
+    own = fields.get("verdict") if isinstance(fields.get("verdict"), str) else None
+    verdict = refusal.get("verdict") or own
     hint = fields.get("hint") if isinstance(fields.get("hint"), str) else refusal.get("hint")
     for key in ("command", "verdict", "exit_code", "hint"):
         fields.pop(key, None)

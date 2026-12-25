@@ -139,8 +139,9 @@ stdout:
 
 - `command` is `atc <command>` plus the subcommand.
 - `verdict` is the command's verdict token; a command without one gives the
-  exit code's name.
-- `hint` is the concrete fix for a refusal as text, or `null`.
+  exit code's name. Beside a `refusal` it is `refusal.verdict`, the exit
+  code's name: `STOP` for 1, `ERROR` for 2, `PARTIAL` for 3, `REFUSED` for 9.
+- `hint` is the next step as text, for a refusal the concrete fix, or `null`.
 - A result that is a list sits under a named key (`tasks`, `scratches`,
   `items`).
 

@@ -52,6 +52,9 @@ An old command or option is a usage error, exit 2.
 | `atc test --list [ID]` | `atc scratch list [ID]`; its `--json` rows are under `scratches`, not `items` |
 | `atc test ID --clean` | `atc scratch clean ID`; it exits 3, not 1, when it deleted a scratch and was refused another |
 | `atc sync`, `push`, `add` and `guard --install` exit 1 or 2 when they stopped after a change | they exit 3; their 1 and 2 mean that nothing changed |
+| `atc integrate --json` with a `refusal`: `verdict` is `FF`, `NO_FF` or `RECOVERED` when the stop came after the preflight | `verdict` is `refusal.verdict`; `preflight.verdict` of `--check` keeps `FF` and `NO_FF` |
+| `atc integrate --json` and `atc test ID --candidate --json` at exit 3: `refusal.verdict` is `STOP` | `PARTIAL`; the stderr line stays `STOP <TOKEN>` |
+| `atc integrate --json` at exit 9: `verdict` and `refusal.verdict` are `STOP` | `REFUSED`, as `atc test ID --candidate --json` prints it; the stderr line stays `STOP <TOKEN>` |
 | `atc test --json` without `--candidate` or `--timings` | a usage error; a run ignored it |
 | `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |

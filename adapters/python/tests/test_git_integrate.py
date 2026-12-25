@@ -869,7 +869,7 @@ def test_post_integration_checkout_change_keeps_recovery_ref(
     assert integrate(repo, "topic", tip, "--json") == 3
     data = json.loads(capsys.readouterr().out)
     assert data["recovery_required"] is True
-    assert data["refusal"]["reason"] == "RECOVERY_REQUIRED"
+    assert (data["refusal"]["verdict"], data["refusal"]["reason"]) == ("PARTIAL", "RECOVERY_REQUIRED")
     assert data["main_after"] == tip
     assert data["candidate_ref"] == f"refs/atc/integration-candidates/{tip}"
     assert run_git(repo, "for-each-ref", "--format=%(refname)", "refs/atc/integration-candidates") == data["candidate_ref"]
@@ -1008,6 +1008,26 @@ def test_json_stop_carries_preflight(repo: Path, capsys: pytest.CaptureFixture[s
     data = json.loads(capsys.readouterr().out)
     assert (data["verdict"], data["reason"], data["main_before"], data["main_after"]) == ("STOP", "CONFLICT", before, before)
     assert data["preflight"]["evidence"]["conflict_files"] == ["a.txt"]
+
+
+@pytest.mark.unit
+def test_a_refusal_names_its_exit_code() -> None:
+    found = [integration_stop.Refused("REF_DRIFT", "d", code) for code in (1, 2, 3)]
+    assert [one.as_dict()["verdict"] for one in found] == ["STOP", "ERROR", "PARTIAL"]
+    assert [one.lines()[0].split()[0] for one in found] == ["STOP", "ERROR", "STOP"]
+
+
+@pytest.mark.integration
+def test_a_stop_after_the_preflight_prints_the_refusals_verdict(repo: Path,
+                                                                capsys: pytest.CaptureFixture[str]) -> None:
+    declare_verifier(repo, json.dumps([sys.executable, "-c", "raise SystemExit(1)"]))
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert atc_cli.main(["--root", str(repo.parent), "integrate", "ATC-0001", "--sha", tip, "--json"]) == 3
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    assert (data["verdict"], data["exit_code"], data["refusal"]["verdict"]) == ("PARTIAL", 3, "PARTIAL")
+    assert (data["reason"], data["candidate_sha"]) == ("FAST_FORWARD", tip)
+    assert refusal(captured.err)[0].startswith("STOP VERIFICATION_FAILED: ")
 
 
 REPORT = {

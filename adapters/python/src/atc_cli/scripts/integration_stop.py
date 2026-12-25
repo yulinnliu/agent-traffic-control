@@ -1,6 +1,7 @@
 """The stops of an integration and their exit codes (GIT_WORKFLOW.md § Command results)."""
 from __future__ import annotations
 
+import cli_conventions
 import git_preflight as gp
 
 STOP_BEFORE_CANDIDATE = 1
@@ -59,17 +60,14 @@ class Refused(Exception):
         self.extra = extra or []
         self.evidence = evidence
 
-    @property
-    def kind(self) -> str:
-        return "ERROR" if self.code == ERROR else "STOP"
-
     def lines(self) -> list[str]:
         if self.code == ERROR:
             return [f"ERROR {self.token} {self.detail}", *self.extra]
         return [f"STOP {self.token}: {self.detail}", f"hint: {self.next}", *self.extra]
 
     def as_dict(self) -> dict:
-        found = {"verdict": self.kind, "reason": self.token, "detail": self.detail, "hint": self.next}
+        found = {"verdict": cli_conventions.EXIT_NAMES[self.code], "reason": self.token,
+                 "detail": self.detail, "hint": self.next}
         return {**found, "evidence": self.evidence} if self.evidence is not None else found
 
 

@@ -739,12 +739,8 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
         code, result = integrate(target, steps)
         result.update(settled.notes)
     except locations.Refusal as refusal:
-        print(f"STOP {refusal.token}: {refusal.detail}", file=sys.stderr)
-        if args.json:
-            print(json.dumps({**payload, "refusal": {
-                "verdict": "STOP", "reason": refusal.token, "detail": refusal.detail, "hint": None,
-            }}, indent=2))
-        return refusal.code
+        return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code),
+                                      args.json, **payload)
     except Refused as refusal:
         _print_refusal(refusal, payload, args.json)
         return refusal.code
