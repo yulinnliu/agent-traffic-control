@@ -243,7 +243,11 @@ cost (§ Cost).
    with `STOP NOT_INTEGRATED` or `STOP RECORD_MISSING` (exit 1), or
    `ERROR RECORD_INVALID` (exit 2), before anything is removed. `--abandon`
    instead closes a task that was not integrated and keeps its tip as the
-   tag `archive/<ID>`.
+   tag `archive/<ID>`. With or without it, when no worktree has the record's
+   `branch` checked out but one is locked for the task (the first task ID in
+   its lock reason), as after a branch renamed by hand, the close stops with
+   `STOP IDENTITY_MISMATCH` (exit 1), names that worktree, and its `hint` the
+   Git command that puts the worktree back on that branch; nothing is removed.
 2. The worktree whose branch is the record's `branch`, and the branch, are
    removed after the checks that the worktree is clean and merged into
    `main`. When the task's latest integration on `main` is a `kind: squash`

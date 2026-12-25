@@ -189,6 +189,95 @@ def test_the_close_removed_flags_are_usage_errors(ws: Workspace, atc_tmp: Path, 
     assert stop.value.code == 2
 
 
+@pytest.mark.parametrize("moved, step", [
+    ("renamed", 'git -C "{repo}" branch -m claude+renamed claude+widget'),
+    ("switched", 'git -C "{topic}" switch claude+widget'),
+    ("detached", 'git -C "{topic}" switch -c claude+widget'),
+])
+@pytest.mark.parametrize("abandon", [False, True], ids=["integrated", "abandoned"])
+def test_a_worktree_locked_for_the_task_off_its_branch_refuses_the_close(
+        done, atc_tmp: Path, capsys: pytest.CaptureFixture[str], moved: str, step: str, abandon: bool) -> None:
+    """The record's branch has no worktree, but the task's locked one stands: nothing is deleted."""
+    ws, topic, environ = done
+    lock(ws, topic, f"claude session on {TASK}" if moved == "renamed" else f"claude:{TASK}")
+    if moved == "renamed":
+        run_git(ws.repo, "branch", "-m", "claude+widget", "claude+renamed")
+    elif moved == "switched":
+        run_git(topic, "switch", "-q", "-c", "claude+other")
+    else:
+        run_git(topic, "switch", "-q", "--detach")
+        run_git(ws.repo, "branch", "-D", "claude+widget")
+    refs = run_git(ws.repo, "for-each-ref")
+    reports = Path(environ["HOME"]) / ".atc" / "reports"
+    ledger = ws.repo / ".git" / "atc" / "integrations.jsonl"
+    before = ledger.read_bytes()
+    for check in ([], ["--check"]):
+        code, payload, err = close(ws, environ, capsys, ws.root, *check, *(["--abandon"] if abandon else []))
+        assert code == 1 and err.startswith(f"STOP IDENTITY_MISMATCH: {topic} is locked for {TASK} "), (payload, err)
+        assert payload["hint"].startswith(step.format(repo=ws.repo, topic=topic) + ", then run atc task close"), payload
+        assert topic.is_dir() and (atc_tmp / "mine").is_dir() and len(list(reports.iterdir())) == 3
+        assert run_git(ws.repo, "for-each-ref") == refs and ledger.read_bytes() == before
+
+
+def lock(ws: Workspace, topic: Path, reason: str) -> None:
+    run_git(ws.repo, "worktree", "unlock", str(topic))
+    run_git(ws.repo, "worktree", "lock", "--reason", reason, str(topic))
+
+
+def test_the_close_goes_through_once_the_named_step_ran(done, capsys: pytest.CaptureFixture[str]) -> None:
+    ws, topic, environ = done
+    run_git(ws.repo, "branch", "-m", "claude+widget", "claude+renamed")
+    lock(ws, topic, f"claude:{TASK}")
+    code, _payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 1 and err.startswith("STOP IDENTITY_MISMATCH: ")
+    run_git(ws.repo, "branch", "-m", "claude+renamed", "claude+widget")
+    lock(ws, topic, "claude:widget")
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 0 and not topic.exists(), (payload, err)
+
+
+def test_a_worktree_as_task_create_makes_it_closes(ws: Workspace, atc_tmp: Path, tmp_path: Path,
+                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """On its record's branch `<harness>+<ID>` and locked `<harness>:<ID>`."""
+    topic = ws.worktree(ws.repo, f"claude+{TASK}", f"claude+{TASK}")
+    assert f"locked claude:{TASK}" in run_git(ws.repo, "worktree", "list", "--porcelain")
+    tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, f"claude+{TASK}")})
+    run_git(ws.repo, "merge", "-q", "--ff-only", f"claude+{TASK}")
+    ws.integrate(ws.repo, task=TASK, candidate_sha=tip, records_only=False)
+    environ = {"CLAUDECODE": "1", "ATC_TMP": str(atc_tmp), "USERPROFILE": str(tmp_path / "home"),
+               "HOME": str(tmp_path / "home")}
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 0 and outcomes(payload)[str(topic)][0] == "DELETED" and not topic.exists(), (payload, err)
+
+
+def test_a_record_without_a_branch_closes_and_leaves_the_worktree(done, capsys: pytest.CaptureFixture[str]) -> None:
+    """Its schema requires one; without it there is no branch to put a worktree back on."""
+    ws, topic, environ = done
+    lock(ws, topic, f"claude:{TASK}")
+    path = f".atc/tasks/{TASK}.yaml"
+    text = "".join(line for line in (ws.repo / path).read_text(encoding="utf-8").splitlines(keepends=True)
+                   if not line.startswith("branch:"))
+    commit(topic, {path: text})
+    run_git(ws.repo, "merge", "-q", "--ff-only", "claude+widget")
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 0 and topic.is_dir(), (payload, err)
+
+
+@pytest.mark.parametrize("reason", [f"claude:DEMO-0002 after {TASK}", f"claude:{TASK}1", f"claude:my{TASK}",
+                                    "claude:widget"])
+def test_a_worktree_locked_for_another_task_does_not_stop_the_close(done, capsys: pytest.CaptureFixture[str],
+                                                                    reason: str) -> None:
+    """A lock is for the first task ID in its reason; the task's own worktree is already gone."""
+    ws, topic, environ = done
+    run_git(ws.repo, "worktree", "unlock", str(topic))
+    run_git(ws.repo, "worktree", "remove", str(topic))
+    run_git(ws.repo, "branch", "-D", "claude+widget")
+    other = ws.worktree(ws.repo, "claude+DEMO-0002", "claude+DEMO-0002")
+    lock(ws, other, reason)
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 0 and payload["verdict"] == "CLOSED" and other.is_dir(), (payload, err)
+
+
 def test_a_bad_keep_list_is_refused(ws: Workspace, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
     topic = ws.worktree(ws.repo, "claude+bad", "claude+bad")
     tip = commit(topic, {f".atc/tasks/{TASK}.yaml": record(TASK, "claude+bad", keep=["branch"])})

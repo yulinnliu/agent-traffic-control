@@ -27,6 +27,7 @@ INTEGRATIONS = ("atc", "integrations.jsonl")
 ITEMS = ("worktree", "scratches", "reports")
 REPORTS = "reports"
 CONSENT = "CONSENT"
+LOCKED_TASK = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,7}-[0-9]{4}(?![0-9])")
 
 
 def git(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -227,6 +228,26 @@ def rehearse_report(repo: Path, task: str, report: Path) -> str:
     return f"DELETE {report} (ledger line: role {summary['role']}, verdict {summary['verdict'] or 'null'})"
 
 
+def refuse_a_moved_worktree(ctx: hw.Context, branch: str | None, task: str) -> None:
+    """Refuse the close when no worktree has the record's ``branch`` but one is locked for ``task``, as after a branch
+    renamed by hand: the close would pass that worktree by. A lock is for the first task ID in its reason."""
+    if branch is None or hw.find(ctx, branch) is not None:
+        return
+    for entry in hw.list_worktrees(ctx.project.repo):
+        named = LOCKED_TASK.search(entry.get("locked") or "")
+        if named is None or named[0] != task:
+            continue
+        path, has = entry["worktree"], entry.get("branch")
+        if hw.branch_present(ctx.project.repo, branch):
+            step = f'git -C "{path}" switch {branch}'
+        elif has:
+            step = f'git -C "{ctx.project.repo}" branch -m {has} {branch}'
+        else:
+            step = f'git -C "{path}" switch -c {branch}'
+        raise Refusal("IDENTITY_MISMATCH", f"{path} is locked for {task} but has {has or 'no branch'} checked out, not "
+                      f"the record's branch {branch}", f"{step}, then run atc task close {task} again")
+
+
 def leftover_item(ctx: hw.Context, branch: str, check: bool) -> list[str]:
     """The item lines for the empty directory Git left at the branch's managed path (`hw.remove_leftover`)."""
     try:
@@ -291,6 +312,7 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
         squash = entry["candidate_sha"] if squash_integrated(repo, entry, branch) else None
     keep = keep_of(record, task)
     ctx = hw.context(root, environ, project.name)
+    refuse_a_moved_worktree(ctx, branch, task)
     lines: list[str] = []
     worktree = None
     if branch is not None:
