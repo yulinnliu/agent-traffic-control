@@ -301,8 +301,34 @@ def test_g65_an_installed_commit_off_main_is_an_error(ws: Ws) -> None:
     git(ws.root, "checkout", "-q", "-b", "side")
     side = put(ws.root, {"side.txt": "x\n"})
     git(ws.root, "checkout", "-q", "main")
+    put(ws.root, {"main.txt": "x\n"})
     check, state = doctor.skew_check(ws.root, record(side))
-    assert (check.status, state) == ("ERROR", "ATC_NOT_ON_MAIN") and "uv tool install" in check.detail
+    assert (check.status, state) == ("ERROR", "ATC_NOT_ON_MAIN")
+    assert check.detail.endswith(f'uv tool install --force "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_a_main_behind_the_installed_release_is_brought_to_it(ws: Ws, tagged: bool) -> None:
+    git(ws.root, "checkout", "-q", "-b", "side")
+    newer = put(ws.root, {"newer.txt": "x\n"})
+    if tagged:
+        git(ws.root, "tag", "v0.7.0")
+    git(ws.root, "checkout", "-q", "main")
+    check, state = doctor.skew_check(ws.root, record(newer, "v0.7.0"))
+    assert (check.status, state) == ("ERROR", "ATC_NOT_ON_MAIN") and "uv tool install" not in check.detail
+    target = "v0.7.0" if tagged else newer
+    assert f'git -C "{ws.root}" merge --ff-only {target}' in check.detail
+    git(ws.root, "merge", "-q", "--ff-only", target)
+    assert doctor.skew_check(ws.root, record(newer, "v0.7.0"))[1] is None
+
+
+def test_a_content_cache_behind_the_installed_release_is_fetched_by_sync(ws: Ws, tmp_path: Path) -> None:
+    import sync_project
+    cache = tmp_path / "cache.git"
+    git(ws.root, "clone", "-q", "--bare", str(ws.root), str(cache))
+    git(cache, "update-ref", "refs/heads/main", ws.old)
+    step = sync_project.main_step(cache, release_pin.Release(ws.new, "v0.6.0", SOURCE))
+    assert step is not None and step.startswith("run atc sync, which fetches main") and "merge" not in step
 
 
 def test_g62_an_installed_release_older_than_mains_latest_is_one_error(ws: Ws) -> None:
@@ -432,8 +458,28 @@ def test_g62_g72_g74_under_a_skew_derived_errors_become_notes_below_the_root_lin
     rest = {c.name: c for c in checks[6:]}
     assert rest["projects.other.pin"].status == "ERROR"
     assert rest["projects.demo.integration"].status == "ERROR", "compared with the installed release itself"
-    assert rest["pretooluse table"].status == "ERROR" and rest["pretooluse table"].detail.endswith(
-        "the installed atc is older than main; installing the latest release may fix it")
+    assert rest["pretooluse table"] == doctor.Check(
+        "pretooluse table", "ERROR", "POLICY_INVALID: bad; this may follow from ATC_BEHIND_RELEASE: older")
+
+
+@pytest.mark.parametrize("behind", [True, False], ids=["main-behind", "main-diverged"])
+def test_a_table_that_does_not_compose_names_the_skew_that_holds(ws: Ws, monkeypatch: pytest.MonkeyPatch,
+                                                                 behind: bool) -> None:
+    """In doctor's table line and in the refusal of `atc guard`: which side is behind, and its remedy."""
+    import guard
+    git(ws.root, "checkout", "-q", "-b", "side")
+    newer = put(ws.root, {"newer.txt": "x\n"})
+    git(ws.root, "tag", "v0.7.0")
+    git(ws.root, "checkout", "-q", "main")
+    if not behind:
+        put(ws.root, {"main.txt": "x\n"})
+    monkeypatch.setattr(release_pin, "direct_url", lambda: record(newer, "v0.7.0"))
+    table = next(c for c in doctor.apply_skew(DRIFT, *doctor.skew_check(ws.root)) if c.name == "pretooluse table")
+    for text in (table.detail, guard.skew_hint(ws.root)):
+        assert "ATC_NOT_ON_MAIN: " in text and "older than main" not in text
+        assert ("main is only behind it" in text) is behind
+        assert (f'git -C "{ws.root}" merge --ff-only v0.7.0' in text) is behind
+        assert ("uv tool install" in text) is not behind
 
 
 def test_g63_without_a_skew_drift_stays_an_error() -> None:

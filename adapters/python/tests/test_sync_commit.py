@@ -206,6 +206,7 @@ def test_an_installed_release_off_main_stops_before_any_project(tmp_path: Path, 
     run_git(root, "checkout", "-q", "-b", "topic")
     side = commit_root(root, "topic")
     run_git(root, "checkout", "-q", "main")
+    commit_root(root, "main moved")
     monkeypatch.setattr(sync_project, "installed_release",
                         lambda root: release_pin.Release(side, "v0.0.2", "file:///C:/hosts/governance"))
     assert sync_project.main(["demo"], root=root) == 1
@@ -213,6 +214,32 @@ def test_an_installed_release_off_main_stops_before_any_project(tmp_path: Path, 
     assert err.startswith(f"STOP RELEASE_NOT_ON_MAIN: the installed release v0.0.2 ({side[:12]}) is not in the history")
     assert "hint: the Owner installs a release tagged on main with uv tool install" in err
     assert not (project / ".atc").exists()
+
+
+def test_a_main_behind_the_installed_release_stops_with_the_step_that_brings_it_there(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import doctor
+    import release_pin
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    run_git(root, "checkout", "-q", "-b", "topic")
+    newer = commit_root(root, "released")
+    run_git(root, "tag", "v0.0.2")
+    run_git(root, "checkout", "-q", "main")
+    monkeypatch.setattr(sync_project, "installed_release",
+                        lambda root: release_pin.Release(newer, "v0.0.2", "file:///C:/hosts/governance"))
+    step = f'git -C "{root}" merge --ff-only v0.0.2'
+    assert sync_project.main(["demo"], root=root) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("STOP RELEASE_NOT_ON_MAIN: ") and step in err and "uv tool install" not in err
+    assert sync_project.main(["demo", "--check", "--json"], root=root) == 1
+    assert step in json.loads(capsys.readouterr().out)["refusal"]["hint"]
+    with pytest.raises(sync_project.SyncStop) as stopped:
+        sync_project.resolve_target(root, None)
+    assert step in doctor._stopped("sync target", stopped.value).detail
+    assert not (project / ".atc").exists()
+    run_git(root, "merge", "-q", "--ff-only", "v0.0.2")
+    assert sync_project.main(["demo"], root=root) == 0
 
 
 def test_sync_targets_the_release_an_index_install_names(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,

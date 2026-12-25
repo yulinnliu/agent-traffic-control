@@ -49,11 +49,12 @@ def _git_lines(repo: Path, args: list[str], home: Path) -> list[str]:
     return found.stdout.decode("utf-8", "replace").splitlines() if found.returncode == 0 else []
 
 
-def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, str]], list[str]]:
-    """Refusals (replace refs, alternates, a `main` diverged from its upstream) and the lines naming each Git
-    input against its upstream, `refs/remotes/origin/main` as this checkout last fetched it: informative only,
-    since an agent can move that ref too."""
-    refusals: list[tuple[str, str]] = []
+def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, str, str | None]], list[str]]:
+    """Refusals, each (token, detail, the command that fixes it or None): replace refs, alternates, a `main` behind
+    its upstream or diverged from it; and the lines naming each Git input against its upstream,
+    `refs/remotes/origin/main` as this checkout last fetched it: informative only, since an agent can move that ref
+    too."""
+    refusals: list[tuple[str, str, str | None]] = []
     lines: list[str] = []
     for source in sources or []:
         if source["kind"] != "git":
@@ -62,18 +63,24 @@ def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, st
         repo = Path(source["path"])
         main = hook_state.main_sha(repo, home) or "?"
         if _git_lines(repo, ["for-each-ref", "--format=%(refname)", "refs/replace"], home):
-            refusals.append(("REPLACE_REFS_PRESENT", f"{source['label']} {repo} has refs/replace/*; remove them"))
+            refusals.append(("REPLACE_REFS_PRESENT", f"{source['label']} {repo} has refs/replace/*; remove them", None))
         common = _git_lines(repo, ["rev-parse", "--git-common-dir"], home)
         alternates = (repo / common[0] if common else repo / ".git") / "objects" / "info" / "alternates"
         if alternates.is_file() and alternates.read_text(encoding="utf-8", errors="replace").strip():
-            refusals.append(("ALTERNATES_PRESENT", f"{source['label']} {repo} has {alternates}; remove it"))
+            refusals.append(("ALTERNATES_PRESENT", f"{source['label']} {repo} has {alternates}; remove it", None))
         upstream = _git_lines(repo, ["rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}"], home)
         if not upstream:
             lines.append(f"  {source['label']} {repo}@{main} (no upstream to compare)")
             continue
         if hook_state.git(repo, ["merge-base", "--is-ancestor", upstream[0], "refs/heads/main"], home).returncode:
-            refusals.append(("MAIN_DIVERGED", f"{source['label']} {repo}: main {main[:12]} does not descend from "
-                                              f"origin/main {upstream[0][:12]}"))
+            if hook_state.git(repo, ["merge-base", "--is-ancestor", "refs/heads/main", upstream[0]], home).returncode:
+                refusals.append(("MAIN_DIVERGED", f"{source['label']} {repo}: main {main[:12]} does not descend from "
+                                                  f"origin/main {upstream[0][:12]}", None))
+                continue
+            behind = _git_lines(repo, ["rev-list", "--count", f"refs/heads/main..{upstream[0]}"], home)
+            refusals.append(("MAIN_BEHIND_ORIGIN", f"{source['label']} {repo}: main {main[:12]} is "
+                             f"{behind[0] if behind else '?'} commits behind origin/main {upstream[0][:12]}",
+                             f'git -C "{repo}" merge --ff-only origin/main'))
             continue
         ahead = _git_lines(repo, ["rev-list", "--count", f"{upstream[0]}..refs/heads/main"], home)
         count = int(ahead[0]) if ahead else 0
@@ -86,14 +93,14 @@ def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, st
 
 
 def skew_hint(root: Path) -> str | None:
-    """The hint a table that does not compose carries when the installed atc is older than main (doctor's root
-    line)."""
+    """The hint a table that does not compose carries when the installed atc and main are apart (doctor's root line
+    is an ERROR)."""
     import doctor
     try:
-        state = doctor.skew_check(root)[1]
+        root_line, state = doctor.skew_check(root)
     except Exception:  # noqa: BLE001 - the hint is extra; the refusal stands without it
         return None
-    return "the installed atc is older than main; installing the latest release may fix it" if state else None
+    return doctor.skew_hint(root_line) if state else None
 
 
 def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path | None = None) -> int:
@@ -125,8 +132,11 @@ def _composed(workspace: Path, home: Path, atc_home: Path, as_json: bool, comman
                        f"fix it, then run atc guard {command} again", as_json)
     refusals, lines = inspect_sources(result.get("sources"), home)
     if refusals:
-        return _refuse(refusals[0][0], "; ".join(detail for _, detail in refusals),
-                       f"fix them, then run atc guard {command} again", as_json)
+        steps = [step for _, _, step in refusals if step]
+        if len(steps) < len(refusals):
+            steps.append("fix the others" if steps else "fix them")
+        return _refuse(refusals[0][0], "; ".join(detail for _, detail, _ in refusals),
+                       f"{'; '.join(steps)}, then run atc guard {command} again", as_json)
     result["lines"] = lines
     return result
 

@@ -176,7 +176,9 @@ elsewhere it renders the `workspace` items.
   (governance `CORE.md` § Effective authority and revocation); else the
   installed release's commit, which `direct_url.json` records for a tag
   install and the tag `v<version>` names for an install from PyPI; that
-  commit must be in the history of ATC `main` (`STOP RELEASE_NOT_ON_MAIN`), so a
+  commit must be in the history of ATC `main` (`STOP RELEASE_NOT_ON_MAIN`, whose
+  hint brings `main` to the release when `main` is only behind it, and
+  otherwise installs a release that is on `main`), so a
   project never moves ahead of the tool; else the highest
   `vMAJOR.MINOR.PATCH` tag in the history of ATC `main`. `main`, its history
   and the tags are those of the content repository (§ The manifest). Sync

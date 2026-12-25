@@ -870,6 +870,36 @@ def test_g46_g47_g48_g80_install_and_reset_refuse_a_doubtful_main(workspace, hom
     assert _no_writes(workspace, home) == before
 
 
+def put_behind(repo: Path) -> None:
+    git(repo, "update-ref", "refs/remotes/origin/main", commit(repo, {"z": "1"}, "newer"))
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+
+
+def test_install_and_reset_name_a_main_that_is_only_behind(workspace, home, capsys):
+    assert install(workspace, home) == 0
+    p = workspace.parent / "projects" / "p"
+    put_behind(p)
+    before = _no_writes(workspace, home)
+    capsys.readouterr()
+    for argv in (["--install"], ["--reset", "--yes"]):
+        assert guard.main(argv, root=workspace.parent, home=home) == 1
+        err = capsys.readouterr().err
+        assert err.startswith("STOP MAIN_BEHIND_ORIGIN: ") and "1 commits behind origin/main" in err
+        assert f'hint: git -C "{p}" merge --ff-only origin/main, then run atc guard {argv[0]} again' in err
+    assert _no_writes(workspace, home) == before
+    git(p, "merge", "-q", "--ff-only", "origin/main")
+    assert install(workspace, home) == 0
+
+
+def test_a_behind_main_beside_another_refusal_keeps_both_steps(workspace, home, capsys):
+    p = workspace.parent / "projects" / "p"
+    put_behind(p)
+    git(p, "replace", git(p, "rev-parse", "main:policies/hard-deny.yaml"), git(p, "rev-parse", "origin/main:z"))
+    assert install(workspace, home) == 1
+    err = capsys.readouterr().err
+    assert "refs/replace/*" in err and "merge --ff-only origin/main; fix the others, then run" in err
+
+
 SETTINGS = {"claude": ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"), "codex": ("CODEX_HOME", ".codex", "hooks.json")}
 
 

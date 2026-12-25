@@ -547,13 +547,14 @@ def refused(token: str, detail: str, hint: str | None, code: int = cli_conventio
 
 class SyncStop(Exception):
     """A sync commit precondition failed; ``code`` names it in the output. ``restored``: what sync had written was
-    taken back."""
+    taken back. ``hint``: the fix, by default the code's own."""
 
-    def __init__(self, code: str, detail: str, restored: bool = False):
+    def __init__(self, code: str, detail: str, restored: bool = False, hint: str | None = None):
         super().__init__(f"{code} {detail}")
         self.code = code
         self.detail = detail
         self.restored = restored
+        self.hint = hint or STOP_HINTS.get(code)
 
 
 def _git(repo: Path, *args: str, check: bool = True, data: str | None = None) -> subprocess.CompletedProcess:
@@ -653,6 +654,18 @@ def content_repository(root: Path, *, fetch: bool = True) -> Path:
         raise SyncStop(exc.token, exc.detail) from None
 
 
+def main_step(repo: Path, release) -> str | None:
+    """The step that brings `main` of the content repository ``repo`` to the installed ``release`` when `main` is only
+    behind it; None when `main` is not its ancestor."""
+    import release_pin
+    if _git(repo, "merge-base", "--is-ancestor", f"refs/heads/{MAIN}", release.commit, check=False).returncode:
+        return None
+    if _git(repo, "rev-parse", "--is-bare-repository", check=False).stdout.strip() == "true":
+        return f"run atc sync, which fetches {MAIN}; while it stops here, {MAIN} on origin is behind the release too"
+    return (f"bring {MAIN} to the release: with {MAIN} checked out there, git -C \"{repo}\" merge --ff-only "
+            f"{release_pin.release_of(repo, release.commit) or release.commit}")
+
+
 def running_version() -> str:
     import atc_cli
     return atc_cli.package_version()
@@ -671,7 +684,8 @@ def resolve_target(root: Path, revision: str | None) -> tuple[str, str | None, b
     if release is not None:
         if _git(root, "merge-base", "--is-ancestor", release.commit, f"refs/heads/{MAIN}", check=False).returncode:
             raise SyncStop("RELEASE_NOT_ON_MAIN", f"the installed release {release.name} ({release.commit[:12]}) is not "
-                                                  f"in the history of the ATC checkout's {MAIN}")
+                                                  f"in the history of the ATC checkout's {MAIN}",
+                           hint=main_step(root, release))
         return release.commit, release.tag, False
     tags = merged_release_tags(root, f"refs/heads/{MAIN}")
     if not tags:
@@ -1048,8 +1062,8 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
     except SyncStop as stop:
         if EVENTS is not None and TARGET_EVENT is None:
             TARGET_EVENT = {"revision": None, "tag": None, "named": revision is not None,
-                            "stops": [{"reason": stop.code, "detail": stop.detail, "hint": STOP_HINTS.get(stop.code)}]}
-        return refused(stop.code, stop.detail, STOP_HINTS.get(stop.code))
+                            "stops": [{"reason": stop.code, "detail": stop.detail, "hint": stop.hint}]}
+        return refused(stop.code, stop.detail, stop.hint)
 
 
 def _run(args: argparse.Namespace, mode: str, root: Path) -> int:

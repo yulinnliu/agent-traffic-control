@@ -217,7 +217,7 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
     try:  # the content repository first: a workspace that cannot sync gets no clone and no registration
         sync_project.content_repository(root)
     except sync_project.SyncStop as stop:
-        raise _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
+        raise _stop(stop.code, stop.detail, stop.hint)
     project = root / "projects" / name
     if url:
         if not project.exists():
@@ -239,7 +239,7 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
         with sync_project.exported_target(root, None) as target:
             return _add_from(root, name, project, skills, target, text, verbose)
     except sync_project.SyncStop as stop:
-        raise _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
+        raise _stop(stop.code, stop.detail, stop.hint)
     except ValueError as exc:
         raise _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
                       "and the canonical skills valid; workspace.yaml is unchanged; then run the same atc add again")

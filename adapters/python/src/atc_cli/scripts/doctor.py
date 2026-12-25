@@ -46,9 +46,8 @@ class Check:
 
 
 def _stopped(name: str, stop: sync_project.SyncStop) -> Check:
-    hint = sync_project.STOP_HINTS.get(stop.code)
     return Check(name, "WARN" if stop.code == "CONTENT_CACHE_MISSING" else "ERROR",
-                 f"{stop.code}: {stop.detail}" + (f"; fix: {hint}" if hint else ""))
+                 f"{stop.code}: {stop.detail}" + (f"; fix: {stop.hint}" if stop.hint else ""))
 
 
 def open_target(stack: contextlib.ExitStack, root: Path) -> tuple[sync_project.Target | None, Check]:
@@ -340,8 +339,10 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     latest = tags[0] if tags else None
     install = (latest and release.install(latest[0])) or "uv tool install of the latest release tag on main"
     if _git(repo, "merge-base", "--is-ancestor", release.commit, main).returncode:
+        step = sync_project.main_step(repo, release)
+        why = f"main is only behind it; {step}" if step else f"the Owner runs {install}"
         return Check("installed atc", "ERROR", f"ATC_NOT_ON_MAIN: {named} is not in the history of main; "
-                                               f"the Owner runs {install}"), "ATC_NOT_ON_MAIN"
+                                               f"{why}"), "ATC_NOT_ON_MAIN"
     manifest_text = _git(repo, "show", f"{main}:atc-manifest.yaml").stdout
     minimum = VERSION.search(manifest_text)
     if minimum and _version(version) is not None and _version(version) < tuple(int(p) for p in minimum.groups()):
@@ -359,6 +360,11 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     return Check("installed atc", "READY", f"{named}, main's latest release"), None
 
 
+def skew_hint(root_line: Check) -> str:
+    """What a table that does not compose adds under a skew: the root line, with the state that holds and its fix."""
+    return f"this may follow from {root_line.detail}"
+
+
 def apply_skew(checks: list[Check], root_line: Check, state: str | None) -> list[Check]:
     """The root line right after `workspace root`; under a skew, each derived ERROR as a NOTE beneath it, and a
     table that does not compose keeping its ERROR with a hint."""
@@ -372,8 +378,7 @@ def apply_skew(checks: list[Check], root_line: Check, state: str | None) -> list
                 check.name.endswith(".pin") and "ahead of the installed release" in check.detail)):
             notes.append(Check(check.name, "NOTE", f"follows from installed atc: {check.detail}"))
         elif check.status == "ERROR" and check.name == "pretooluse table":
-            others.append(Check(check.name, "ERROR", f"{check.detail}; the installed atc is older than main; "
-                                                     "installing the latest release may fix it"))
+            others.append(Check(check.name, "ERROR", f"{check.detail}; {skew_hint(root_line)}"))
         else:
             others.append(check)
     return [*head, root_line, *notes, *others]

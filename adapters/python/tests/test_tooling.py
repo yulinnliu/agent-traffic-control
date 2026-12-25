@@ -816,7 +816,7 @@ def test_the_guard_hints_at_an_install_only_when_the_installed_atc_is_behind_a_r
     commit_skill(root, "# Demo 2")
     assert guard.skew_hint(root) is None
     run_git(root, *IDENTITY, "tag", "-a", "-m", "next", "v0.0.2")
-    assert "installing the latest release may fix it" in guard.skew_hint(root)
+    assert guard.skew_hint(root).startswith("this may follow from ATC_BEHIND_RELEASE: ")
 
 
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:

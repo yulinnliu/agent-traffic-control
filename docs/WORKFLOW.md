@@ -390,7 +390,9 @@ installed commit and the requested tag in the distribution's
 `direct_url.json` (PEP 610); `atc doctor` reports the version, commit, tag
 and source from it, and compares it with the workspace's `main` first: an installed `atc` that is
 not on `main`, older than `min_atc` of `atc-manifest.yaml`, or older than the
-latest release tag on `main` is one ERROR line naming the install command, and
+latest release tag on `main` is one ERROR line naming the install command, or,
+when `main` is only behind the installed release, the step that brings `main`
+to it, and
 what follows from it (the sync target, workspace-managed adapters, a project's
 testkit, a pin ahead of the installed release) is listed beneath it as NOTE.
 Commits on `main` after the installed release that change what `atc` runs or

@@ -445,7 +445,7 @@ no such option: there a hook that cannot start lets the call run.
 
 **Installation.** `atc guard --install`, run once per host by the Owner,
 composes the table in the Owner's terminal, refuses on the checks of
-`--reset` below (replace refs, alternates, a diverged `main`), writes the
+`--reset` below (replace refs, alternates, a `main` behind or diverged), writes the
 baseline (the old baseline ⊕ fresh, with the two settings files below as
 protected paths), deletes the map's cache, and replaces, in Claude Code's
 `settings.json` and Codex's `hooks.json`, every PreToolUse entry running the
@@ -481,7 +481,8 @@ them, is a `USAGE` deny.
 loosen the table. It refuses unless both entries are current; refuses on
 `refs/replace/*` (`REPLACE_REFS_PRESENT`), `objects/info/alternates`
 (`ALTERNATES_PRESENT`) or a `main` that does not descend from
-`refs/remotes/origin/main` (`MAIN_DIVERGED`; nothing is fetched, so this
+`refs/remotes/origin/main` (`MAIN_BEHIND_ORIGIN` when it is only behind, with
+the fast-forward as the hint, else `MAIN_DIVERGED`; nothing is fetched, so this
 check informs and does not prove); prints each input as `<label>
 <repo>@<sha>` and the rules and write roots the baseline would drop (against
 the cache, labelled `no baseline: compared with ...`, when there is no
