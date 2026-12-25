@@ -193,6 +193,19 @@ def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool
 
 
 def _add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool) -> dict:
+    """A refusal after this run's clone or sync commit is PARTIAL (shared/conformance/CLI.md § Exit codes)."""
+    cloned: list[str] = []
+    sync_project.CHANGED.clear()
+    try:
+        return _added(root, name, url, skills, verbose, cloned)
+    except Refusal as stopped:
+        refusal = stopped
+    except OSError as exc:
+        refusal = _error("SYNC", f"{name}: {exc}", "fix what the error names, then run the same atc add again")
+    raise cli_conventions.after_change(refusal, [*cloned, *sync_project.CHANGED])
+
+
+def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: bool, cloned: list[str]) -> dict:
     if not NAME.match(name):
         raise _error("PROJECT_NAME_INVALID", name, "use a lowercase hyphenated name")
     reserved = workspace_files.reserved_root_problem(name, f"worktrees/{name}")
@@ -208,9 +221,10 @@ def _add(root: Path, name: str, url: str | None, skills: list[str], verbose: boo
     project = root / "projects" / name
     if url:
         if not project.exists():
-            cloned = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
-            if cloned.returncode != 0:
-                raise _error("CLONE_FAILED", f"git clone {url}: {cloned.stderr.strip()}", "check the URL and access")
+            run = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
+            if run.returncode != 0:
+                raise _error("CLONE_FAILED", f"git clone {url}: {run.stderr.strip()}", "check the URL and access")
+            cloned.append("clone")
         elif not (project / ".git").exists() or _origin(project) != url:
             raise _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
     if not (project / ".git").exists():
@@ -354,7 +368,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
             "Clone or take one project, commit the files ATC owns on its main, validate it and register it.",
             exit="0 registered and its files committed; 1 STOP from sync or validation, nothing registered (run the "
                  "same command again); 2 ERROR (invalid name or URL, an unknown skill, a failed clone, a file sync "
-                 "cannot read)", see=see))
+                 "cannot read); 3 PARTIAL, stopped after the clone or the sync commit, nothing registered", see=see))
         parser.add_argument("name", metavar="NAME", help="the project's name in workspace.yaml and under projects/")
         parser.add_argument("--url", metavar="URL", help="git URL to clone into projects/NAME")
         parser.add_argument("--skills", default="", metavar="NAME,...", help="comma-separated opt-in skills to install")

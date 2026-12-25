@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -445,10 +446,139 @@ def test_a_collision_in_the_workspaces_own_adapters_names_the_workspace(
     write(host / ".agents/skills/demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: mine\n---\n")
     assert sync_project.main(["demo", "--check"], root=host) == 1
     assert "STOP CHECKOUTS_STOPPED: root stopped or collide\n" in capsys.readouterr().err
-    assert sync_project.main(["demo"], root=host) == 1
+    assert sync_project.main(["demo"], root=host) == 3
     captured = capsys.readouterr()
     assert "STOP CHECKOUTS_STOPPED: workspace stopped or collide" in captured.err
     assert captured.out.startswith("workspace ")
+    assert "STOP CHECKOUTS_STOPPED: workspace stopped or collide; changed: demo\n" in captured.err
+
+
+# Exit 3 after a change (shared/conformance/CLI.md § Exit codes)
+
+STATES = {"dirty": 1, "collision": 1, "no repository": 1, "not UTF-8": 2}
+
+
+def three_projects(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Path]]:
+    """The released ATC checkout with the projects a, b and c, each due for a sync."""
+    root, demo = committed_workspace(tmp_path, tmp_path_factory)
+    projects = {name: root / "projects" / name for name in "abc"}
+    for place in projects.values():
+        shutil.copytree(demo, place)
+    text = (root / "workspace.yaml").read_text(encoding="utf-8").split("projects:")[0]
+    write(root / "workspace.yaml", text + "projects:\n" + "".join(
+        f"  {name}:\n    repo: projects/{name}\n    worktrees: worktrees/{name}\n    state: state/{name}-data\n"
+        for name in projects))
+    run_git(root, "add", "workspace.yaml")
+    run_git(root, *COMMIT, "three projects")
+    run_git(root, "tag", "-f", RELEASE)
+    return root, projects
+
+
+def stopping(project: Path, state: str) -> None:
+    """Put ``project`` in a state that stops its sync."""
+    if state == "dirty":
+        write(project / "notes.txt", "mine\n")
+    elif state == "collision":
+        write(project / ".claude/skills/demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: mine\n---\n")
+        run_git(project, "add", "-A")
+        run_git(project, *COMMIT, "own skill")
+    elif state == "no repository":
+        (project / ".git").rename(project.parent.parent / f"{project.name}.git")
+    else:
+        (project / "AGENTS.md").write_bytes(b"# AGENTS.md\n\ncaf\xe9\n")
+        run_git(project, *COMMIT, "latin-1", "-a")
+
+
+def synced(project: Path) -> bool:
+    return (project / ".atc/atc.lock").is_file() and git_out(project, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("state", list(STATES))
+def test_a_run_that_stops_after_a_project_changed_exits_3_and_names_it(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str], state: str) -> None:
+    root, projects = three_projects(tmp_path, tmp_path_factory)
+    stopping(projects["b"], state)
+    alone = STATES[state]
+    assert sync_project.main(["b", "--json"], root=root) == alone
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed"] == [] and result["refusal"]["verdict"] == {1: "STOP", 2: "ERROR"}[alone]
+    assert "changed:" not in result["refusal"]["detail"]
+    assert sync_project.main(["--json"], root=root) == 3
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    changed = ["a"] if alone == 2 else ["a", "c"]
+    token = "SYNC" if alone == 2 else "CHECKOUTS_STOPPED"
+    assert result["changed"] == changed
+    assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("PARTIAL", token)
+    assert result["refusal"]["detail"].endswith(f"; changed: {', '.join(changed)}")
+    assert f"STOP {token}: " in captured.err and "ERROR" not in captured.err
+    assert [name for name in "ac" if synced(projects[name])] == changed
+    assert not (projects["b"] / ".atc").exists()
+
+
+def test_a_change_after_the_stopped_project_counts_too(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    root, projects = three_projects(tmp_path, tmp_path_factory)
+    stopping(projects["a"], "dirty")
+    assert sync_project.main(["a", "b"], root=root) == 3
+    assert "STOP CHECKOUTS_STOPPED: a stopped or collide; changed: b\n" in capsys.readouterr().err
+    assert synced(projects["b"])
+
+
+@pytest.mark.parametrize("failure", [sync_project.SyncStop("NO_MANIFEST", "gone"), PermissionError("denied")],
+                         ids=["stop", "OSError"])
+def test_a_run_that_ends_midway_exits_3(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                        capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+                                        failure: Exception) -> None:
+    """A stop outside a project's own ones, and an `OSError` while b is written: a is committed already."""
+    root, projects = three_projects(tmp_path, tmp_path_factory)
+    name = "behind_lock" if isinstance(failure, sync_project.SyncStop) else "apply_plan"
+    real = getattr(sync_project, name)
+
+    def fail_second(*args):
+        if projects["b"].as_posix() in str(args).replace("\\\\", "/"):
+            raise failure
+        return real(*args)
+    monkeypatch.setattr(sync_project, name, fail_second)
+    assert sync_project.main(["--json"], root=root) == 3
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    stop = isinstance(failure, sync_project.SyncStop)
+    assert result["refusal"]["reason"] == ("NO_MANIFEST" if stop else "SYNC")
+    assert result["changed"] == (["a"] if stop else ["a", "b"])
+    assert stop or result["refusal"]["hint"] == "fix what the error names, then run atc sync again"
+    assert result["target"]["tag"] == RELEASE and "stops" not in result["target"]
+    assert synced(projects["a"]) and not (projects["c"] / ".atc").exists()
+
+
+def test_a_taken_back_commit_is_no_change(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                          capsys: pytest.CaptureFixture[str]) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    refusing_hook(project)
+    assert sync_project.main(["demo", "--json"], root=root) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed"] == [] and result["refusal"]["verdict"] == "STOP"
+    assert git_out(project, "status", "--porcelain") == ""
+
+
+def test_the_workspaces_own_adapters_count_as_a_change(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    host, project = host_workspace(tmp_path, tmp_path_factory)
+    stopping(project, "dirty")
+    assert sync_project.main(["demo", "--json"], root=host) == 3
+    assert json.loads(capsys.readouterr().out)["changed"] == ["workspace"]
+    assert sync_project.main(["demo", "--json"], root=host) == 1  # the workspace's adapters are current now
+    assert json.loads(capsys.readouterr().out)["changed"] == []
+
+
+def test_a_check_changes_nothing_and_exits_1(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+    root, projects = three_projects(tmp_path, tmp_path_factory)
+    stopping(projects["b"], "collision")
+    assert sync_project.main(["--check", "--json"], root=root) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["changed"] == [] and result["refusal"]["reason"] == "CHECKOUTS_STOPPED"
+    assert not (projects["a"] / ".atc").exists()
 
 
 def host_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
@@ -512,8 +642,10 @@ def test_change_outside_the_synced_files_is_left_uncommitted(
 
     monkeypatch.setattr(sync_project, "apply_plan", apply_and_stray)
     head = git_out(project, "rev-parse", "HEAD")
-    assert sync_project.main(["demo"], root=root) == 1
-    assert "STOP UNMANAGED_CHANGE: changed outside the synced files, left uncommitted: stray.txt" in capsys.readouterr().out
+    assert sync_project.main(["demo"], root=root) == 3
+    captured = capsys.readouterr()
+    assert "STOP UNMANAGED_CHANGE: changed outside the synced files, left uncommitted: stray.txt" in captured.out
+    assert captured.err.startswith("STOP CHECKOUTS_STOPPED: demo stopped or collide; changed: demo\n")
     assert git_out(project, "rev-parse", "HEAD") == head
     assert records(project) == []
 
@@ -607,7 +739,7 @@ def test_what_a_refusing_hook_changes_outside_the_synced_files_stays(tmp_path: P
 def test_files_git_cannot_restore_are_left_and_named(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
     write(project / ".git/index.lock", "")
-    assert sync_project.main(["demo"], root=root) == 1
+    assert sync_project.main(["demo"], root=root) == 3
     out = capsys.readouterr().out
     assert "index.lock" in out and "; the rendered files are left in the checkout" in out
     assert (project / ".atc/atc.lock").is_file() and (project / "CLAUDE.md").is_file()

@@ -202,8 +202,10 @@ def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
             run_git(project, "checkout", "-q", "-b", "topic")
     before = (released / "workspace.yaml").read_bytes()
     capsys.readouterr()
-    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 1
+    changed = {"no section": "clone", "prefix twice": "clone, cloned"}.get(case)  # what this run cloned and committed
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == (3 if changed else 1)
     out, err = capsys.readouterr()
+    assert (f"; changed: {changed}\n" in err) if changed else "changed:" not in err
     token, named = {"no section": ("NOT_ADDED", "STOP VERIFICATION_SECTION_MISSING"),
                     "dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"),
                     "synced and dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"), "not on main": ("NOT_ADDED", "STOP NOT_MAIN"),
@@ -238,6 +240,53 @@ def test_add_names_a_project_whose_text_it_cannot_read(released: Path, capsys: p
     err = capsys.readouterr().err
     assert err.startswith("ERROR SYNC latin: ") and "must be UTF-8 text" in err
     assert (released / "workspace.yaml").read_bytes() == before
+
+
+@pytest.mark.integration
+def test_a_fresh_clone_it_cannot_read_is_named_as_a_change(released: Path, remote: Path,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    (remote / "AGENTS.md").write_bytes(b"# AGENTS.md\n\ncaf\xe9\n\n" + VERIFICATION_SECTION.encode())
+    committed(remote, "latin-1")
+    before = (released / "workspace.yaml").read_bytes()
+    capsys.readouterr()
+    assert bootstrap.main(["add", "latin", "--url", remote.as_posix(), "--json"], root=released) == 3
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert (result["verdict"], result["refusal"]["reason"]) == ("PARTIAL", "SYNC")
+    assert result["refusal"]["detail"].endswith("; changed: clone") and captured.err.startswith("STOP SYNC: latin: ")
+    assert (released / "workspace.yaml").read_bytes() == before and (released / "projects" / "latin").is_dir()
+
+
+@pytest.mark.integration
+def test_a_hook_table_that_does_not_compose_after_a_clone_exits_3(
+        released: Path, remote: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(bootstrap, "hook_refusal", lambda root, text: bootstrap.Refusal("MAIN_UNREADABLE", "no table"))
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 3
+    assert "STOP MAIN_UNREADABLE: no table; changed: clone\n" in capsys.readouterr().err
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 1
+    assert "STOP MAIN_UNREADABLE: no table\n" in capsys.readouterr().err
+
+
+@pytest.mark.integration
+def test_a_file_add_cannot_write_after_a_clone_exits_3(
+        released: Path, remote: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*args, **kwargs):
+        raise PermissionError("AGENTS.md is locked")
+    monkeypatch.setattr(sync_project, "apply_plan", locked)
+    before = (released / "workspace.yaml").read_bytes()
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 3
+    assert "STOP SYNC: cloned: AGENTS.md is locked; changed: clone, cloned\n" in capsys.readouterr().err
+    assert (released / "workspace.yaml").read_bytes() == before
+
+
+@pytest.mark.integration
+def test_a_file_add_cannot_read_before_any_change_exits_2(
+        released: Path, remote: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*args, **kwargs):
+        raise PermissionError("the content repository is locked")
+    monkeypatch.setattr(sync_project, "content_repository", locked)
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 2
+    assert "ERROR SYNC cloned: the content repository is locked\n" in capsys.readouterr().err
 
 
 @pytest.mark.integration

@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         "CODEX_HOME names, when set); --reset replaces the baseline with the current inputs after listing what\n"
         "it drops: the one way to loosen the table. Both are the Owner's.",
         exit="0 current, installed or reset; 1 STOP (an entry, the baseline, a table that does not compose, "
-             "a refused or declined reset); 2 ERROR",
+             "a refused or declined reset); 2 ERROR; 3 PARTIAL, a settings file not written after the baseline",
         see="docs/ENFORCEMENT.md § PreToolUse hook"))
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--install", action="store_true",
@@ -149,12 +149,18 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
         table = hook_state.ratchet(before, table)[0]
     table = with_settings(table, workspace, home)
     lock = hook_state.Lock(paths["lock"])
+    written: list[str] = []
     try:
         lock.acquire(float("inf"))
         hook_state.write_json(paths["baseline"], {"version": hook_state.FORMAT, "table": table,
                                                   "inputs": result.get("inputs"), "written_by": "install",
                                                   "at": hook_state._now()})
+        written.append("baseline")
         hook_state.remove(paths["cache"])
+    except OSError as exc:
+        return cli_conventions.refuse(cli_conventions.after_change(cli_conventions.Refusal(
+            "INSTALL_FAILED", str(exc), "fix what the error names, then run it again", cli_conventions.ERROR),
+            written), as_json)
     finally:
         lock.release()
     installed = {}
@@ -163,9 +169,9 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
         try:
             ge.install_hook(path, wanted[harness])
         except (OSError, ValueError) as exc:
-            return cli_conventions.refuse(cli_conventions.Refusal(
+            return cli_conventions.refuse(cli_conventions.after_change(cli_conventions.Refusal(
                 "INSTALL_FAILED", f"{path}: {exc}", "fix the settings file, then run it again",
-                cli_conventions.ERROR), as_json)
+                cli_conventions.ERROR), ["baseline", *installed]), as_json)
         installed[harness] = str(path)
     if as_json:
         print(json.dumps({"verdict": "INSTALLED", "baseline": str(paths["baseline"]), "installed": list(installed.values()),

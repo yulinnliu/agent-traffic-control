@@ -54,6 +54,8 @@ REFUSAL: cli_conventions.Refusal | None = None
 PROBLEMS: list[str] = []
 # The checkouts of the last `run` with a stop or a collision, as its lines name them.
 STOPPED: list[str] = []
+# What the run changed, the `--json` result's `changed`: projects, and `workspace` or `root` for its own adapters.
+CHANGED: list[str] = []
 POINTER_LINE = re.compile(rf"^{re.escape(validator.POINTER_MARKER)}.*$", re.MULTILINE)
 
 
@@ -534,9 +536,9 @@ def changes(plan: list[PlanItem]) -> bool:
 
 def refused(token: str, detail: str, hint: str | None, code: int = cli_conventions.STOP) -> int:
     """Print a refusal on stderr and keep it for `--json`; an ERROR after a STOP replaces it, since it also sets the
-    exit code."""
+    exit code. After a change it is PARTIAL (shared/conformance/CLI.md § Exit codes)."""
     global REFUSAL
-    refusal = cli_conventions.Refusal(token, detail, hint, code)
+    refusal = cli_conventions.after_change(cli_conventions.Refusal(token, detail, hint, code), CHANGED)
     print("\n".join(refusal.lines()), file=sys.stderr)
     if REFUSAL is None or (refusal.code == cli_conventions.ERROR and REFUSAL.code != cli_conventions.ERROR):
         REFUSAL = refusal
@@ -544,12 +546,14 @@ def refused(token: str, detail: str, hint: str | None, code: int = cli_conventio
 
 
 class SyncStop(Exception):
-    """A sync commit precondition failed; ``code`` names it in the output."""
+    """A sync commit precondition failed; ``code`` names it in the output. ``restored``: what sync had written was
+    taken back."""
 
-    def __init__(self, code: str, detail: str):
+    def __init__(self, code: str, detail: str, restored: bool = False):
         super().__init__(f"{code} {detail}")
         self.code = code
         self.detail = detail
+        self.restored = restored
 
 
 def _git(repo: Path, *args: str, check: bool = True, data: str | None = None) -> subprocess.CompletedProcess:
@@ -770,8 +774,9 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
         _git(project_path, "commit", "-q", "-m", f"chore(governance): sync from {source} {sync_label(revision, tags)}",
              "-m", f"Rendered by `atc sync` from {source} at {revision}.")
     except SyncStop as stop:
-        left = "were taken back" if take_back(project_path, plan) else "are left in the checkout"
-        raise SyncStop(stop.code, f"{stop.detail}; the rendered files {left}") from None
+        restored = take_back(project_path, plan)
+        left = "were taken back" if restored else "are left in the checkout"
+        raise SyncStop(stop.code, f"{stop.detail}; the rendered files {left}", restored=restored) from None
     sha = _git(project_path, "rev-parse", "HEAD").stdout.strip()
     common = Path(_git(project_path, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     record_file = common / "atc" / "integrations.jsonl"
@@ -794,9 +799,10 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
     return sha
 
 
-def sync_and_commit(project_path: Path, plan: list[PlanItem], source: str, revision: str,
+def sync_and_commit(name: str, project_path: Path, plan: list[PlanItem], source: str, revision: str,
                     tags: tuple[str | None, str | None] = (None, None)) -> str | None:
-    """Write the plan into the project's main checkout and commit it, holding the project's Integration Slot.
+    """Write the plan into the main checkout of the project ``name`` and commit it, holding its Integration Slot.
+    CHANGED holds the name from the first write on, unless a failed commit's files were taken back.
     The checkout's own stops come before the identity's; without a Git identity to commit with, nothing is written."""
     check_project_checkout(project_path)
     if any(item.action in ("create", "update", "prune") for item in plan):
@@ -808,8 +814,14 @@ def sync_and_commit(project_path: Path, plan: list[PlanItem], source: str, revis
         raise SyncStop("INTEGRATION_BUSY", f"another writer holds the integration slot at {slot.path}")
     try:
         check_project_checkout(project_path)
+        if changes(plan):
+            CHANGED.append(name)
         apply_plan(plan, "sync")
         return commit_sync(project_path, plan, source, revision, tags)
+    except SyncStop as stop:
+        if stop.restored:
+            CHANGED.remove(name)
+        raise
     finally:
         slot.release()
 
@@ -827,6 +839,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
     import testkit_contract
     tools = tools or {}
     STOPPED.clear()
+    CHANGED.clear()
     has_pending = False
     if target is None:  # source mode: the checkout's own copies from its own tree
         target, checkout = checkout_target(root), True
@@ -850,6 +863,8 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             if root_collision:
                 STOPPED.append("workspace")
             else:
+                if root_changes:
+                    CHANGED.append("workspace")
                 apply_plan(root_plan, "sync")
         source = governance_source(root)
         tags = release_tags(target.repo or root, revision)
@@ -861,6 +876,8 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         if render_root or mode == "check":
             has_pending |= root_changes
         if render_root and not root_collision:
+            if root_changes:
+                CHANGED.append("root")
             apply_plan(root_plan, "sync")
     for name, project_path in targets:
         if not project_path.is_dir():
@@ -899,12 +916,14 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         sha = None
         if commit and not project_collision:
             try:
-                sha = sync_and_commit(project_path, plan, source, revision, tags)
+                sha = sync_and_commit(name, project_path, plan, source, revision, tags)
             except SyncStop as stop:
                 report_plan(name, project_path, plan, mode, verbose, stops=[(stop.code, stop.detail)])
                 STOPPED.append(name)
                 continue
         elif not commit and (not project_collision or mode == "check"):
+            if mode == "sync" and changes(plan):
+                CHANGED.append(name)
             apply_plan(plan, mode)
         report_plan(name, project_path, plan, mode, verbose, commit=sha)
     if STOPPED:
@@ -929,8 +948,9 @@ def build_parser() -> argparse.ArgumentParser:
         "selects, rendered from the latest release tag on main or the --revision SHA. Managed adapters with no\n"
         "canonical skill or in an unselected harness directory are deleted. Each project's changes are one commit\n"
         "on its main. One line per project: +created ~updated -deleted !collisions, or current, and the commit.",
-        exit="0 current or synced; 1 STOP (drift or project problems under --check, a collision, a sync "
-             "precondition); 2 ERROR",
+        exit="0 current or synced; 1 STOP with nothing changed (drift or project problems under --check, a\n"
+             "collision, a sync precondition); 2 ERROR with nothing changed; 3 PARTIAL, stopped after a project or the\n"
+             "workspace's own adapters changed",
         see="docs/LAYOUT.md § Inside a consuming repository; GIT_WORKFLOW.md § Governance sync commits"))
     parser.add_argument("projects", nargs="*", metavar="NAME",
                         help="registered project names from workspace.yaml (default: every registered project)")
@@ -959,13 +979,14 @@ def _with_events(as_json: bool, mode: str, body) -> int:
     global EVENTS, TARGET_EVENT, REFUSAL
     REFUSAL = None
     PROBLEMS.clear()
+    CHANGED.clear()
     if not as_json:
         return body()
     EVENTS = []
     try:
         with contextlib.redirect_stdout(sys.stderr):
             code = body()
-        result = {"mode": mode, "checkouts": EVENTS}
+        result = {"mode": mode, "checkouts": EVENTS, "changed": list(CHANGED)}
         if TARGET_EVENT is not None:
             result["target"] = TARGET_EVENT
         if mode == "check":
@@ -1057,6 +1078,8 @@ def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
                              tools=validator.load_skill_harnesses(root / "workspace.yaml"), after=problems)
     except ValueError as exc:
         return refused("SYNC", str(exc), "fix workspace.yaml or the canonical skills it names", cli_conventions.ERROR)
+    except OSError as exc:
+        return refused("SYNC", str(exc), "fix what the error names, then run atc sync again", cli_conventions.ERROR)
 
 
 if __name__ == "__main__":

@@ -809,6 +809,33 @@ def test_g42_install_composes_before_writing(workspace, home):
     assert not (home / ".claude" / "settings.json").exists() and not paths(workspace, home)["baseline"].exists()
 
 
+@pytest.mark.parametrize("broken", ["claude", "codex"])
+def test_a_settings_file_install_cannot_write_exits_3_after_the_baseline(workspace, home, capsys, broken):
+    settings = {"claude": home / ".claude" / "settings.json", "codex": home / ".codex" / "hooks.json"}
+    settings[broken].parent.mkdir()
+    settings[broken].write_text("{no json", encoding="utf-8")
+    assert install(workspace, home, "--json") == 3
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    changed = "baseline" if broken == "claude" else "baseline, claude"
+    assert (result["verdict"], result["refusal"]["reason"]) == ("PARTIAL", "INSTALL_FAILED")
+    assert result["refusal"]["detail"].endswith(f"; changed: {changed}")
+    assert captured.err.startswith("STOP INSTALL_FAILED: ")
+    assert paths(workspace, home)["baseline"].is_file() and settings["claude"].exists()
+    assert settings[broken].read_text(encoding="utf-8") == "{no json"
+
+
+@pytest.mark.parametrize("failing, code", [("write_json", 2), ("remove", 3)])
+def test_a_state_file_install_cannot_write_is_a_refusal(workspace, home, capsys, monkeypatch, failing, code):
+    def locked(*args, **kwargs):
+        raise PermissionError("locked")
+    monkeypatch.setattr(guard.hook_state, failing, locked)
+    assert install(workspace, home) == code
+    err = capsys.readouterr().err
+    assert err.startswith("STOP INSTALL_FAILED: locked; changed: baseline\n" if code == 3
+                          else "ERROR INSTALL_FAILED locked\n")
+
+
 def _no_writes(workspace, home):
     return snapshot(paths(workspace, home)["dir"]), [(home / f).exists() for f in (".claude/settings.json",
                                                                                      ".codex/hooks.json")]

@@ -248,8 +248,8 @@ PUSHED hami-quant 1a2b3c4 (3 commits)
   `refs/heads/main <sha> refs/heads/main <origin/main>` on stdin. It runs
   before git connects to origin: git runs the hook only after connecting,
   and a remote drops a connection left idle through a long gate. A failing
-  hook is `GATE_FAILED` (exit 2), its output streamed once above, and
-  nothing connects.
+  hook is `GATE_FAILED` (exit 2, or 3 when the run had pushed another
+  repository), its output streamed once above, and nothing connects.
 - `push` streams `git push --no-verify` as it runs, with git's transfer
   progress when stderr is a terminal; the hook has run in `gate`. If origin
   moved in between, git refuses the push as not a fast-forward. A failed

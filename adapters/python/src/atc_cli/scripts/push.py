@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-verify, the hook having run) and read-back (the SHA origin/main names); gate and push also have\n"
         "a line as they start. The hook's and git push's own output stream to stderr as they run.",
         exit="0 pushed, current or checked; 1 STOP (fetch failed, main behind or diverged, an unrecorded commit, "
-             "declined); 2 ERROR (the gate or the push failed)",
+             "declined); 2 ERROR (the gate or the push failed); 3 PARTIAL, refused after a push",
         see="GIT_WORKFLOW.md § Publication boundary"))
     parser.add_argument("names", nargs="*", metavar="NAME", help="registered project names, or root")
     parser.add_argument("--all", action="store_true", help="every registered repository, each after a y/N question")
@@ -154,12 +154,21 @@ def publish(repo: Path, sha: str, steps: cli_conventions.Steps) -> cli_conventio
         return cli_conventions.Refusal("PUSH_FAILED", push_failure(code, output), REFUSE_HINTS["PUSH_FAILED"],
                                        cli_conventions.ERROR)
     steps.begin()
-    remote = gp.git(repo, "ls-remote", gp.REMOTE, "refs/heads/main", check=False).stdout.split()
+    try:
+        remote = gp.git(repo, "ls-remote", gp.REMOTE, "refs/heads/main", check=False).stdout.split()
+    except OSError:  # the push is done: the remote stays unconfirmed
+        remote = []
     named = gp.short(remote[0]) if remote else "absent"
     steps.done("read-back", f"origin/main {named}")
     if not remote or remote[0] != sha:
-        return cli_conventions.Refusal("REMOTE_MISMATCH", f"origin/main is {named}", REFUSE_HINTS["REMOTE_MISMATCH"])
+        return cli_conventions.Refusal("REMOTE_MISMATCH", f"origin/main is {named}", REFUSE_HINTS["REMOTE_MISMATCH"],
+                                       cli_conventions.PARTIAL)
     return None
+
+
+def git_failed(name: str, exc: Exception) -> cli_conventions.Refusal:
+    return cli_conventions.Refusal("GIT_FAILED", f"{name}: {exc}", "check the repository's Git state",
+                                   cli_conventions.ERROR)
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
@@ -179,9 +188,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
         steps = cli_conventions.Steps(name)
         try:
             refusal, listing = assess(name, repo, steps)
-        except gp.GitError as exc:
-            refusal, listing = cli_conventions.Refusal("GIT_FAILED", f"{name}: {exc}", "check the repository's Git "
-                                                       "state", cli_conventions.ERROR), None
+        except (gp.GitError, OSError) as exc:
+            refusal, listing = git_failed(name, exc), None
         commits = listing["commits"] if listing else []
         row = {"name": name, "repo": str(repo), "commits": len(commits),
                "main_tip": listing["main_tip"] if listing else None}
@@ -204,9 +212,12 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
                                                       f"atc push {name}")
             if refusal is None:
                 tasks = [task for entry in commits for task in entry.get("tasks") or ()]
-                refusal = (gate(repo, listing["main_tip"], listing["origin_main_tip"], steps,
-                                cli_conventions.testkit_inputs(name, tasks))
-                           or publish(repo, listing["main_tip"], steps))
+                try:
+                    refusal = (gate(repo, listing["main_tip"], listing["origin_main_tip"], steps,
+                                    cli_conventions.testkit_inputs(name, tasks))
+                               or publish(repo, listing["main_tip"], steps))
+                except (gp.GitError, OSError) as exc:
+                    refusal = git_failed(name, exc)
             row["verdict"] = "PUSHED" if refusal is None else "REFUSED"
         else:
             row["verdict"] = "REFUSED"
@@ -225,6 +236,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
         elif commits and (args.verbose or row["verdict"] == "CHECK"):
             for line in gp.render_push(listing)[1:]:
                 print(f"  {line}")
+    if code != cli_conventions.OK and any(row["verdict"] == "PUSHED" for row in rows):
+        code = cli_conventions.PARTIAL
     if args.json:
         print(json.dumps(cli_conventions.envelope("push", code, {"repositories": rows}, "repositories"), indent=2))
     return code

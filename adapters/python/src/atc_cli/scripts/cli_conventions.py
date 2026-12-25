@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from contextlib import contextmanager
 import json
 import os
@@ -37,6 +38,14 @@ class Refusal(Exception):
     def as_dict(self) -> dict:
         return {"verdict": EXIT_NAMES.get(self.code, str(self.code)), "reason": self.token, "detail": self.detail,
                 "hint": self.hint}
+
+
+def after_change(refusal: Refusal, changed: Sequence[str]) -> Refusal:
+    """``refusal`` as it is when nothing changed; else with exit code 3 and what changed added to its detail."""
+    if changed:
+        refusal.code = PARTIAL
+        refusal.detail = f"{refusal.detail}; changed: {', '.join(changed)}"
+    return refusal
 
 
 class Steps:

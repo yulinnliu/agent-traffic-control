@@ -210,6 +210,85 @@ def test_a_refused_level_names_the_source_that_gave_it(ws: Workspace, tmp_path: 
     assert ("pass --tests none" in err) != from_brief
 
 
+RECORD = ".atc/tasks/DEMO-0001.yaml"
+
+
+def updatable(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> tuple[Path, str]:
+    """A task's worktree with another file staged, and its `git status` lines."""
+    run_git(ws.repo, "config", "core.autocrlf", "false")  # the host's own setting would rewrite what Git restores
+    assert ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)[0] == 0
+    worktree = created(ws)
+    (worktree / "other.txt").write_text("staged\n", encoding="utf-8")
+    run_git(worktree, "add", "other.txt")
+    status = run_git(worktree, "status", "--porcelain")
+    assert status == "A  other.txt"
+    return worktree, status
+
+
+@pytest.mark.parametrize("failing", ["write", "add", "start", "commit"])
+def test_a_failed_update_puts_the_record_and_the_index_back(ws: Workspace, capsys: pytest.CaptureFixture[str],
+                                                            monkeypatch: pytest.MonkeyPatch, failing: str) -> None:
+    worktree, before = updatable(ws, capsys)
+    head, text = run_git(worktree, "rev-parse", "HEAD"), (worktree / RECORD).read_bytes()
+    hook = ws.repo / ".git" / "hooks" / "pre-commit"
+    with monkeypatch.context() as patched:
+        if failing == "commit":
+            hook.parent.mkdir(exist_ok=True)
+            hook.write_text("#!/bin/sh\necho refused >&2\nexit 1\n", encoding="utf-8", newline="\n")
+            hook.chmod(0o755)
+        elif failing in ("add", "start"):
+            real = task_records.git
+
+            def git(repo, *args, **kwargs):
+                if args[0] == "add":
+                    raise (OSError("git cannot start") if failing == "start"
+                           else task_records.Refusal("GIT_FAILED", "git add", code=2))
+                return real(repo, *args, **kwargs)
+            patched.setattr(task_records, "git", git)
+        else:
+            real_open = Path.open
+
+            def halfway(path, mode="r", *args, **kwargs):
+                if mode == "w" and path.name == "DEMO-0001.yaml":
+                    path.write_bytes(b"half")
+                    raise OSError("disk full")
+                return real_open(path, mode, *args, **kwargs)
+            patched.setattr(Path, "open", halfway)
+        status, _, err = ws.cli(capsys, "update", "DEMO-0001", "--decision", "x", cwd=ws.repo)
+    assert status == 2 and err.startswith("ERROR WRITE_FAILED " if failing in ("write", "start")
+                                              else "ERROR GIT_FAILED ")
+    assert "left in the worktree" not in err
+    assert run_git(worktree, "status", "--porcelain") == before
+    assert (worktree / RECORD).read_bytes() == text and run_git(worktree, "rev-parse", "HEAD") == head
+    hook.unlink(missing_ok=True)
+    assert ws.cli(capsys, "update", "DEMO-0001", "--decision", "x", cwd=ws.repo)[0] == 0
+    assert run_git(worktree, "status", "--porcelain") == before
+
+
+def test_an_update_says_when_the_record_could_not_be_put_back(ws: Workspace, capsys: pytest.CaptureFixture[str],
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    updatable(ws, capsys)
+    real = task_records.git
+
+    def git(repo, *args, **kwargs):
+        if args[0] == "commit":
+            raise task_records.Refusal("GIT_FAILED", "git commit", code=2)
+        return subprocess.CompletedProcess(args, 1, "", "") if args[0] == "restore" else real(repo, *args, **kwargs)
+    monkeypatch.setattr(task_records, "git", git)
+    status, _, err = ws.cli(capsys, "update", "DEMO-0001", "--decision", "x", cwd=ws.repo)
+    assert status == 2 and err.startswith("ERROR GIT_FAILED git commit; the changed record is left in the worktree")
+
+
+def test_an_update_leaves_an_uncommitted_edit_of_the_record(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    worktree, _ = updatable(ws, capsys)
+    with (worktree / RECORD).open("a", encoding="utf-8") as handle:
+        handle.write("# mine\n")
+    edited = (worktree / RECORD).read_bytes()
+    status, _, err = ws.cli(capsys, "update", "DEMO-0001", "--decision", "x", cwd=ws.repo)
+    assert status == 1 and err.startswith("STOP RECORD_DIRTY: ")
+    assert (worktree / RECORD).read_bytes() == edited
+
+
 def test_create_takes_a_brief_without_tests_as_none(ws: Workspace, tmp_path: Path,
                                                    capsys: pytest.CaptureFixture[str]) -> None:
     run_git(ws.repo, "rm", "-q", "--", "pyproject.toml")

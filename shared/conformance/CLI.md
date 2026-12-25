@@ -108,12 +108,15 @@ An argument error prints the usage line and the error, and exits 2.
 | 0 | OK | Done; a check found nothing; or a verdict was printed (`integrate --check` CHECK FF or CHECK NO_FF) |
 | 1 | STOP | A valid call was refused by the state it found, before it changed anything; or a check or validation found problems or drift |
 | 2 | ERROR | A usage error, invalid input, or a Git or runtime fault |
-| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or verifier turn (`VERIFIER_TURN_TIMEOUT`) past its limit included, `task close` after an item was deleted |
+| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or verifier turn (`VERIFIER_TURN_TIMEOUT`) past its limit included, `task close` and `scratch clean` after an item was deleted, `sync` after it changed a project or the workspace's own adapters, `push` after it pushed a repository, `add` after its clone or sync commit, `guard --install` after it wrote the baseline |
 | 8 | GUARD | An `atc-testkit` guard refused (`docs/TESTKIT.md`) |
 | 9 | REFUSED | `atc-testkit` refused before its run |
 | 124 | TIMEOUT | The run hit its time limit, its wait for host test workers passed its limit (`WORKER_WAIT_TIMEOUT`, `docs/TESTKIT.md` § Host worker budget), or a stage stalled (`STALL`, `docs/TESTKIT.md` § Running and logging) |
 | 130 | INTERRUPTED | The run was interrupted |
 
+`sync`, `push`, `add` and `guard --install` exit 3 in place of 1 and 2 once the
+action row 3 names for them has happened. A registered scratch is no change of a project or a setting:
+`atc test ID --sha` and `atc checkout --no-git` keep their codes after one.
 `atc test ID` exits with pytest's own code (0 to 5), which is why the
 `atc-testkit` refusals take 8 and 9; `atc test --private` exits with its
 command's code. Codes 4 to 7 are reserved. The first stderr line of a refusal

@@ -187,6 +187,100 @@ def test_check_with_names_or_all_lists_and_never_pushes(ws: Path, argv: list[str
     assert origin_main(ws) == base
 
 
+# Exit 3 after a push (shared/conformance/CLI.md § Exit codes)
+
+def with_project(ws: Path, *, recorded: bool) -> Path:
+    """A project `p` beside the root, its main one commit ahead of its own origin; ``recorded``: by an integration."""
+    project = ws.parent / "p"
+    run_git(ws.parent, "init", "-q", "-b", "main", str(project))
+    base = commit(project, "a.txt", "base\n")
+    bare = ws.parent / "p-origin.git"
+    run_git(ws.parent, "init", "-q", "--bare", "-b", "main", str(bare))
+    run_git(project, "remote", "add", "origin", str(bare))
+    run_git(project, "push", "-q", "-u", "origin", "main")
+    ahead = commit(project, "a.txt", "ahead\n")
+    if recorded:
+        ledger(project, ahead, base=base)
+    (ws / "workspace.yaml").write_text(
+        f"version: 1\nworkspace_root: '{ws}'\nprojects:\n  p:\n    repo: ../p\n    worktrees: worktrees/p\n"
+        "    state: state/p-data\n", encoding="utf-8")
+    return project
+
+
+@pytest.mark.parametrize("pushed", ["root", "p"])
+def test_a_refusal_beside_a_push_exits_3_in_both_orders(ws: Path, pushed: str,
+                                                        capsys: pytest.CaptureFixture[str]) -> None:
+    publish(ws, "main")
+    base = main_tip(ws)
+    ahead = commit(ws, "a.txt", "ahead\n")
+    if pushed == "root":
+        ledger(ws, ahead, base=base)
+    with_project(ws, recorded=pushed == "p")
+    assert push.main(["root", "p", "--json"], root=ws) == 3
+    result = json.loads(capsys.readouterr().out)
+    assert (result["verdict"], result["exit_code"]) == ("PARTIAL", 3)
+    rows = {row["name"]: row for row in result["repositories"]}
+    refused = rows["p" if pushed == "root" else "root"]
+    assert rows[pushed]["verdict"] == "PUSHED"
+    assert (refused["verdict"], refused["reason"]) == ("REFUSED", "UNRECORDED_COMMITS") and refused["hint"]
+
+
+@pytest.mark.parametrize("failing", ["assess", "gate"])
+def test_an_os_error_beside_a_push_exits_3(ws: Path, failing: str, capsys: pytest.CaptureFixture[str],
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    integrated_main(ws)
+    project = with_project(ws, recorded=True)
+    real = getattr(push, failing)
+
+    def failed(*args, **kwargs):
+        if project.resolve() in [arg.resolve() for arg in args if isinstance(arg, Path)]:
+            raise PermissionError("locked")
+        return real(*args, **kwargs)
+    monkeypatch.setattr(push, failing, failed)
+    assert push.main(["root", "p"], root=ws) == 3
+    out = capsys.readouterr().out
+    assert "PUSHED root" in out and "GIT_FAILED p: locked" in out
+
+
+def test_a_read_back_that_cannot_start_after_the_push_exits_3(ws: Path, capsys: pytest.CaptureFixture[str],
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    integrated_main(ws)
+    real = gp.git
+
+    def git(repo, *args, **kwargs):
+        if args[0] == "ls-remote":
+            raise OSError("git cannot start")
+        return real(repo, *args, **kwargs)
+    monkeypatch.setattr(push.gp, "git", git)
+    assert push.main(["root"], root=ws) == 3
+    assert "STOP REMOTE_MISMATCH: origin/main is absent" in capsys.readouterr().out
+
+
+def test_an_answer_of_no_after_a_push_exits_3(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    integrated_main(ws)
+    with_project(ws, recorded=True)
+    assert push.main(["--all"], root=ws, answer=lambda prompt: "y" if "root" in prompt else "n") == 3
+    out = capsys.readouterr().out
+    assert "PUSHED root" in out and "STOP DECLINED: p was not pushed" in out
+
+
+def test_a_push_the_remote_does_not_show_exits_3(ws: Path, capsys: pytest.CaptureFixture[str],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git reported the push as done, so something changed although origin names another commit."""
+    integrated_main(ws)
+    monkeypatch.setattr(gp, "git_streamed", lambda *args, **kwargs: (0, ""))
+    assert push.main(["root"], root=ws) == 3
+    assert "  STOP REMOTE_MISMATCH: origin/main is " in capsys.readouterr().out
+
+
+def test_refusals_without_a_push_keep_their_codes(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    integrated_main(ws)
+    with_project(ws, recorded=False)
+    pre_push(ws, "exit 1\n")
+    assert push.main(["p"], root=ws) == 1
+    assert push.main(["root", "p"], root=ws) == 2
+
+
 # Progress and the streamed push (docs/WORKFLOW.md § 7. The Owner pushes)
 
 def integrated_main(ws: Path) -> str:

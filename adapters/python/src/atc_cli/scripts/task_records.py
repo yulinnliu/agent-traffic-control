@@ -457,17 +457,17 @@ def closed_paths(repo: Path, task_ids: list[str]) -> list[str]:
 
 def commit_record(worktree: Path, task_id: str, text: str, message: str, remove: list[str] | tuple = ()) -> None:
     path = worktree / TASKS_DIR / f"{task_id}.yaml"
-    path.parent.mkdir(parents=True, exist_ok=True)
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
+        relative = f"{TASKS_DIR}/{task_id}.yaml"
+        git(worktree, "add", "--", relative)
+        if remove:
+            git(worktree, "rm", "--quiet", "--", *remove)
+        git(worktree, "commit", "--quiet", "-m", message, "--", relative, *remove)
     except OSError as exc:
         raise Refusal("WRITE_FAILED", f"{path}: {exc}", None, cli_conventions.ERROR) from None
-    relative = f"{TASKS_DIR}/{task_id}.yaml"
-    git(worktree, "add", "--", relative)
-    if remove:
-        git(worktree, "rm", "--quiet", "--", *remove)
-    git(worktree, "commit", "--quiet", "-m", message, "--", relative, *remove)
 
 
 # update
@@ -513,8 +513,15 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
         raise Refusal("NOTHING_TO_UPDATE", f"the options change nothing in the record of {task_id}",
                       "pass --title, --scope, --tests, --decision or --file")
     record = {**{k: record[k] for k in ("task_id", "title") if k in record}, **record}
-    commit_record(Path(worktree["worktree"]), task_id, dump(record, main_prefix(repo)),
-                  f"chore(tasks): update {task_id}, {', '.join(changed)}")
+    try:
+        commit_record(Path(worktree["worktree"]), task_id, dump(record, main_prefix(repo)),
+                      f"chore(tasks): update {task_id}, {', '.join(changed)}")
+    except Refusal as refusal:
+        # The record held no uncommitted edit (RECORD_DIRTY above), so HEAD's copy is the state before the run.
+        if git(Path(worktree["worktree"]), "restore", "--source=HEAD", "--staged", "--worktree", "--", relative,
+               check=False).returncode:
+            refusal.detail += "; the changed record is left in the worktree"
+        raise
     return changed
 
 
