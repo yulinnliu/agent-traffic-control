@@ -167,8 +167,9 @@ SHAPES = {
     ("doctor",): ([], 1),
     ("guard",): ([], 1),
     ("checkout",): (["demo", "0" * 40], 1),
+    ("scratch", "list"): ([], 0),
+    ("scratch", "clean"): ([TASK], 0),
     ("test", "--candidate"): ([TASK, "--candidate"], 2),
-    ("test", "--list"): (["--list"], 0),
     ("test", "--timings"): (["--timings"], 0),
 }
 

@@ -59,7 +59,7 @@ value stays as given.
   reused: <field>` says why one did not.
 - One run uses a scratch at a time: a second stops with `MUTANTS_RUNNING`
   (exit 9). A file a killed run left mutated stops the command with
-  `TREE_NOT_PRISTINE` (exit 9); `atc test <task> --clean` then exports anew.
+  `TREE_NOT_PRISTINE` (exit 9); `atc scratch clean <task>` then exports anew.
 - Each mutant prints one line: `KILLED` with the `FAILED` line of a run the
   kill rule counts, `SURVIVED` with the summary of a run that exits 0, or
   `NOT_COVERED` with the edited lines no test executed. A `NOTE <label>:`

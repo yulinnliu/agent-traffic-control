@@ -263,7 +263,7 @@ cost (§ Cost).
 3. The scratches whose registry line names the task, or whose `tree` lies
    inside the task's worktree (paths compared as real paths without case),
    with their dependent runs (`ATC_HOME.md` § Deleting), are deleted as
-   `atc test ID --clean` deletes them. Every command that creates a scratch
+   `atc scratch clean ID` deletes them. Every command that creates a scratch
    writes the task into the scratch's line (`ATC_HOME.md` § Scratch
    registry). A file or directory under `<tmp>` whose name starts with the task ID,
    both compared without case and with `-` and `_` skipped, where the

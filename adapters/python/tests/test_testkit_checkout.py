@@ -123,7 +123,7 @@ def test_an_existing_tree_is_refused_and_kept(source: tuple[Path, str], atc_tmp:
     kept.write_text("x", encoding="utf-8")
     with pytest.raises(checkout.Refusal) as refused:
         run([sha, "--task", TASK, "--worktree", str(repo)], Sync(), dict(os.environ))
-    assert refused.value.token == "SCRATCH_TREE_EXISTS" and f"atc test {TASK} --clean" in refused.value.detail
+    assert refused.value.token == "SCRATCH_TREE_EXISTS" and f"atc scratch clean {TASK}" in refused.value.detail
     assert kept.read_text(encoding="utf-8") == "x"
 
 

@@ -320,7 +320,7 @@ A build runs from a clean tree of a project at an exact commit on its
 `worktrees/<project>/build+<sha7>/`, locked so no worktree cleanup removes
 it; it has no task record and no branch, so no commit comes from it.
 `--no-git` exports the commit into a scratch under the ATC home instead.
-Both are registered scratches, so `atc test --list` shows them; a commit not
+Both are registered scratches, so `atc scratch list` shows them; a commit not
 in the history of `main` stops with `NOT_ON_MAIN`, and a path that holds
 something else with `PATH_OCCUPIED`. `--remove` removes the tree and its
 registry line.
@@ -328,12 +328,12 @@ registry line.
 `--task ID` with `--no-git` makes a review's scratch copy in a project
 without `atc-testkit`: the scratch `<ID>-<sha7>`, registered to the task, of
 a commit in the history of the task's branch or of `main` (else
-`NOT_ON_TASK`), its `tree` the export. `atc test --list ID` shows it, and
-`atc test ID --clean` and `atc task close ID` remove it; `--json` names the
+`NOT_ON_TASK`), its `tree` the export. `atc scratch list ID` shows it, and
+`atc scratch clean ID` and `atc task close ID` remove it; `--json` names the
 task under `task`. `--task` without `--no-git` is a usage error. The scratch
 has the name `atc test ID --sha SHA` gives the same commit, which reuses its
 `tree` and builds no environment there: in a project with `atc-testkit` that
-run stops with `VENV_MISSING` until `atc test ID --clean` removes it.
+run stops with `VENV_MISSING` until `atc scratch clean ID` removes it.
 
 ## Installing a release
 
@@ -422,8 +422,8 @@ sync with no `--revision` targets the installed release, not the latest tag,
 and moves the lock to it even when no synced file changes.
 A project ahead of it, which sync never moves back without `--revision`,
 takes the Owner's `uv tool install` of the release it pins. These are
-`task create`, `update`, `resume` and `close`, `test ID` (but `--clean`,
-`--list` and `--private`), `integrate` and `push`, their `--check`
+`task create`, `update`, `resume` and `close`, `test` without
+`--timings` or `--private`, `integrate` and `push`, their `--check`
 rehearsals included, since a rehearsal answers whether the command would
 pass. `doctor`, `guard` and `task list` read and stay usable; `sync` is the
 fix; `init`, `add` and `remove` manage the map. The workspace root is never

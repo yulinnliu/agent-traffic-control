@@ -29,11 +29,11 @@ from cli_conventions import Refusal
 ROOT = hw.ROOT
 TESTKIT_HINTS = {
     "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
-    "SCRATCH_TREE_EXISTS": "atc test ID --clean deletes the task's scratches",
+    "SCRATCH_TREE_EXISTS": "atc scratch clean ID deletes the task's scratches",
     "SHA_NOT_FOUND": "name a commit of the task's repository",
     "MUTANTS_RUNNING": "wait for that run to end; one --mutants run uses a scratch at a time",
-    "TREE_NOT_PRISTINE": "atc test ID --clean, then run again to export the tree anew",
-    "VENV_MISSING": "atc test ID --clean, then run again to rebuild the scratch",
+    "TREE_NOT_PRISTINE": "atc scratch clean ID, then run again to export the tree anew",
+    "VENV_MISSING": "atc scratch clean ID, then run again to rebuild the scratch",
 }
 WORKTREE_VENV_HINT = ("run uv sync --locked in that directory, or the preparation the project's AGENTS.md names, then "
                       "run it again")
@@ -61,8 +61,6 @@ def build_parser() -> argparse.ArgumentParser:
         "    reuses it; one --mutants run uses a scratch at a time\n"
         "atc test ID --candidate [--sha SHA]\n"
         "    the integration verifier on the candidate atc integrate ID would build (default SHA: the branch tip)\n"
-        "atc test ID --clean      delete the task's scratches\n"
-        "atc test --list [ID]     list the registered scratches, or the task's\n"
         "atc test --timings [--project NAME] [--since DATE]\n"
         "    test efficiency from the host's stage-time records, per project, atc and atc-testkit version and per\n"
         "    command: runs, tests, test seconds, seconds per test, full-suite runs and their mean seconds, the share\n"
@@ -79,8 +77,6 @@ def build_parser() -> argparse.ArgumentParser:
                                                         "tests?: [...], kill_rule?: failure|assertion}")
     form.add_argument("--candidate", action="store_true", help="verify the integration candidate")
     form.add_argument("--lint", action="store_true", help="run the lint stage alone")
-    form.add_argument("--clean", action="store_true", help="delete the task's scratches")
-    form.add_argument("--list", action="store_true", help="list registered scratches")
     form.add_argument("--timings", action="store_true", help="report test efficiency from the stage-time records")
     form.add_argument("--private", action="store_true", help="run the command after -- on a private desktop")
     parser.add_argument("--sha", metavar="SHA", help="test this commit in an export instead of the worktree")
@@ -155,7 +151,7 @@ def export(task: Task, sha: str, environ: dict[str, str]) -> tuple[str, str, Pat
                                  say=lambda _line: None)
         if code:
             raise Refusal("SYNC_FAILED", f"building the environment of {name} failed",
-                          f"atc test {task.id} --clean, then run again", cli_conventions.STOP)
+                          f"atc scratch clean {task.id}, then run again", cli_conventions.STOP)
     return name, commit, test_dir(tree, task)
 
 
@@ -281,27 +277,6 @@ def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ:
                                "--tests", *tests], environ)
 
 
-def clean(task_id: str, environ: dict[str, str]) -> int:
-    root = locations.locate(environ).tmp
-    names = [Path(row.scratch).name for row in scratch.registered(root) if row.task == task_id]
-    if not names:
-        print(f"CLEAN {task_id}: no scratch")
-        return cli_conventions.OK
-    refused = []
-
-    def say(line: str) -> None:
-        if line.startswith("REFUSED "):
-            refused.append(line)
-    code = scratch.clean(names, with_runs=True, say=say, environ=environ)
-    print(f"{'REFUSED' if refused else 'CLEAN'} {task_id}: {len(names) - len(refused)} scratches deleted")
-    for line in refused:
-        print(f"  {line}")
-    if refused:
-        print(f"STOP SCRATCH_REFUSED: {len(refused)} refused", file=sys.stderr)
-        print("hint: each REFUSED line names the scratch and why", file=sys.stderr)
-    return code
-
-
 def timings(root: Path, environ: dict[str, str], args: argparse.Namespace) -> int:
     """`atc test --timings`: the host's stage-time records; a record without a project is named by its task's
     prefix."""
@@ -322,17 +297,6 @@ def timings(root: Path, environ: dict[str, str], args: argparse.Namespace) -> in
                                  since=args.since, as_json=args.json)
 
 
-def list_scratches(task_id: str | None, environ: dict[str, str], as_json: bool) -> int:
-    if task_id is None:
-        return scratch.list_scratches(environ=environ, as_json=as_json)
-    root = locations.locate(environ).tmp
-    rows = [row for row in scratch.registered(root) if row.task == task_id]
-    print(f"{len(rows)} scratches of {task_id}")
-    for row in rows:
-        print(f"  {Path(row.scratch).name} {row.tree} {row.created_utc}")
-    return cli_conventions.OK
-
-
 def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     rest: list[str] = []
@@ -345,15 +309,13 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
-    if args.json and not (args.candidate or args.timings or args.list):
+    if args.json and not (args.candidate or args.timings):
         parser.error("--json goes with --candidate or --timings")
     if args.private:
         if args.task or not rest:
             parser.error("--private takes no ID and a command after --")
         return desktop.run(rest, cwd=os.getcwd(), env=environ)
     try:
-        if args.list:
-            return list_scratches(args.task, environ, args.json)
         if args.timings:
             if args.task or rest or args.sha or args.all:
                 parser.error("--timings takes no ID, tests, --sha or --all")
@@ -362,13 +324,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
             parser.error("--project and --since go with --timings")
         if args.task is None:
             parser.error("an ID is required")
-        if (args.clean or args.candidate or args.lint) and (rest or args.all):
-            parser.error("--clean, --candidate and --lint take no tests and no --all")
-        if args.clean and args.sha:
-            parser.error("--clean takes no --sha")
-        if args.clean:
-            task_records.workspace(root, environ)
-            return clean(args.task, environ)
+        if (args.candidate or args.lint) and (rest or args.all):
+            parser.error("--candidate and --lint take no tests and no --all")
         if args.candidate:
             import git_integrate
             return git_integrate.run_candidate(args.task, args.sha, root, as_json=args.json)

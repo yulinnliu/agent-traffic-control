@@ -75,7 +75,7 @@ project's `AGENTS.md` names, and a scratch copy of a commit is
 `atc checkout <project> <sha> --no-git --task <task>`: the export
 `<tmp>/<task>-<sha7>/tree`, where the project's install runs. Every run and
 every such export registers its scratch to the task
-(`atc test --list <task>` lists them), so `atc task close` removes it; a
+(`atc scratch list <task>` lists them), so `atc task close` removes it; a
 file or directory under `<tmp>` named for the task but not registered to it is
 listed for the Owner's consent and never deleted. A reviewer, a subagent
 included, writes its own output files (captured output, notes, logs) only
@@ -93,7 +93,7 @@ A tree that runs source child processes needs a `.venv`:
 
 - Prepare it as the project's `AGENTS.md` says; never with Git Bash `ln -s`,
   which copies the whole venv here.
-- `atc test <task> --clean` takes every `.venv` beside a `pyproject.toml`
+- `atc scratch clean <task>` takes every `.venv` beside a `pyproject.toml`
   in the task's scratches out as a link.
 - A worktree's `.venv` junction comes out as the link alone, with
   `cmd //c rmdir` on its literal path, before the worktree's own cleanup.

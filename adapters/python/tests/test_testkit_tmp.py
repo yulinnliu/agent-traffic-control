@@ -1,4 +1,4 @@
-"""docs/ATC_HOME.md § Scratch registry and § Deleting: ``atc test --list``, ``atc test ID --clean`` and the prune
+"""docs/ATC_HOME.md § Scratch registry and § Deleting: ``atc scratch list``, ``atc scratch clean ID`` and the prune
 every run does first."""
 from __future__ import annotations
 
@@ -448,7 +448,7 @@ def test_list_prints_one_line_per_scratch_and_deletes_nothing(atc_tmp: Path, tmp
         "present  tree  3d  ATC-0008",
         "absent  tree  3d  missing",
         f"outside  {tmp_path / 'elsewhere'}  3d",
-        "1 missing; atc test ID --clean drops their rows, and any atc test once they are seven days old",
+        "1 missing; atc scratch clean ID drops their rows, and any atc test once they are seven days old",
     ]
     assert present.is_dir()
 
@@ -470,7 +470,7 @@ def test_list_json_carries_every_row_field_and_the_size(atc_tmp: Path) -> None:
     scratch.register(atc_tmp, atc_tmp / "absent", atc_tmp / "absent")
     lines: list[str] = []
     assert scratch.list_scratches(say=lines.append, as_json=True) == 0
-    rows = json.loads("\n".join(lines))
+    rows = json.loads("\n".join(lines))["scratches"]
     assert [set(row) for row in rows] == [set(scratch.Row._fields) | {"size"}] * 2
     assert (rows[0]["task"], rows[0]["source"], rows[0]["commit"], rows[0]["size"]) == ("ATC-1", "src", "c" * 40, 5)
     assert rows[1]["size"] is None
@@ -898,7 +898,7 @@ def test_list_names_leftover_candidates_and_the_missing_scratches_to_clean(repos
         scratch.register(atc_tmp, atc_tmp / name, atc_tmp / name / "tree")
     lines: list[str] = []
     scratch.list_scratches(say=lines.append)
-    assert lines[2] == "2 missing; atc test ID --clean drops their rows, and any atc test once they are seven days old"
+    assert lines[2] == "2 missing; atc scratch clean ID drops their rows, and any atc test once they are seven days old"
     assert lines[3].split("  ")[0::2] == [f"candidates/{gone.name}", "leftover", str(repository)]
     assert lines[3].split("  ")[3] == f"verify ATC-0001, pid {os.getpid()}"
     assert lines[4:] == ["1 leftover candidates; the next atc test prunes them"]

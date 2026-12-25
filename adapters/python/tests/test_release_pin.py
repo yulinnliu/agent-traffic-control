@@ -139,7 +139,8 @@ EXEMPT = [
     ("doctor",), ("doctor", "-v"), ("sync",), ("sync", "demo"), ("guard",),
     ("guard", "--install"), ("init",), ("add", "demo"), ("remove", "demo"),
     ("task", "list"), ("task", "list", "DEMO-0001"), ("task", "cost"), ("task", "cost", "DEMO-0001"),
-    ("test", "DEMO-0001", "--clean"), ("test", "--list", "DEMO-0001"), ("test", "--private", "--", "x"),
+    ("scratch", "list"), ("scratch", "list", "DEMO-0001"), ("scratch", "clean", "DEMO-0001"),
+    ("test", "--timings"), ("test", "--timings", "--project", "demo"), ("test", "--private", "--", "x"),
     ("task", "update", "DEMO-0001", "--help"), ("integrate", "-h"), ("push", "demo", "--help"),
     ("policy", "render", "DEMO-0001", "--help"),
 ]
@@ -257,10 +258,11 @@ def test_a_call_that_does_not_parse_reaches_the_commands_own_usage_error(
     assert atc_cli.main(["--root", str(ws.root), "integrate", "--check"], checkout=NOT_CANONICAL) == 2
     err = capsys.readouterr().err
     assert err.startswith("ERROR USAGE ") and "RELEASE_MISMATCH" not in err
-    with pytest.raises(SystemExit) as stopped:
-        atc_cli.main(["--root", str(ws.root), "test", "DEMO-0001", "--no-such-option"], checkout=NOT_CANONICAL)
-    err = capsys.readouterr().err
-    assert stopped.value.code == 2 and err.startswith("usage: atc test") and "RELEASE_MISMATCH" not in err
+    for arguments in (["DEMO-0001", "--no-such-option"], ["DEMO-0001", "--clean"], ["--list"], ["--list", "DEMO-0001"]):
+        with pytest.raises(SystemExit) as stopped:
+            atc_cli.main(["--root", str(ws.root), "test", *arguments], checkout=NOT_CANONICAL)
+        err = capsys.readouterr().err
+        assert stopped.value.code == 2 and err.startswith("usage: atc test") and "RELEASE_MISMATCH" not in err
 
 
 def test_doctor_reports_each_pin_against_the_installed_release(ws: Ws) -> None:

@@ -43,7 +43,7 @@ and the reinstall command.
 An `atc` installed from a release tag, whose `direct_url.json` (PEP 610)
 records the installed commit, or from PyPI, whose version names the tag
 `v<version>` in the content repository, stops a task-flow command
-(`task create|update|resume|report|close`, `test ID` without `--clean`, `--list` or
+(`task create|update|resume|report|close`, `test` without `--timings` or
 `--private`, `policy render`, `integrate`, `push`, with or without `--check`) on a registered
 project whose `.atc/atc.lock` does not pin that release's commit, with
 `STOP RELEASE_MISMATCH` and a hint: `atc sync <project>`, which then targets
@@ -59,7 +59,7 @@ workspace root is never compared, and an install that records no commit
 | Group | Commands |
 | --- | --- |
 | Task lifecycle | `task` (`create`, `update`, `list`, `resume`, `report`, `close`, `cost`), `test`, `policy` (`render`), `integrate`, `push` |
-| Workspace | `init`, `add`, `remove`, `sync`, `doctor`, `guard`, `checkout`, `hook` |
+| Workspace | `init`, `add`, `remove`, `sync`, `doctor`, `guard`, `checkout`, `scratch` (`list`, `clean`), `hook` |
 
 `atc hook` is the command a PreToolUse hook entry runs: it reads no
 workspace, so it runs before root resolution and the canonical checkout
@@ -152,7 +152,7 @@ These commands take no `--json`:
 | Command | Why |
 | --- | --- |
 | `atc hook` | it speaks the protocol of the harness that calls it |
-| `atc test`, except with `--candidate`, `--list` or `--timings` | a run leaves its evidence record and its log for machines; `--private` passes its command's output through |
+| `atc test`, except with `--candidate` or `--timings` | a run leaves its evidence record and its log for machines; `--private` passes its command's output through |
 
 ## Flags and names
 
@@ -166,8 +166,8 @@ These commands take no `--json`:
   positional argument is the operand of its verb: a directory to check or
   clean, an event to resolve.
 - `atc task close` is the task-lifecycle step that cleans one integrated task;
-  `task close --check` lists what it would delete, skip and refuse. `atc test
-  ID --clean` deletes a task's scratches; `sync` prunes orphaned managed
+  `task close --check` lists what it would delete, skip and refuse. `atc
+  scratch clean ID` deletes a task's scratches; `sync` prunes orphaned managed
   adapters on every run.
 - `sync` is the one command that converges projects' ATC-owned files.
 

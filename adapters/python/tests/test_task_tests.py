@@ -1,5 +1,5 @@
 """`atc test ID` (src/atc_cli/scripts/task_tests.py, docs/TESTKIT.md § Commands) on tmp repositories: the related tests of a
-task's worktree, an export of a commit, mutants, the candidate, and the scratch listing and cleaning.
+task's worktree, an export of a commit, mutants and the candidate.
 
 The uv sync, the pytest runs, the mutant runs and the candidate verifier are stand-ins that record what the front
 hands them; the workspace, the task records, the worktrees and the scratch registry are real.
@@ -359,31 +359,6 @@ def test_a_candidate_is_verified_at_the_branch_tip_or_the_given_sha(workspace: W
     assert calls["candidate"] == [(TASK, None), (TASK, workspace.base)]
 
 
-def test_clean_deletes_only_the_scratches_of_the_task(workspace: Workspace, atc_tmp: Path) -> None:
-    for name, task in (("ATC-0001-aaaaaaa", TASK), ("ATC-0001", TASK), ("ATC-0002-bbbbbbb", "ATC-0002")):
-        place = atc_tmp / name
-        (place / "tree").mkdir(parents=True)
-        (place / "tree" / "f.txt").write_text("x", encoding="utf-8")
-        scratch.register(atc_tmp, place, place / "tree", task=task)
-    assert workspace.run(TASK, "--clean") == 0
-    assert not (atc_tmp / "ATC-0001-aaaaaaa").exists() and not (atc_tmp / "ATC-0001").exists()
-    assert (atc_tmp / "ATC-0002-bbbbbbb").is_dir()
-    assert [row.task for row in scratch.registered(atc_tmp)] == ["ATC-0002"]
-
-
-def test_list_names_the_task_scratches_and_list_alone_names_every_scratch(workspace: Workspace, atc_tmp: Path,
-                                                                          capsys: pytest.CaptureFixture[str]) -> None:
-    for name, task in (("ATC-0001-aaaaaaa", TASK), ("ATC-0002-bbbbbbb", "ATC-0002")):
-        (atc_tmp / name).mkdir()
-        scratch.register(atc_tmp, atc_tmp / name, atc_tmp / name, task=task)
-    assert workspace.run("--list", TASK) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert lines[0] == f"1 scratches of {TASK}" and lines[1].split()[0] == "ATC-0001-aaaaaaa"
-    assert task_tests.main(["--list"], root=workspace.root, environ=dict(HARNESS, ATC_TMP=str(atc_tmp))) == 0
-    listed = capsys.readouterr().out
-    assert "ATC-0001-aaaaaaa" in listed and "ATC-0002-bbbbbbb" in listed
-
-
 @pytest.mark.parametrize("argv", [["--private"], ["--private", "--"], [TASK, "--private", "--", "x"]])
 def test_private_takes_a_command_after_dashes_and_no_id(argv: list[str], tmp_path: Path,
                                                         capsys: pytest.CaptureFixture[str]) -> None:
@@ -392,8 +367,8 @@ def test_private_takes_a_command_after_dashes_and_no_id(argv: list[str], tmp_pat
     assert stopped.value.code == 2 and "--private takes no ID and a command after --" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("argv", [[], [TASK, "--clean", "--all"], [TASK, "--clean", "--", "-q"],
-                                  [TASK, "--candidate", "--all"], [TASK, "--clean", "--sha", "HEAD"]])
+@pytest.mark.parametrize("argv", [[], [TASK, "--candidate", "--all"], [TASK, "--candidate", "--", "-q"],
+                                  [TASK, "--lint", "--all"], [TASK, "--clean"], ["--list"], ["--list", TASK]])
 def test_a_wrong_form_is_a_usage_error(argv: list[str], tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         task_tests.main(argv, root=tmp_path, environ=dict(HARNESS))
@@ -436,7 +411,7 @@ def test_a_missing_venv_names_the_preparation_of_a_worktree_or_the_rebuild_of_a_
     monkeypatch.setattr(mutant_run, "run", refuse)
     sha = git(workspace.worktree, "rev-parse", "HEAD")
     listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
-    rebuild = "hint: atc test ID --clean, then run again to rebuild the scratch"
+    rebuild = "hint: atc scratch clean ID, then run again to rebuild the scratch"
     for argv, hint in (((TASK,), "hint: run uv sync --locked in that directory, or the preparation the project's "
                                  "AGENTS.md names, then run it again"),
                        ((TASK, "--sha", sha), rebuild),

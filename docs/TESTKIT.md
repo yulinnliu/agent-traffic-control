@@ -1365,13 +1365,13 @@ not hold the pool for the small ones.
   any other check, the command locks `<scratch>/mutants.lock` and holds it
   to its last line; a scratch another run holds stops the command at once
   with `MUTANTS_RUNNING` and that run's pid and start time (exit 9), and
-  `atc test ID --clean` refuses such a scratch whole. Then every edit path
+  `atc scratch clean ID` refuses such a scratch whole. Then every edit path
   of the mutants and every path an earlier run of the scratch mutated
   (`<scratch>/mutants-touched.txt`, appended before each mutant is
   applied) must equal its Git object at `SHA`, carriage returns ignored:
   a file that differs stops the command with
   `TREE_NOT_PRISTINE <path> differs from <sha7>` (exit 9) before any
-  baseline; `atc test ID --clean` and a new run export the tree anew.
+  baseline; `atc scratch clean ID` and a new run export the tree anew.
 - The tests run once unmutated first, `--tests` together with every
   mutant's own `tests`, as one pytest run on the granted workers with
   `--dist loadgroup` (`-n 0` in process on a grant of 1). As in `atc test
@@ -1484,10 +1484,10 @@ unchanged) without judging the candidate, and writes no record. A verifier
 run whose own process or an ancestor holds the turn, a test's verifier for
 example, takes none (§ Host worker budget).
 
-### `atc test ID --clean`, `atc test --list [ID]`
+### `atc scratch clean ID`, `atc scratch list [ID]`
 
-`--clean` deletes the task's scratches, after the registry's safety checks;
-`--list` lists the registered scratches, those of `ID` when given
+`clean` deletes the task's scratches, after the registry's safety checks;
+`list` lists the registered scratches, those of `ID` when given
 (`ATC_HOME.md` § Checkout, § Scratch registry, § Deleting).
 
 ### `atc test --private -- COMMAND [ARG...]`

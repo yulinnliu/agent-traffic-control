@@ -124,7 +124,7 @@ def checkout(argv: Sequence[str], environ: Mapping[str, str] | None = None, run:
     if not lock_dir.is_relative_to(tree.resolve()):
         raise Refusal("LOCK_DIR_OUTSIDE_TREE", f"{args.lock_dir} is outside {tree}")
     if tree.exists():
-        raise Refusal("SCRATCH_TREE_EXISTS", f"{tree} exists; remove it with `atc test {args.task} --clean`")
+        raise Refusal("SCRATCH_TREE_EXISTS", f"{tree} exists; remove it with `atc scratch clean {args.task}`")
     scratch.register(root, place, lock_dir, task=args.task, source=str(worktree), commit=commit,
                      project=committed_project_name(worktree, commit, lock_dir.relative_to(tree.resolve())))
     export(worktree, commit, tree)

@@ -7,8 +7,8 @@ the tag `v<version>` its version names in the repository holding the release his
 install (`uv run atc` in a topic worktree) and any other install have no installed release to compare. The workspace root is never compared: it
 pins no revision, its `main` is the governance itself. Guarded are the commands that run the task flow under the
 project's contract, their `--check` rehearsals included: `task create`, `update`, `resume` and `close`, `test ID`
-(but `--clean`, `--list` and `--private`), `policy render`, `integrate` and `push`. Everything else stays usable:
-`doctor`, `guard`, `task list` read; `sync` is the fix; `init`, `add`, `remove` manage the map.
+(but `--timings` and `--private`), `policy render`, `integrate` and `push`. Everything else stays usable:
+`doctor`, `guard`, `task list` read; `scratch` acts on no project; `sync` is the fix; `init`, `add`, `remove` manage the map.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ DISTRIBUTION = "agent-traffic-control"
 SUBDIRECTORY = "adapters/python"
 ROOT_NAME = "root"
 TASK_GUARDED = ("create", "update", "resume", "report", "close")
-TEST_EXEMPT = ("--clean", "--list", "--private")
+TEST_EXEMPT = ("--timings", "--private")
 # `direct_url()` reads the running distribution's record when no record is named.
 READ = object()
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+")

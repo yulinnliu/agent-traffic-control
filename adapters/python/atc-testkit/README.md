@@ -119,14 +119,14 @@ diagnostics. A project supplies data.
   stages, `--slow` the slow tests, and any other arguments go to pytest. A project
   adds failure context, hints and initialization through `ci.main`.
 - `atc test ID`, `atc test ID --sha SHA`, `atc test ID --all`,
-  `atc test ID --mutants FILE`, `atc test ID --candidate`, `atc test ID --clean`,
-  `atc test --list` and `atc test --private -- COMMAND` run a test tree under a
+  `atc test ID --mutants FILE`, `atc test ID --candidate`, `atc scratch clean ID`,
+  `atc scratch list` and `atc test --private -- COMMAND` run a test tree under a
   scratch directory on a private desktop, in the task's worktree or an export of
   a commit, kill mutants of a committed tree, run the integration verifier on the
   candidate, manage the scratch registry, and run one command on a private
   desktop. `-h` prints the help and exits 0. A refusal token goes to stderr; the
   per-scratch lines `DELETED`, `SKIPPED`, `REFUSED`, `ANOMALY` and `LEFT` are the
-  normal output of `atc test ID --clean` on stdout.
+  normal output of `atc scratch clean ID` on stdout.
 - `atc test ID --mutants FILE` counts `KILLED` only for pytest exit 1 with a `FAILED` line;
   a mutant's `kill_rule: assertion` also requires every failure to be an assertion, read
   from a junit report. Every other ending of a mutated run (a setup `ERROR`

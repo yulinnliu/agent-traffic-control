@@ -5,7 +5,7 @@ its review (docs/WORKFLOW.md § Build trees).
 By default a detached, locked worktree `worktrees/<project>/build+<sha7>/` of the project's repository: no task
 record, no branch, so no commit can come from it. `--no-git` exports the commit with `git archive` into a scratch
 under the ATC home instead. With `--task ID` that scratch is `<ID>-<sha7>`, registered to the task, and the commit
-may be one of the task's branch. Either is registered in the scratch registry, so `atc test --list` shows it;
+may be one of the task's branch. Either is registered in the scratch registry, so `atc scratch list` shows it;
 `--remove` removes it and its registry line.
 """
 
@@ -43,7 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Make a clean tree of a project at a commit on its main, for a build, or of a task's commit for its review;\n"
         "or --remove it.",
         "A detached, locked worktree worktrees/<project>/build+<sha7>/ with no task record and no branch, or with\n"
-        "--no-git an exported tree in a scratch. Both are registered scratches (atc test --list). --task binds the\n"
+        "--no-git an exported tree in a scratch. Both are registered scratches (atc scratch list). --task binds the\n"
         "export to a task: a commit of its branch or main, the scratch ID-<sha7>, removed by atc task close.",
         exit="0 made, current or removed; 1 STOP (the commit is not on main or the task's branch, the path holds\n"
              "something else); 2 ERROR",

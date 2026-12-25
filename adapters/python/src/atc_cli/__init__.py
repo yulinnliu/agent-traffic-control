@@ -18,6 +18,7 @@ Workspace:
   doctor      diagnose runtime readiness; changes nothing
   guard       check, --install or --reset the PreToolUse hook and its permission rules
   checkout    make a clean tree of a project at a commit on its main, for a build
+  scratch     list the registered scratches, or delete a task's
   hook        decide one PreToolUse hook call (the command the hook entry runs)
 
 --root DIR    the workspace directory to act on, before or after the command
@@ -49,6 +50,7 @@ COMMANDS = {
     "doctor": "doctor",
     "guard": "guard",
     "checkout": "build_checkout",
+    "scratch": "scratch_command",
 }
 HOOK = "hook"
 HOOK_USAGE = """usage: atc hook [--harness {claude,codex}] (--workspace MAP --home DIR --atc-home DIR | --table FILE)
@@ -65,7 +67,7 @@ GUARD_EXEMPT = ("doctor",)
 # Commands that act on the working directory when no workspace is found: `init` creates one there, `doctor`
 # reports that it is missing.
 ROOTLESS = ("init", "doctor")
-GROUPED = ("task", "policy")
+GROUPED = ("task", "policy", "scratch")
 # The checkout the guard reads; None guards the resolved root. Tests name one.
 GUARDED_CHECKOUT: Path | None = None
 

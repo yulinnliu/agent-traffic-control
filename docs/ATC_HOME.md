@@ -178,7 +178,7 @@ of the task `ID`.
 
 Refusals exit 9 unless stated. A refusal before step 3 creates nothing; one
 from step 3 on, `EXPORT_FAILED` among them, leaves the scratch registered,
-so `atc test ID --clean` and `atc task close` remove it.
+so `atc scratch clean ID` and `atc task close` remove it.
 
 ## Scratch registry
 
@@ -207,15 +207,15 @@ so `atc test ID --clean` and `atc task close` remove it.
   replaces the file in one step.
 - The prune drops a line more than seven days old whose directory is gone
   (§ Deleting).
-- `atc test --list` prints one line per scratch and deletes nothing: its name,
+- `atc scratch list` prints one line per scratch and deletes nothing: its name,
   its tree relative to the scratch (the full path when the tree lies outside
   it), its age, `missing` when the directory is gone, and its task when the
-  row has one; `atc test --list ID` prints the scratches of one task. A line
-  after them counts the missing scratches. Each leftover candidate
+  row has one; `atc scratch list ID` prints the scratches of one task. A line
+  after them counts the missing scratches. Without `ID`, each leftover candidate
   (§ Candidates) then prints `candidates/<id>`, its age, `leftover`, its
   owner's command, task and PID (or `no owner marker`) and its repository (or
   `repository gone`), and a last line counts them.
-  `atc test --list --json` prints the envelope of `shared/conformance/CLI.md`
+  `atc scratch list --json` prints the envelope of `shared/conformance/CLI.md`
   § Output with every row under `scratches`, all its columns plus `size` in
   bytes (`null` when the directory is missing).
 
@@ -240,7 +240,7 @@ running. It is left over when that process is gone, or, without a marker,
 when the directory was last modified more than an hour ago; a younger
 candidate without a marker is neither. An owner counted as running only
 because its creation time cannot be read is not confirmed: the seven-day
-rule of § Deleting still removes its candidate. `atc test --list` names the leftovers,
+rule of § Deleting still removes its candidate. `atc scratch list` names the leftovers,
 `atc task list -v` reports a candidate Git still lists as
 `CANDIDATE_LEFTOVER` or `CANDIDATE_IN_USE`, and only the prune that starts
 every `atc test` run removes them (§ Deleting).
@@ -260,7 +260,7 @@ loses the history of stage times, and a step report written afterwards says
 every closed task for good, and the `HIGH` signal of `TASKS.md` § Cost starts
 again after five more tasks.
 
-`atc test ID --clean` deletes the scratches registered to the task `ID`,
+`atc scratch clean ID` deletes the scratches registered to the task `ID`,
 together with their dependent runs. Every scratch directory passes through
 the same checks, and the single recursive delete in ATC's temporary tooling runs only at the end of them.
 
@@ -289,14 +289,15 @@ the same checks, and the single recursive delete in ATC's temporary tooling runs
 
 Each `<dir>` ends on one line on stdout: `DELETED`, `SKIPPED` or `REFUSED`
 with the reason; an error while handling a `<dir>` is a `REFUSED` with the
-error. The exit code is 0, or 1 when any `<dir>` is refused, and a refusal
+error. The exit code is 0; 1 when a `<dir>` is refused and none was deleted;
+3 when one was deleted and another refused. A refusal
 also prints `STOP SCRATCH_REFUSED: <count> refused; ...` on stderr
 (`shared/conformance/CLI.md` § Exit codes).
 
 A scratch's dependent runs are the other registered scratches whose `tree`
 lies inside it, such as the mutant and test runs made on its export. After
 step 1 each one prints `DEPENDENT <run>` and is left. With `--with-runs`
-(always in `atc test ID --clean`) each goes through steps 2 to 6
+(always in `atc scratch clean ID`) each goes through steps 2 to 6
 itself, before the scratch it depends on.
 
 The prune that starts every `atc test` run deletes entries whose last modification is older than seven
