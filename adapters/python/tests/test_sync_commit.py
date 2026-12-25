@@ -167,8 +167,8 @@ def test_a_release_that_changes_no_synced_file_moves_the_lock(tmp_path: Path, tm
 
 def test_the_checkout_as_it_stands_moves_the_lock_only_with_a_file(tmp_path: Path,
                                                                    tmp_path_factory: pytest.TempPathFactory) -> None:
-    """doctor compares a project with the checkout's HEAD, which runs ahead of the release the lock pins: a lock that
-    differs from it with every file current is no drift."""
+    """`build_plan` without a target renders from the checkout's HEAD, which runs ahead of the release the lock pins: a
+    lock that differs from it with every file current is no drift."""
     root, project = committed_workspace(tmp_path, tmp_path_factory)
     assert sync_project.main(["demo"], root=root) == 0
     commit_root(root, "tool-only")

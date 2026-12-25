@@ -306,7 +306,7 @@ def test_g66_only_commits_changing_what_atc_runs_count_behind_main(ws: Ws) -> No
     assert (check.status, state) == ("READY", None)
     put(ws.root, {"adapters/python/x.py": "x = 1\n"})
     check, state = doctor.skew_check(ws.root, record(ws.new))
-    assert (check.status, state) == ("WARN", "ATC_BEHIND_MAIN") and "main has 1 commits after" in check.detail
+    assert (check.status, state) == ("WARN", None) and check.detail.startswith("ATC_BEHIND_MAIN: main has 1 commits after")
 
 
 def test_g69_a_commit_the_history_lacks_is_unknown(ws: Ws) -> None:
@@ -393,8 +393,9 @@ def test_doctor_reports_an_index_install_and_its_missing_tag(ws: Ws, monkeypatch
 
 
 DRIFT = [doctor.Check("workspace root", "READY", "/w"),
+         doctor.Check("sync target", "ERROR", "RELEASE_NOT_ON_MAIN: off main"),
          doctor.Check("workspace-managed adapters", "ERROR", "2 drifted"),
-         doctor.Check("projects.demo.integration", "ERROR", "1 missing or drifted items"),
+         doctor.Check("projects.demo.integration", "ERROR", "1 items differ from v0.5.0 (abc1234); fix: atc sync demo"),
          doctor.Check("projects.demo.testkit", "ERROR", "old testkit"),
          doctor.Check("projects.demo.pin", "ERROR", "the project is ahead of the installed release; fix"),
          doctor.Check("projects.other.pin", "ERROR", "demo pins v0.5.0; fix"),
@@ -405,12 +406,13 @@ ROOT_LINE = doctor.Check("installed atc", "ERROR", "ATC_BEHIND_RELEASE: older")
 
 def test_g62_g72_g74_under_a_skew_derived_errors_become_notes_below_the_root_line() -> None:
     checks = doctor.apply_skew(DRIFT, ROOT_LINE, "ATC_BEHIND_RELEASE")
-    assert [c.name for c in checks][:6] == ["workspace root", "installed atc", "workspace-managed adapters",
-                                            "projects.demo.integration", "projects.demo.testkit", "projects.demo.pin"]
+    assert [c.name for c in checks][:6] == ["workspace root", "installed atc", "sync target",
+                                            "workspace-managed adapters", "projects.demo.testkit", "projects.demo.pin"]
     assert [c.status for c in checks[2:6]] == ["NOTE"] * 4
     assert all(c.detail.startswith("follows from installed atc: ") for c in checks[2:6])
     rest = {c.name: c for c in checks[6:]}
     assert rest["projects.other.pin"].status == "ERROR"
+    assert rest["projects.demo.integration"].status == "ERROR", "compared with the installed release itself"
     assert rest["pretooluse table"].status == "ERROR" and rest["pretooluse table"].detail.endswith(
         "the installed atc is older than main; installing the latest release may fix it")
 
@@ -418,14 +420,14 @@ def test_g62_g72_g74_under_a_skew_derived_errors_become_notes_below_the_root_lin
 def test_g63_without_a_skew_drift_stays_an_error() -> None:
     checks = doctor.apply_skew(DRIFT, doctor.Check("installed atc", "READY", "latest"), None)
     assert [c.name for c in checks][:2] == ["workspace root", "installed atc"]
-    assert "NOTE" not in [c.status for c in checks] and sum(c.status == "ERROR" for c in checks) == 6
+    assert "NOTE" not in [c.status for c in checks] and sum(c.status == "ERROR" for c in checks) == 7
 
 
 @pytest.mark.parametrize("root_line, extra, code", [
-    (doctor.Check("installed atc", "WARN", "ATC_BEHIND_MAIN: x"), doctor.Check("x", "NOTE", "follows from installed atc: y"), 1),
+    (ROOT_LINE, doctor.Check("x", "NOTE", "follows from installed atc: y"), 1),
     (doctor.Check("installed atc", "WARN", "ATC_BEHIND_MAIN: x"), doctor.Check("x", "READY", "y"), 0),
 ])
-def test_g67_g73_a_note_exits_1_and_is_counted(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+def test_g67_g73_the_error_root_line_exits_1_and_its_note_is_counted(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
                                                root_line: doctor.Check, extra: doctor.Check, code: int) -> None:
     checks = [doctor.Check("workspace root", "READY", "/w"), root_line, extra]
     monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
@@ -435,5 +437,7 @@ def test_g67_g73_a_note_exits_1_and_is_counted(monkeypatch: pytest.MonkeyPatch, 
     assert out.splitlines()[0].endswith(f"{int(code)} note(s)")
     assert doctor.main(["--json"]) == code
     result = json.loads(capsys.readouterr().out)
-    assert result["notes"] == code and [c["name"] for c in result["checks"]][:2] == ["workspace root", "installed atc"]
+    assert (result["errors"], result["notes"]) == (code, code)
+    assert result["hint"] == ("fix the ERROR checks, then run atc doctor again" if code else None)
+    assert [c["name"] for c in result["checks"]][:2] == ["workspace root", "installed atc"]
     assert [c.get("follows") for c in result["checks"]] == [None, None, "installed atc" if code else None]

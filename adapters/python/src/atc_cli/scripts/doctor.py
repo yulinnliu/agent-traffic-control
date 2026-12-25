@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -44,17 +45,33 @@ class Check:
     detail: str
 
 
-def root_adapter_check(root: Path) -> Check:
-    """The workspace directory's own adapters, by the check `atc sync` stops on (`workspace_adapter_plan`): rendered
-    from the Git objects of `main` when the directory is the governance checkout, else from the sync target, read
-    from the content cache without fetching it: doctor changes nothing, so a cache not yet fetched is a WARN."""
+def _stopped(name: str, stop: sync_project.SyncStop) -> Check:
+    hint = sync_project.STOP_HINTS.get(stop.code)
+    return Check(name, "WARN" if stop.code == "CONTENT_CACHE_MISSING" else "ERROR",
+                 f"{stop.code}: {stop.detail}" + (f"; fix: {hint}" if hint else ""))
+
+
+def open_target(stack: contextlib.ExitStack, root: Path) -> tuple[sync_project.Target | None, Check]:
+    """The revision `atc sync` renders, open on ``stack``, and its line; None when it cannot be resolved. The content
+    cache is read without fetching it: doctor changes nothing, so a cache not yet fetched is a WARN."""
     try:
-        plan, checkout = sync_project.workspace_adapter_plan(root, fetch=False)
+        target = stack.enter_context(sync_project.exported_target(root, None, fetch=False))
     except sync_project.SyncStop as stop:
-        status = "WARN" if stop.code == "CONTENT_CACHE_MISSING" else "ERROR"
-        hint = sync_project.STOP_HINTS.get(stop.code)
-        return Check("workspace-managed adapters", status,
-                     f"{stop.code}: {stop.detail}" + (f"; fix: {hint}" if hint else ""))
+        return None, _stopped("sync target", stop)
+    return target, Check("sync target", "READY", target_label(target, root))
+
+
+def target_label(target: sync_project.Target, root: Path) -> str:
+    return sync_project.sync_label(target.revision, sync_project.release_tags(target.repo or root, target.revision))
+
+
+def root_adapter_check(root: Path, target: sync_project.Target | None) -> Check:
+    """The workspace directory's own adapters, by the check `atc sync` stops on (`workspace_adapter_plan`): rendered
+    from the Git objects of `main` when the directory is the governance checkout, else from ``target``."""
+    try:
+        plan, checkout = sync_project.workspace_adapter_plan(root, target)
+    except sync_project.SyncStop as stop:
+        return _stopped("workspace-managed adapters", stop)
     except ValueError as exc:
         return Check("workspace-managed adapters", "ERROR", str(exc))
     source = f"the tip of {sync_project.MAIN}" if checkout else "the sync target"
@@ -274,9 +291,8 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     return checks
 
 
-# Checks that follow from an installed atc older than main: their ERROR becomes a NOTE under the root line.
-DERIVED = re.compile(r"^(workspace-managed adapters|projects\.[^.]+\.(integration|testkit))$")
-SKEWED = ("ATC_NOT_ON_MAIN", "ATC_BELOW_MIN", "ATC_BEHIND_RELEASE", "ATC_BEHIND_MAIN")
+# Checks that follow from an installed atc that is not main's release: their ERROR becomes a NOTE under the root line.
+DERIVED = re.compile(r"^(sync target|workspace-managed adapters|projects\.[^.]+\.testkit)$")
 SKEW_PATHS = ("adapters/python/", "atc-manifest.yaml", "shared/", "policies/")
 VERSION = re.compile(r"^min_atc:\s*['\"]?(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
 
@@ -294,7 +310,7 @@ def _version(text: str) -> tuple[int, ...] | None:
 
 def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     """The installed `atc` against the workspace's `main` (docs/WORKFLOW.md § Installing a release): the root line
-    doctor prints first, and its state token when the installed atc is older (``SKEWED``)."""
+    doctor prints first, and its state token when that line is an ERROR."""
     import atc_cli
     import release_pin
     import sync_project
@@ -339,7 +355,7 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     if ahead and ahead != "0":
         return Check("installed atc", "WARN", f"ATC_BEHIND_MAIN: main has {ahead} commits after {named} that change "
                                               "what atc runs or delivers, with no newer release tag; the Owner tags "
-                                              "and installs a release when ready"), "ATC_BEHIND_MAIN"
+                                              "and installs a release when ready"), None
     return Check("installed atc", "READY", f"{named}, main's latest release"), None
 
 
@@ -364,9 +380,10 @@ def apply_skew(checks: list[Check], root_line: Check, state: str | None) -> list
 
 
 def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
-                   workspace_file: Path) -> list[Check]:
+                   workspace_file: Path, target: sync_project.Target | None) -> list[Check]:
     """One registered project's lines: its pin, its repo, worktrees and state directories, its testkit contract
-    and its integration plan; a project whose repository is missing ends after its directories."""
+    and what `atc sync` would write from ``target``, no line without one; a project whose repository is missing ends
+    after its directories."""
     checks: list[Check] = []
     project_path = (root / entry["repo"]).resolve()
     if project_path.is_dir():
@@ -386,14 +403,23 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
         problems = testkit_contract.problems(project_path, hooks=True)
         checks.append(Check(f"projects.{name}.testkit", "ERROR" if problems else "READY",
                             '; '.join(problems) if problems else 'version, artifact, hook and CI contract current'))
+    if target is None:
+        return checks
+    label = target_label(target, root)
+    ahead = sync_project.behind_lock(project_path, root, target)
+    if ahead:
+        checks.append(Check(f"projects.{name}.integration", "READY",
+                            f"locked at {ahead[:7]}, ahead of {target.tag or target.revision[:7]}; atc sync never "
+                            "moves it back"))
+        return checks
     try:
-        plan = sync_project.build_plan(project_path, root,
+        plan = sync_project.build_plan(project_path, root, target,
                                        tool_dirs=validator.load_skill_harnesses(workspace_file).get(name, validator.TOOL_DIRS))
     except ValueError as exc:
         checks.append(Check(f"projects.{name}.integration", "ERROR", str(exc)))
         return checks
     collisions = [item for item in plan if item.action == "collision"]
-    drift = [item for item in plan if item.action in ("create", "update")]
+    drift = [item for item in plan if item.action in ("create", "update", "prune")]
     if collisions:
         checks.append(
             Check(
@@ -404,12 +430,19 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
         )
     elif drift:
         checks.append(
-            Check(f"projects.{name}.integration", "ERROR", f"{len(drift)} missing or drifted items")
+            Check(f"projects.{name}.integration", "ERROR", f"{len(drift)} items differ from {label}; "
+                                                                    f"fix: atc sync {name}")
         )
     else:
         managed = sum(1 for item in plan if "managed adapter" in item.detail)
-        checks.append(Check(f"projects.{name}.integration", "READY", f"{managed} managed adapters current"))
+        checks.append(Check(f"projects.{name}.integration", "READY", f"{managed} managed adapters current with {label}"))
     return checks
+
+
+def worktree_check(root: Path, environ: dict[str, str]) -> Check:
+    if managed_worktree is None:
+        return Check("atc-worktree", "ERROR", f"the shared capability could not be loaded: {WORKTREE_IMPORT_ERROR}")
+    return Check("atc-worktree", *managed_worktree.readiness(root, environ, os.path.expanduser("~")))
 
 
 def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout: Path | None = None,
@@ -417,6 +450,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     """``checkout`` is the canonical checkout the guard reads, by default ``root``; ``record`` stands for the
     installed `direct_url.json` in tests. ``readings``, when given, receives the host readings the lines are built
     from, under their `--json` field names: `worker_pool`, `verifier_turn`, `memory` and `leftovers`."""
+    import content
     import release_pin
     environ = environ if environ is not None else dict(os.environ)
     readings = {} if readings is None else readings
@@ -469,18 +503,16 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     )
     checks.append(Check("PyYAML", "READY", f"{yaml.__version__}"))
 
-    checks.append(root_adapter_check(root))
-
-    if managed_worktree is None:
-        checks.append(Check("atc-worktree", "ERROR", f"the shared capability could not be loaded: {WORKTREE_IMPORT_ERROR}"))
-    else:
-        status, detail = managed_worktree.readiness(root, environ, os.path.expanduser("~"))
-        checks.append(Check("atc-worktree", status, detail))
-
     history = release_pin.history(root)
     installed = release_pin.installed(repo=lambda: history)
-    for name, entry in projects.items():
-        checks += project_checks(name, entry, root, installed, history, workspace_file)
+    with contextlib.ExitStack() as stack:
+        target, line = open_target(stack, root)
+        checks.append(line)
+        if target is not None or content.is_workspace_checkout(root):
+            checks.append(root_adapter_check(root, target))
+        checks.append(worktree_check(root, environ))
+        for name, entry in projects.items():
+            checks += project_checks(name, entry, root, installed, history, workspace_file, target)
 
     if workspace_file.is_file() and not validator.FAILURES:
         checks += hook_checks(workspace_file)
@@ -494,11 +526,14 @@ def build_parser() -> argparse.ArgumentParser:
         "Diagnose local Agent Traffic Control runtime readiness; changes nothing.",
         "Prints one verdict line and the checks that are not READY; -v prints every check and the host test\n"
         "worker pool: the runs holding or waiting for workers.",
-        exit="0 every check READY, WARN or NOT_INITIALIZED; 1 a check reports ERROR or NOTE; 2 usage error",
+        exit="0 no check reports ERROR; 1 a check reports ERROR; 2 usage error",
         see="README.md § Commands"))
     cli_conventions.add_verbose(parser)
     cli_conventions.add_json(parser)
     return parser
+
+
+NOT_READY_HINT = "fix the ERROR checks, then run atc doctor again"
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
@@ -508,9 +543,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     errors = sum(check.status == "ERROR" for check in checks)
     notes = sum(check.status == "NOTE" for check in checks)
     not_initialized = sum(check.status == "NOT_INITIALIZED" for check in checks)
-    code = cli_conventions.STOP if errors or notes else cli_conventions.OK
+    verdict, code = ("NOT_READY", cli_conventions.STOP) if errors else ("READY", cli_conventions.OK)
     if args.json:
-        print(json.dumps({"verdict": "NOT_READY" if errors or notes else "READY", "errors": errors, "notes": notes,
+        print(json.dumps({"verdict": verdict, "hint": NOT_READY_HINT if errors else None, "errors": errors, "notes": notes,
                           "not_initialized": not_initialized,
                           "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
                                       **({"follows": "installed atc"} if c.status == "NOTE" else {})}
@@ -519,7 +554,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
                           "memory": readings["memory"], "leftovers": readings["leftovers"]}, indent=2))
         return code
     warnings = sum(check.status == "WARN" for check in checks)
-    print(f"{'NOT_READY' if errors or notes else 'READY'} doctor: {errors} error(s), {warnings} warning(s), "
+    print(f"{verdict} doctor: {errors} error(s), {warnings} warning(s), "
           f"{not_initialized} not initialized, {notes} note(s)")
     for check in checks:
         if args.verbose or check.status != "READY":
@@ -529,11 +564,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print("  test workers:")
         for line in pool_status.lines(pool_status.collect(dict(os.environ))):
             print(f"    {line}")
-    if errors or notes:
+    if errors:
         sys.stdout.flush()
-        print("STOP NOT_READY: each ERROR or NOTE line names the check and what it found", file=sys.stderr)
-        print("hint: fix the ERROR checks and the root line the NOTEs follow from, then run atc doctor again",
-              file=sys.stderr)
+        print("STOP NOT_READY: each ERROR line names the check and what it found; a NOTE follows from the installed "
+              "atc", file=sys.stderr)
+        print(f"hint: {NOT_READY_HINT}", file=sys.stderr)
     return code
 
 

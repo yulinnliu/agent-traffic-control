@@ -416,20 +416,16 @@ def workspace_scope_plan(root: Path, target: Target) -> list[PlanItem]:
     return plan
 
 
-def workspace_adapter_plan(root: Path, target: Target | None = None, *,
-                           fetch: bool = True) -> tuple[list[PlanItem], bool]:
+def workspace_adapter_plan(root: Path, target: Target | None) -> tuple[list[PlanItem], bool]:
     """The root-adapter check doctor and sync share (docs/LAYOUT.md § The manifest), and whether ``root`` is
     the governance checkout. The actual copies are the workspace directory's. The expected ones are rendered
     from the Git objects of the tip of `main` when the workspace directory is the governance checkout, never
-    from its working tree; otherwise from ``target``, the sync target (resolved when None), whose `workspace`
-    items sync delivers; ``fetch`` false reads the content cache without fetching it."""
+    from its working tree, so it needs no ``target``; otherwise from ``target``, the sync target, whose
+    `workspace` items sync delivers."""
     if content.is_workspace_checkout(root):
         with main_tip_tree(root) as tree:
             return root_adapter_plan(root, tree), True
-    if target is not None:
-        return workspace_scope_plan(root, target), False
-    with exported_target(root, None, fetch=fetch) as resolved:
-        return workspace_scope_plan(root, resolved), False
+    return workspace_scope_plan(root, target), False
 
 
 def apply_plan(plan: list[PlanItem], mode: str) -> None:

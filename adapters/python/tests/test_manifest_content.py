@@ -210,20 +210,20 @@ def test_the_root_adapter_check_renders_from_mains_git_objects_not_the_working_t
     """Doctor and sync share one check: actual copies from the working tree, expected ones from `main`'s tip."""
     import doctor
     root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
-    plan, checkout = sync_project.workspace_adapter_plan(root)
+    plan, checkout = sync_project.workspace_adapter_plan(root, None)
     assert checkout and not sync_project.changes(plan)
-    assert doctor.root_adapter_check(root).status == "READY"
+    assert doctor.root_adapter_check(root, None).status == "READY"
     skill = root / "shared/skills/demo-skill/SKILL.md"
     skill.write_text(skill.read_text(encoding="utf-8").replace("test skill", "edited skill"), encoding="utf-8")
-    assert doctor.root_adapter_check(root).status == "READY", "an uncommitted canonical edit is not the expectation"
+    assert doctor.root_adapter_check(root, None).status == "READY", "an uncommitted canonical edit is not the expectation"
     sync_project.apply_plan(sync_project.root_adapter_plan(root), "sync")
-    check = doctor.root_adapter_check(root)
+    check = doctor.root_adapter_check(root, None)
     assert check.status == "ERROR" and "differ from the tip of main" in check.detail
     assert sync_project.main(["demo"], root=root) == 1
     assert "STOP ROOT_ADAPTER_DRIFT:" in capsys.readouterr().out
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "skill and its copies")
-    assert doctor.root_adapter_check(root).status == "READY"
+    assert doctor.root_adapter_check(root, None).status == "READY"
 
 
 @pytest.mark.integration
@@ -255,8 +255,10 @@ def test_a_governance_checkout_without_governance_checkout_stops_sync_add_and_do
     assert bootstrap.add(root, "cloned", "https://example.invalid/cloned.git", []) == 1
     assert "GOVERNANCE_CHECKOUT_UNSET" in capsys.readouterr().err
     assert not (root / "projects" / "cloned").exists() and path.read_text(encoding="utf-8") == before
-    check = doctor.root_adapter_check(root)
-    assert check.status == "ERROR" and check.detail.startswith("GOVERNANCE_CHECKOUT_UNSET")
+    checks = {check.name: check for check in doctor.diagnose(root, {})}
+    assert checks["sync target"].status == "ERROR"
+    assert checks["sync target"].detail.startswith("GOVERNANCE_CHECKOUT_UNSET")
+    assert "workspace-managed adapters" not in checks and "projects.demo.integration" not in checks
     assert not content.cache_dir("owner/atc").exists()
 
 
@@ -265,13 +267,17 @@ def test_doctor_reads_the_content_cache_without_fetching(tmp_path: Path, tmp_pat
     """Fix 2: doctor changes nothing: with no cache it warns and fetches nothing; with one it reads it as it is."""
     import doctor
     workspace, project, remote = remote_workspace(tmp_path, tmp_path_factory, monkeypatch)
-    check = doctor.root_adapter_check(workspace)
-    assert check.status == "WARN" and check.detail.startswith("CONTENT_CACHE_MISSING")
+    checks = {check.name: check for check in doctor.diagnose(workspace, {})}
+    assert checks["sync target"].status == "WARN"
+    assert checks["sync target"].detail.startswith("CONTENT_CACHE_MISSING")
+    assert "workspace-managed adapters" not in checks and "projects.demo.integration" not in checks
     assert not content.cache_dir("owner/atc").exists()
     assert sync_project.main(["demo"], root=workspace) == 0
     content._FETCHED.clear()
     monkeypatch.setattr(content, "remote_url", lambda name: str(tmp_path / "unreachable.git"))
-    assert doctor.root_adapter_check(workspace).status == "READY"
+    checks = {check.name: check for check in doctor.diagnose(workspace, {})}
+    assert {checks[name].status for name in ("sync target", "workspace-managed adapters",
+                                             "projects.demo.integration")} == {"READY"}
 
 
 @pytest.mark.integration

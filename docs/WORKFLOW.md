@@ -388,14 +388,16 @@ The `<checkout>` URL uses forward slashes and `%20` for a space. uv builds
 the wheel at the tag, keeps it in its own tool environment and records the
 installed commit and the requested tag in the distribution's
 `direct_url.json` (PEP 610); `atc doctor` reports the version, commit, tag
-and source from it, and compares it with the workspace's `main` first: an
-installed `atc` that is not on `main`, older than `min_atc` of
-`atc-manifest.yaml`, or older than the latest release tag on `main` is one
-ERROR line naming the install command, and the drift that follows from it
-(workspace-managed adapters, a project's integration or testkit, a pin ahead
-of the installed release) is listed beneath it as NOTE, which still exits 1.
+and source from it, and compares it with the workspace's `main` first: an installed `atc` that is
+not on `main`, older than `min_atc` of `atc-manifest.yaml`, or older than the
+latest release tag on `main` is one ERROR line naming the install command, and
+what follows from it (the sync target, workspace-managed adapters, a project's
+testkit, a pin ahead of the installed release) is listed beneath it as NOTE.
 Commits on `main` after the installed release that change what `atc` runs or
-delivers are a WARN. `atc guard --install` writes the baseline of the
+delivers are a WARN. Each project is compared with the revision `atc sync`
+renders, the installed release, so a workspace synced to it is READY while
+`main` is ahead. An ERROR line makes the verdict `NOT_READY` (exit 1); without
+one it is `READY` (exit 0). `atc guard --install` writes the baseline of the
 PreToolUse hook's table and the hook entry `atc hook`, which runs the engine
 of whatever `atc` is installed and composes its table from `main`, so a later
 install, a policy change on `main` or `atc add` needs no new entry

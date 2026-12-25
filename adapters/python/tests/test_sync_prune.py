@@ -12,7 +12,8 @@ import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import sync_project
 import validate_workspace as validator
 import workspace_files
-from test_tooling import commit_workspace, make_workspace, managed_adapter, run_git, user_home, write  # noqa: F401  (user_home: autouse)
+from test_manifest_content import git_out
+from test_tooling import RELEASE, commit_workspace, make_workspace, managed_adapter, run_git, user_home, write  # noqa: F401  (user_home: autouse)
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "src" / "atc_cli" / "scripts"
 
@@ -229,13 +230,15 @@ def test_sync_root_prunes_an_orphaned_managed_adapter_of_the_checkout(tmp_path: 
 @pytest.mark.integration
 def test_doctor_reads_each_project_against_its_skill_harnesses(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     import doctor
-    root, project = make_workspace(tmp_path, tmp_path_factory)
-    path = root / "workspace.yaml"
-    path.write_text(path.read_text(encoding="utf-8") + "skill_harnesses:\n  demo: [claude]\n", encoding="utf-8")
-    sync_project.apply_plan(sync_project.build_plan(project, root, tool_dirs=(".claude",)), "sync")
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    _select(root, "[claude]")
+    assert sync_project.main(["demo"], root=root) == 0
     assert {c.name: c for c in doctor.diagnose(root, {})}["projects.demo.integration"].status == "READY"
     write(project / ".agents/skills/demo-skill/SKILL.md", validator.render_adapter(root, "demo-skill", ".agents"))
-    assert {c.name: c for c in doctor.diagnose(root, {})}["projects.demo.integration"].status == "ERROR"
+    check = {c.name: c for c in doctor.diagnose(root, {})}["projects.demo.integration"]
+    assert (check.status, check.detail) == ("ERROR", f"2 items differ from {RELEASE} "
+                                                     f"({git_out(root, 'rev-parse', RELEASE + '^{commit}')[:7]}); "
+                                                     "fix: atc sync demo"), "the file to prune and the lock"
 
 
 @pytest.mark.integration

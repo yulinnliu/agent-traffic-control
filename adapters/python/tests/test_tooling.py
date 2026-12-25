@@ -15,6 +15,7 @@ import yaml
 import doctor
 import git_history
 import leftovers
+import release_pin
 import sync_project
 import validate_workspace as validator
 import workspace_files
@@ -140,6 +141,10 @@ def release_workspace(root: Path, tag: str = RELEASE) -> str:
     run_git(root, *commit, "release")
     run_git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "tag", "-a", "-m", f"atc {tag}", tag)
     return subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+
+
+def rev(repo: Path, name: str) -> str:
+    return subprocess.check_output(["git", "-C", str(repo), "rev-parse", name], text=True).strip()
 
 
 def commit_workspace(root: Path, project: Path) -> None:
@@ -664,8 +669,8 @@ def test_unregistered_candidate_checkout_is_rejected(tmp_path: Path, tmp_path_fa
 
 
 def test_doctor_distinguishes_not_initialized_from_error(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, project = make_workspace(tmp_path, tmp_path_factory)
-    sync_project.apply_plan(sync_project.build_plan(project, root), "sync")
+    root, _project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    assert sync_project.main(["demo"], root=root) == 0
     checks = doctor.diagnose(root, {})
     by_name = {check.name: check.status for check in checks}
     assert by_name["projects.demo.repo"] == "READY"
@@ -676,14 +681,14 @@ def test_doctor_distinguishes_not_initialized_from_error(tmp_path: Path, tmp_pat
 
 @pytest.mark.integration
 def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, project = make_workspace(tmp_path, tmp_path_factory)
-    sync_project.apply_plan(sync_project.build_plan(project, root), "sync")
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    assert sync_project.main(["demo"], root=root) == 0
     write(project / "vendor" / "atc-testkit.json", "{}\n")  # testkit_contract.RECORD: the testkit line appears
     write(root / "workspace.yaml", (root / "workspace.yaml").read_text(encoding="utf-8")
           + "  absent:\n    repo: projects/absent\n    worktrees: worktrees/absent\n    state: state/absent-data\n")
     names = [check.name for check in doctor.diagnose(root, {})]
-    assert names[names.index("atc-worktree"):names.index("pretooluse entries") + 1] == [
-        "atc-worktree",
+    assert names[names.index("sync target"):names.index("pretooluse entries") + 1] == [
+        "sync target", "workspace-managed adapters", "atc-worktree",
         "projects.demo.pin", "projects.demo.repo", "projects.demo.worktrees", "projects.demo.state",
         "projects.demo.testkit", "projects.demo.integration",
         "projects.absent.repo", "projects.absent.worktrees", "projects.absent.state",
@@ -691,6 +696,127 @@ def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_fac
     ]
     status = {check.name: check.status for check in doctor.diagnose(root, {})}
     assert (status["projects.demo.testkit"], status["projects.demo.integration"]) == ("ERROR", "READY")
+
+
+def project_verdict(root: Path, monkeypatch: pytest.MonkeyPatch, commit: str) -> tuple[dict, int]:
+    """Doctor's lines on ``root`` with ``commit`` installed, but for what the test host decides (atc on PATH, hook
+    entries), and the exit code they give."""
+    record = {"url": "file:///C:/hosts/governance", "subdirectory": "adapters/python",
+              "vcs_info": {"vcs": "git", "commit_id": commit, "requested_revision": RELEASE}}
+    monkeypatch.setattr(release_pin, "direct_url", lambda: record)
+    kept = [check for check in doctor.diagnose(root, {}) if check.name in ("installed atc", "sync target",
+            "workspace-managed adapters") or check.name.startswith("projects.")]
+    with monkeypatch.context() as patched:
+        patched.setattr(doctor, "diagnose", lambda _root, readings=None: kept)
+        return {check.name: check for check in kept}, doctor.main([], root)
+
+
+def commit_skill(root: Path, text: str) -> None:
+    """Change the canonical skill and the workspace's own copies on the ATC checkout's main, past RELEASE."""
+    skill = root / "shared/skills/demo-skill/SKILL.md"
+    write(skill, skill.read_text(encoding="utf-8").replace("# Demo", text))
+    sync_project.apply_plan(sync_project.root_adapter_plan(root), "sync")
+    write(root / "adapters/python/x.py", f"# {text}\n")
+    run_git(root, "add", "-A")
+    run_git(root, *IDENTITY, "commit", "-q", "-m", text)
+
+
+@pytest.mark.integration
+def test_doctor_is_ready_for_a_project_synced_to_the_release_while_main_is_ahead(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    release = rev(root, f"{RELEASE}^{{commit}}")
+    assert sync_project.main(["demo"], root=root) == 0
+    commit_skill(root, "# Demo 2")
+    checks, code = project_verdict(root, monkeypatch, release)
+    assert checks["installed atc"].status == "WARN" and checks["installed atc"].detail.startswith("ATC_BEHIND_MAIN")
+    assert checks["sync target"] == doctor.Check("sync target", "READY", f"{RELEASE} ({release[:7]})")
+    assert checks["projects.demo.integration"].status == "READY"
+    assert checks["projects.demo.integration"].detail.endswith(f"managed adapters current with {RELEASE} ({release[:7]})")
+    assert code == 0
+
+    adapter = project / ".claude/skills/demo-skill/SKILL.md"
+    write(adapter, adapter.read_text(encoding="utf-8") + "\nedited\n")
+    checks, code = project_verdict(root, monkeypatch, release)
+    assert checks["projects.demo.integration"] == doctor.Check(
+        "projects.demo.integration", "ERROR", f"2 items differ from {RELEASE} ({release[:7]}); fix: atc sync demo")
+    assert code == 1
+
+
+@pytest.mark.integration
+def test_doctor_counts_a_managed_adapter_to_prune_as_drift(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    assert sync_project.main(["demo"], root=root) == 0
+    write(project / ".claude/skills/gone/SKILL.md", managed_adapter("gone"))
+    checks, code = project_verdict(root, monkeypatch, rev(root, f"{RELEASE}^{{commit}}"))
+    assert (checks["projects.demo.integration"].status, code) == ("ERROR", 1)
+
+
+@pytest.mark.integration
+def test_doctor_is_ready_for_a_project_locked_ahead_of_the_installed_release(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    release = rev(root, f"{RELEASE}^{{commit}}")
+    commit_skill(root, "# Demo 2")
+    ahead = rev(root, "HEAD")
+    assert sync_project.main(["demo", "--revision", ahead], root=root) == 0
+    checks, _code = project_verdict(root, monkeypatch, release)
+    assert checks["projects.demo.integration"] == doctor.Check(
+        "projects.demo.integration", "READY",
+        f"locked at {ahead[:7]}, ahead of {RELEASE}; atc sync never moves it back")
+
+
+@pytest.mark.integration
+def test_doctor_compares_with_the_content_repository_beside_the_workspace(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A workspace directory that holds no governance: its own tree has no manifest, its content repository has."""
+    checkout, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    host = tmp_path / "host"
+    shutil.copytree(project, host / "projects" / "demo")
+    write(host / "workspace.yaml", f"version: 1\nworkspace_root: {host.as_posix()}\n"
+          "governance_checkout: ../workspace\nprojects:\n  demo:\n    repo: projects/demo\n"
+          "    worktrees: worktrees/demo\n    state: state/demo-data\n")
+    assert sync_project.main(["demo"], root=host) == 0
+    checks, code = project_verdict(host, monkeypatch, rev(checkout, f"{RELEASE}^{{commit}}"))
+    assert {checks[name].status for name in ("sync target", "workspace-managed adapters",
+                                             "projects.demo.integration")} == {"READY"}
+    assert code == 0 and not any("NO_MANIFEST" in check.detail for check in checks.values())
+
+
+@pytest.mark.integration
+def test_doctor_without_a_sync_target_reports_it_once(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    run_git(root, "checkout", "-q", "-b", "side")
+    commit_skill(root, "# Side")
+    side = rev(root, "HEAD")
+    run_git(root, "checkout", "-q", "main")
+    checks, code = project_verdict(root, monkeypatch, side)
+    assert checks["installed atc"].status == "ERROR" and code == 1
+    assert checks["sync target"].status == "NOTE" and "RELEASE_NOT_ON_MAIN" in checks["sync target"].detail
+    assert "projects.demo.integration" not in checks
+    assert checks["workspace-managed adapters"].status == "READY", "rendered from the tip of main, not the target"
+    monkeypatch.setattr(release_pin, "direct_url", lambda: None)
+    run_git(root, "tag", "-d", RELEASE)
+    checks = {check.name: check for check in doctor.diagnose(root, {})}
+    assert checks["sync target"].status == "ERROR" and checks["sync target"].detail.startswith("NO_RELEASE_TAG: ")
+    assert checks["sync target"].detail.endswith(f"; fix: {sync_project.STOP_HINTS['NO_RELEASE_TAG']}")
+    assert "projects.demo.integration" not in checks
+
+
+@pytest.mark.integration
+def test_the_guard_hints_at_an_install_only_when_the_installed_atc_is_behind_a_release(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    import guard
+    root, _project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    release = rev(root, f"{RELEASE}^{{commit}}")
+    monkeypatch.setattr(release_pin, "direct_url", lambda: {"url": "file:///C:/hosts/governance", "vcs_info": {
+        "vcs": "git", "commit_id": release, "requested_revision": RELEASE}})
+    commit_skill(root, "# Demo 2")
+    assert guard.skew_hint(root) is None
+    run_git(root, *IDENTITY, "tag", "-a", "-m", "next", "v0.0.2")
+    assert "installing the latest release may fix it" in guard.skew_hint(root)
 
 
 def make_env_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:

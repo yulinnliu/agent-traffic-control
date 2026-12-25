@@ -468,4 +468,6 @@ def test_doctor_error_is_not_ready_and_stops_on_stderr(monkeypatch: pytest.Monke
     assert doctor.main([], root=NOT_CANONICAL) == 1
     captured = capsys.readouterr()
     assert captured.out.startswith("NOT_READY doctor: 1 error(s), 0 warning(s), 0 not initialized, 0 note(s)\n")
-    assert captured.err.startswith("STOP NOT_READY: ") and "hint: fix the ERROR checks" in captured.err
+    assert captured.err == (
+        "STOP NOT_READY: each ERROR line names the check and what it found; a NOTE follows from the installed atc\n"
+        "hint: fix the ERROR checks, then run atc doctor again\n")
