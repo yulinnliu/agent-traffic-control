@@ -363,7 +363,8 @@ set) use no pool.
   verifier), and `atc integrate` stops with it without judging the
   candidate.
 - `atc doctor -v` lists the pool's free tokens, the runs holding tokens and the
-  runs waiting (`--json`: the `worker_pool` field); it removes nothing. A run
+  runs waiting (`--json`: the `worker_pool` field), or `not read:` and the
+  refusal when the host file or the pool is unusable; it removes nothing. A run
   shows the tokens it holds now. One `doctor` run reads the pool, the
   verifier turn, memory and the leftovers (`ATC_HOME.md` § Leftovers) once
   each: a `--json` field is the reading its check lines were built from.

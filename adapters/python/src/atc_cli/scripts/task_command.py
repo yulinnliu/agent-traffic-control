@@ -16,6 +16,7 @@ import managed_worktree as hw
 import task_costs
 import task_records
 import task_report
+from atc_testkit import locations
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -89,7 +90,8 @@ def build_parser() -> argparse.ArgumentParser:
                                       "deleted. --abandon closes a task that was not "
                                       "integrated, keeping its tip under the local tag archive/<ID>.",
                                       exit="0 every item deleted (under --check: would be); 1 STOP, or an item "
-                                           "refused with nothing deleted; 3 PARTIAL; 2 ERROR",
+                                           "refused with nothing deleted; 3 PARTIAL; 2 ERROR; 9 REFUSED (an "
+                                           "unsuitable ATC_TMP)",
                                       see="docs/TASKS.md § Close-out; DELIVERY.md § Close-out"))
     close_parser.add_argument("task", metavar="ID", help="the task")
     close_parser.add_argument("--check", action="store_true",
@@ -156,6 +158,8 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
         return list_main(args, root, environ, cwd)
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
+    except locations.Refusal as refusal:
+        return cli_conventions.refuse(Refusal(refusal.token, refusal.detail, code=refusal.code), args.json)
 
 
 def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd: str) -> int:

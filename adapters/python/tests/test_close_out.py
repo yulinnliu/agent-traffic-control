@@ -14,7 +14,7 @@ import json_fields
 import managed_worktree as hw
 import task_command
 from atc_testkit import scratch, testrun
-from atc_testkit.locations import Refusal
+from atc_testkit.locations import Refusal, UNSUITABLE_FIX
 from test_task_records import PROJECT, Workspace, commit, record, run_git, ws  # noqa: F401 - the fixture
 
 pytestmark = pytest.mark.integration
@@ -87,6 +87,31 @@ def test_check_lists_what_the_run_would_do_and_deletes_nothing(done, atc_tmp: Pa
     assert ledger.read_bytes() == before
     code, payload, err = close(ws, environ, capsys, ws.root)
     assert code == 0 and not topic.exists()
+
+
+@pytest.mark.parametrize("argv", [[], ["--check"], ["--abandon"]], ids=" ".join)
+@pytest.mark.parametrize("as_json", [False, True], ids=["text", "json"])
+def test_an_unsuitable_tmp_refuses_the_close_before_anything_is_removed(
+        done, atc_tmp: Path, capsys: pytest.CaptureFixture[str], argv: list[str], as_json: bool) -> None:
+    ws, topic, environ = done
+    reports = Path(environ["HOME"]) / ".atc" / "reports"
+
+    def state() -> tuple:
+        return (topic.is_dir(), run_git(ws.repo, "for-each-ref"), sorted(path.name for path in reports.iterdir()),
+                sorted(str(path) for path in atc_tmp.rglob("*")),
+                (ws.repo / ".git" / "atc" / "integrations.jsonl").read_bytes())
+    before = state()
+    code = task_command.main(["close", TASK, *argv, *(["--json"] if as_json else [])], root=ws.root,
+                             environ={**environ, "ATC_TMP": "relative"}, cwd=str(ws.root))
+    captured = capsys.readouterr()
+    detail = "ATC_TMP is not absolute: relative" + UNSUITABLE_FIX
+    assert (code, captured.err) == (9, f"STOP ATC_TMP_UNSUITABLE: {detail}\n")
+    if as_json:
+        refusal = {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": None}
+        assert json.loads(captured.out) == {"verdict": "REFUSED", "hint": None, "refusal": refusal}
+    else:
+        assert captured.out == ""
+    assert state() == before and before[0]
 
 
 def test_check_lists_a_test_run_scratch_of_the_task_whose_tree_is_outside_its_worktree(

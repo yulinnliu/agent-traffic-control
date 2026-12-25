@@ -181,10 +181,26 @@ def test_a_task_export_in_a_scratch_of_another_task_is_refused(
     place = ws.tmp() / f"{TASK}-{tip[:7]}"
     (place / "tree").mkdir(parents=True)
     scratch.register(ws.tmp(), place, place / "tree", task="DEMO-0009")
-    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 2
-    assert capsys.readouterr().err.startswith("ERROR SCRATCH_TASK_MISMATCH")
+    assert ws.run("demo", tip, "--no-git", "--task", TASK) == 9
+    assert capsys.readouterr().err.startswith("STOP SCRATCH_TASK_MISMATCH: ")
     row = task_row(ws, place)
     assert row is not None and row.task == "DEMO-0009"
+
+
+@pytest.mark.parametrize("form", [[], ["--no-git"], ["--remove"]], ids=["worktree", "export", "remove"])
+def test_an_unsuitable_tmp_refuses_the_checkout_with_exit_9(
+        ws: Ws, form: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("ATC_TMP", "relative")
+    detail = "ATC_TMP is not absolute: relative" + locations.UNSUITABLE_FIX
+    assert ws.run("demo", ws.on_main, *form) == 9
+    assert capsys.readouterr() == ("", f"STOP ATC_TMP_UNSUITABLE: {detail}\n")
+    assert ws.run("demo", ws.on_main, *form, "--json") == 9
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "verdict": "REFUSED", "hint": None,
+        "refusal": {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": None}}
+    assert captured.err == f"STOP ATC_TMP_UNSUITABLE: {detail}\n"
+    assert not (ws.root / "worktrees").exists() and len(git(ws.project, "worktree", "list").splitlines()) == 1
 
 
 def test_a_task_export_takes_a_commit_on_main(

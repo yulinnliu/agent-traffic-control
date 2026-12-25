@@ -497,6 +497,19 @@ def test_doctor_verbose_lists_every_check_and_the_worker_pool(monkeypatch: pytes
     assert "a: ok" in out and "test workers:" in out and "pool-line" in out
 
 
+def test_doctor_verbose_names_a_worker_pool_it_cannot_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                           capsys: pytest.CaptureFixture[str]) -> None:
+    import doctor
+    from atc_testkit import stages
+    config = tmp_path / "config.toml"
+    config.write_text("not [ toml", encoding="utf-8")
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(stages, "host_config", lambda: config)
+    monkeypatch.setattr(doctor, "diagnose", lambda root, readings=None: [doctor.Check("a", "READY", "ok")])
+    assert doctor.main(["-v"], root=NOT_CANONICAL) == 0
+    assert f"  test workers:\n    not read: ATC_CONFIG_INVALID {config}: " in capsys.readouterr().out
+
+
 def test_doctor_error_is_not_ready_and_stops_on_stderr(monkeypatch: pytest.MonkeyPatch,
                                                        capsys: pytest.CaptureFixture[str]) -> None:
     import doctor

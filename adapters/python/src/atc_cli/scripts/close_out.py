@@ -313,6 +313,7 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
     keep = keep_of(record, task)
     ctx = hw.context(root, environ, project.name)
     refuse_a_moved_worktree(ctx, branch, task)
+    tmp = locations.locate(environ).tmp  # an unsuitable one refuses before anything is removed
     lines: list[str] = []
     worktree = None
     if branch is not None:
@@ -322,7 +323,6 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
             lines += [f"KEPT {worktree} (record keep)"] if worktree else []
         else:
             lines += worktree_item(ctx, branch, task, cwd, check, abandon, squash)
-    tmp = locations.locate(environ).tmp
     scratches = task_scratches(tmp, task, worktree)
     if "scratches" in keep:
         lines += [f"KEPT {item} (record keep)" for item in scratches]

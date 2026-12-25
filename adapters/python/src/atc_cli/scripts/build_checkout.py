@@ -46,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-git an exported tree in a scratch. Both are registered scratches (atc scratch list). --task binds the\n"
         "export to a task: a commit of its branch or main, the scratch ID-<sha7>, removed by atc task close.",
         exit="0 made, current or removed; 1 STOP (the commit is not on main or the task's branch, the path holds\n"
-             "something else); 2 ERROR",
+             "something else); 2 ERROR; 9 REFUSED (an unsuitable ATC_TMP or scratch, a failed export)",
         see="docs/WORKFLOW.md § Build trees"))
     parser.add_argument("project", metavar="NAME", help="a registered project, or root for the governance repository")
     parser.add_argument("sha", metavar="SHA", help="a commit in the history of the project's main, or with --task of "
@@ -178,8 +178,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     except cli_conventions.Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
-        return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, None,
-                                                              cli_conventions.ERROR), args.json)
+        return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code),
+                                      args.json)
     if args.json:
         print(json.dumps({"verdict": verdict, "project": project.name, "commit": commit,
                           "tree": str(path / testkit_checkout.TREE if args.remove and args.no_git else path),

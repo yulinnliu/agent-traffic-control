@@ -280,6 +280,26 @@ def test_a_candidate_run_the_testkit_refuses_prints_its_refusal(tmp_path: Path, 
     assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("REFUSED", "TMP_UNSUITABLE") and captured.err == "STOP TMP_UNSUITABLE: too long\n"
 
 
+@pytest.mark.parametrize("argv", [["create", "a title"], ["update", TASK, "--title", "t"], ["list"], ["resume", TASK],
+                                  ["report", TASK], ["close", TASK], ["cost"]], ids=lambda argv: argv[0])
+def test_a_task_command_the_testkit_refuses_prints_its_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                               capsys: pytest.CaptureFixture[str],
+                                                               argv: list[str]) -> None:
+    import task_command
+
+    def refuse(*_args, **_kwargs):
+        raise task_command.locations.Refusal("TMP_UNSUITABLE", "too long")
+    monkeypatch.setattr(task_command.task_records, "workspace", refuse)
+    assert call(["--root", str(tmp_path), "task", *argv]) == 9
+    assert capsys.readouterr() == ("", "STOP TMP_UNSUITABLE: too long\n")
+    assert call(["--root", str(tmp_path), "task", *argv, "--json"]) == 9
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "command": f"atc task {argv[0]}", "verdict": "REFUSED", "exit_code": 9, "hint": None,
+        "refusal": {"verdict": "REFUSED", "reason": "TMP_UNSUITABLE", "detail": "too long", "hint": None}}
+    assert captured.err == "STOP TMP_UNSUITABLE: too long\n"
+
+
 @pytest.mark.parametrize(("name", "token"), [("Bad_Name", "PROJECT_NAME_INVALID"), ("root", "PROJECT_NAME_RESERVED")])
 def test_bootstrap_add_exits_2_on_an_invalid_name(name: str, token: str, tmp_path: Path,
                                                   capsys: pytest.CaptureFixture[str]) -> None:

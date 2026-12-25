@@ -120,8 +120,10 @@ action row 3 names for them has happened. A registered scratch is no change of a
 `atc test ID` exits with pytest's own code (0 to 5), which is why the
 `atc-testkit` refusals take 8 and 9; `atc test --private` exits with its
 command's code. Codes 4 to 7 are reserved. The first stderr line of a refusal
-is `STOP <TOKEN>: <detail>` for 1 and 3, `ERROR <TOKEN> <detail>` for 2, and
-`<TOKEN> <detail>` for an `atc-testkit` refusal. A `STOP` or `ERROR` line is
+is `STOP <TOKEN>: <detail>` for 1 and 3 and `ERROR <TOKEN> <detail>` for 2. For
+an `atc-testkit` refusal it is `STOP <TOKEN>: <detail>` when the command prints
+it, as `integrate`, `test ID --candidate`, `task`, `checkout` and `scratch` do, and
+`<TOKEN> <detail>` when the test run that `test ID` started prints it. A `STOP` or `ERROR` line is
 followed by `hint: <concrete fix>`; `atc integrate` adds the lines of
 governance `GIT_WORKFLOW.md` § Command results.
 

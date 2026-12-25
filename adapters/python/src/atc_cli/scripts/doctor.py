@@ -567,7 +567,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     if args.verbose:
         from atc_testkit import status as pool_status
         print("  test workers:")
-        for line in pool_status.lines(pool_status.collect(dict(os.environ))):
+        try:
+            pool = pool_status.lines(pool_status.collect(dict(os.environ)))
+        except locations.Refusal as refusal:  # the `worker pool` check above is its ERROR
+            pool = [f"not read: {refusal.token} {refusal.detail}"]
+        for line in pool:
             print(f"    {line}")
     if errors:
         sys.stdout.flush()

@@ -55,6 +55,7 @@ An old command or option is a usage error, exit 2.
 | `atc integrate --json` with a `refusal`: `verdict` is `FF`, `NO_FF` or `RECOVERED` when the stop came after the preflight | `verdict` is `refusal.verdict`; `preflight.verdict` of `--check` keeps `FF` and `NO_FF` |
 | `atc integrate --json` and `atc test ID --candidate --json` at exit 3: `refusal.verdict` is `STOP` | `PARTIAL`; the stderr line stays `STOP <TOKEN>` |
 | `atc integrate --json` at exit 9: `verdict` and `refusal.verdict` are `STOP` | `REFUSED`, as `atc test ID --candidate --json` prints it; the stderr line stays `STOP <TOKEN>` |
+| `atc checkout` refused by `atc-testkit`, as for an unsuitable `ATC_TMP` or a scratch of another task: exit 2, `ERROR <TOKEN> <detail>` | exit 9, `STOP <TOKEN>: <detail>`; its `--json` verdict is `REFUSED` |
 | `atc test --json` without `--candidate` or `--timings` | a usage error; a run ignored it |
 | `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |

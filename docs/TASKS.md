@@ -248,6 +248,9 @@ cost (§ Cost).
    its lock reason), as after a branch renamed by hand, the close stops with
    `STOP IDENTITY_MISMATCH` (exit 1), names that worktree, and its `hint` the
    Git command that puts the worktree back on that branch; nothing is removed.
+   An unsuitable `<tmp>` (`ATC_HOME.md` § Location) refuses the close with
+   `STOP ATC_TMP_UNSUITABLE` (exit 9), under `--check` too, and nothing is
+   removed.
 2. The worktree whose branch is the record's `branch`, and the branch, are
    removed after the checks that the worktree is clean and merged into
    `main`. When the task's latest integration on `main` is a `kind: squash`
