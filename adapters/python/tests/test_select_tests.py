@@ -203,9 +203,9 @@ def test_a_declared_data_name_is_never_loaded_by_its_file(graph):
 
 
 def test_the_hook_names_the_cli_as_data(graph, monkeypatch):
-    """`pretooluse_hook.py` maps `python -m atc_cli` to `atc`: the tests that reach the hook reach the CLI only through
+    """`shell_words.py` maps `python -m atc_cli` to `atc`: the tests that reach the hook reach the CLI only through
     what they import."""
-    hook = next(m for m in graph.modules.values() if m.path.endswith("/pretooluse_hook.py"))
+    hook = next(m for m in graph.modules.values() if m.path.endswith("/shell_words.py"))
     assert "atc_cli" in hook.literals and "atc_cli" not in graph.edges[hook.name]
     monkeypatch.setattr(select_tests, "DATA_NAMES", {})
     assert len(chosen(graph, f"{ADAPTER}/src/atc_cli/__init__.py")) \

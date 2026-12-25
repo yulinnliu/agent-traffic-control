@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc test --private -- rm D:/outside/x"
+  },
+  "cwd": "C:\\ws\\repo"
+}

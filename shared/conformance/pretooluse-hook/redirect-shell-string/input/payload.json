@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "bash -c \"echo hi\" > D:/outside/x"
+  },
+  "cwd": "C:\\ws\\repo"
+}

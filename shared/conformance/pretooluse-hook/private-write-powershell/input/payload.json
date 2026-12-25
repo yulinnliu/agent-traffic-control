@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "atc test --private -- pwsh -Command \"Remove-Item D:/outside/x\""
+  },
+  "cwd": "C:\\ws\\repo"
+}

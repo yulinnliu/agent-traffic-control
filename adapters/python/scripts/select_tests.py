@@ -72,8 +72,8 @@ STAGE_RUNNER = (sys.executable, "-m", "atc_testkit.ci", "--stages")
 # Files that name other modules as data, not as inputs: only their imports are edges.
 IMPORTS_ONLY = frozenset({"select_tests.py", SELF_TEST})
 # Module names a file writes in strings as data it never runs, per file: no edge, unless the file imports the name.
-# `pretooluse_hook.py` maps `python -m atc_cli` to the `atc` command it classifies.
-DATA_NAMES = {"pretooluse_hook.py": frozenset({"atc_cli"})}
+# `shell_words.py` maps `python -m atc_cli` to the `atc` command it classifies.
+DATA_NAMES = {"shell_words.py": frozenset({"atc_cli"})}
 FULL_FILES = frozenset({
     CONFTEST,
     f"{ADAPTER}/pyproject.toml",

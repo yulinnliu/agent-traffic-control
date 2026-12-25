@@ -284,14 +284,13 @@ def substitute(word: str, lookup: Lookup, pattern: re.Pattern[str] = BASH_VARIAB
 # Redirections and shared options
 
 
-def redirects(words: list[str], operator: str = g.REDIR) -> list[str]:
-    """Files a redirection writes to: `>`, `>>`, `>|`, `>&file`, `&>`; `>&2` and `2>&1` duplicate a stream."""
+def redirects(words: list[str]) -> list[str]:
+    """Files a redirection writes to: `>`, `>>`, `>|`, `>&file`, `&>`, `<>`; `>&2` and `2>&1` duplicate a stream."""
     targets = []
     for i, word in enumerate(words):
-        cut = word.find(operator)
-        if cut < 0:
+        if g.REDIR not in word:
             continue
-        target = word[cut + 1:].lstrip(operator + "|")
+        target = word[word.rfind(g.REDIR) + 1:].removeprefix("|")
         duplicate = target.startswith("&")
         target = target[1:] if duplicate else target
         if not target and i + 1 < len(words):
@@ -305,20 +304,6 @@ def redirects(words: list[str], operator: str = g.REDIR) -> list[str]:
         else:
             targets.append(unresolved("redirection without a target"))
     return targets
-
-
-def operands(words: list[str], operator: str = g.REDIR) -> list[str]:
-    """The words of a command other than its redirections and their targets."""
-    kept, skip = [], False
-    for word in words:
-        if skip:
-            skip = False
-        elif operator in word:
-            rest = word[word.find(operator) + 1:].lstrip(operator + "|&")
-            skip = not rest
-        else:
-            kept.append(word)
-    return kept
 
 
 def basetemp(words: list[str]) -> list[str]:
@@ -363,9 +348,14 @@ def cmd_line_writes(words: list[str]) -> list[str]:
     return [unresolved("cmd reading its commands from stdin")] if script is None else cmd_writes(script)
 
 
+# A redirection of cmd with its stream, `&&`, `||`, `&`, `|`, or a word with its quoted parts.
+CMD_REDIRECTION = re.compile(r"\d?(?:>>|[<>])&?")
+CMD_TOKEN = re.compile(CMD_REDIRECTION.pattern + r"""|&&|\|\||[&|]|(?:[^\s"&|<>]|"[^"]*"?)+""")
+
+
 def cmd_writes(text: str) -> list[str]:
     """Targets of a `cmd /c` command line: redirections and the writing verbs of each `&`/`|` segment."""
-    tokens = re.findall(r'"[^"]*"|&&|\|\||[&|]|[^\s"&|]+(?:"[^"]*"[^\s"&|]*)*', text)
+    tokens = CMD_TOKEN.findall(text)
     targets: list[str] = []
     segment: list[str] = []
     for token in [*tokens, "&"]:
@@ -373,7 +363,8 @@ def cmd_writes(text: str) -> list[str]:
             targets += cmd_segment_writes(segment)
             segment = []
         else:
-            segment.append(token.replace('"', "").replace(">", g.REDIR))
+            segment.append(token.replace('"', "") if not CMD_REDIRECTION.fullmatch(token) else
+                           token.replace(">", g.REDIR).replace("<", g.INPUT))
     return targets
 
 
@@ -381,7 +372,9 @@ def cmd_segment_writes(words: list[str]) -> list[str]:
     if not words:
         return []
     targets = redirects(words)
-    words = operands(words)
+    words = g.operands(words)
+    while (behind := g.private_command(words)) is not None:
+        words = behind
     if not words:
         return targets
     verb = g.program(words[0])
@@ -432,6 +425,26 @@ def unwrap_bash(words: list[str]) -> list[str]:
             rest = rest[1:]
         words = rest
     return words
+
+
+def innermost(words: list[str]) -> list[str]:
+    """The command behind every wrapper and every `atc test --private --`."""
+    words = unwrap_bash(words)
+    while (behind := g.private_command(words)) is not None:
+        words = unwrap_bash(behind)
+    return words
+
+
+def private_writes(words: list[str], parent: Shell, scope: tuple[int, ...]) -> list[str] | None:
+    """Anchored write targets of the command behind `atc test --private --`; None for any other call. The private
+    desktop starts a program, so its words are read as Bash's in both shells, and its `cd` moves no later command."""
+    if g.private_command(unwrap_bash(words)) is None:
+        return None
+    words = innermost(words)
+    script = g.shell_script([g.plain(w) for w in words])
+    if script is not None:
+        return nested_writes(script, parent, scope)
+    return anchor(bash_command_writes(words), parent.cwds(scope))
 
 
 def expand_short(words: list[str], valued: set[str]) -> list[str]:
@@ -521,8 +534,8 @@ def find_writes(words: list[str]) -> list[str]:
 
 def bash_command_writes(words: list[str]) -> list[str]:
     """Targets a single Bash command writes to, from its words (wrappers already removed)."""
-    targets = redirects(words) + basetemp(words)
-    words = unwrap_bash(operands(words))
+    targets = basetemp(words)
+    words = innermost(g.operands(words))
     if not words:
         return targets
     verb = g.program(words[0])
@@ -573,7 +586,7 @@ def bash_command_writes(words: list[str]) -> list[str]:
     elif verb == "find":
         targets += find_writes(words)
     elif verb == "xargs":
-        rest = unwrap_bash(xargs_command(words))
+        rest = innermost(xargs_command(words))
         if rest and (bash_command_writes(rest) or g.program(rest[0]) in BASH_ALL | BASH_LAST | {"mv", "cmd"}):
             targets.append(unresolved("xargs input"))
     return targets
@@ -612,6 +625,8 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
     for inner, words, _background in g.bash_parse(text):
         scope = base + inner
         lookup = shell.lookup(scope)
+        targets += anchor([substitute(t, lookup) for t in redirects(words)], shell.cwds(scope))
+        words = g.operands(words)
         rest = words
         while rest and rest[0] in g.BASH_PREFIX:
             rest = rest[1:]
@@ -655,6 +670,10 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
                 targets.append(unresolved("eval of a string the call does not spell out"))
             else:
                 targets += bash_writes(" ".join(plain[1:]), shell=shell, base=scope)
+            continue
+        private = private_writes(resolved, shell, scope)
+        if private is not None:
+            targets += private
             continue
         script = g.shell_script(plain)
         if script is not None:
@@ -738,8 +757,8 @@ def pwsh_arguments(words: list[str]) -> list[tuple[str, str, list[str]]]:
 
 def pwsh_command_writes(words: list[str]) -> list[str]:
     """Targets a single PowerShell command writes to, from its words (call operators already removed)."""
-    targets = redirects(words) + basetemp([unquote(w) for w in words])
-    words = operands(words)
+    targets = basetemp([unquote(w) for w in words])
+    words = g.operands(words)
     if not words:
         return targets
     verb = g.program(unquote(words[0]))
@@ -905,7 +924,20 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 shell.tainted = True  # a write to an environment variable or variable through its provider
         targets.extend(anchor(resolved, shell.cwds(scope)))
 
+    def started(words: list[str]) -> list[str] | None:
+        """The targets of the command behind `atc test --private --` or of a shell string; None for any other call."""
+        private = private_writes([item for w in words for item in unquote(expanded(w)).split(g.COMMA) if item],
+                                 shell, scope)
+        if private is not None:
+            return private
+        script = g.shell_script([g.plain(expanded(w)) for w in words])
+        return None if script is None else nested_writes(script, shell, scope)
+
     for words, _background, group, blocks in g.pwsh_parse(text):
+        add(redirects(words))
+        words = g.operands(words)
+        if not words:
+            continue
         if group is not None:
             members.setdefault(group, []).extend(words)
             if words[0].lower() == "join-path":
@@ -930,6 +962,8 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 length += len(word) + 1
             value_words = [w for w in value_words if w]
             if value_words:
+                if len(value_words) > 1:  # one word is a value, not a call
+                    targets += started(value_words) or []
                 add(pwsh_command_writes(value_words) + dotnet_writes(value_words, members))
             name = strip_scope(match.group(1))
             # A `{...}` block may not run, or runs in a child scope: its assignments leave the name unknown.
@@ -941,7 +975,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         head = expanded(words[0])
         # A command name held in a group or a variable runs through `&`, which the lexer has already dropped.
         # `$a -gt 1` and `$f in ...` are expressions, not calls.
-        rest = operands(words)[1:]
+        rest = g.operands(words)[1:]
         computed = g.PLACEHOLDER.fullmatch(head) or PWSH_VARIABLE.fullmatch(head)
         if computed and rest and unquote(rest[0]).lower() not in PWSH_OPERATORS:
             targets.append(unresolved("computed command name"))
@@ -1004,14 +1038,17 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
             argument_list = next((items for kind, p, items in arguments if p.startswith("-arg")), [])
             launched = [g.plain(expanded(w)) for w in file + argument_list]
             script = g.shell_script(launched) if file else None
-            if script is not None:
+            private = private_writes([part for w in file + argument_list for part in unquote(expanded(w)).split()],
+                                     shell, scope) if file else None
+            if private is not None:
+                targets += private
+            elif script is not None:
                 targets += nested_writes(script, shell, scope)
             elif launched and g.program(launched[0]) == "cmd":
                 targets += anchor(cmd_line_writes(launched), shell.cwds(scope))
-        script = g.shell_script([g.plain(expanded(w)) for w in words])
-        if script is not None:
-            add(redirects(words))
-            targets += nested_writes(script, shell, scope)
+        found = started(words)
+        if found is not None:
+            targets += found
             continue
         loop = g.PLACEHOLDER.fullmatch(words[1]) if verb == "foreach" and len(words) > 1 else None
         head_words = members.get(int(loop.group(1)), []) if loop else []

@@ -1,8 +1,8 @@
 """Shell lexers shared by the PreToolUse hook: Bash and PowerShell source split into simple commands.
 
 Heredocs, quotes, subshells, `$(...)`, backticks, PowerShell here-strings and comments are handled;
-a `$` that expands is marked EXPAND, a PowerShell quoted string opens with QUOTED, an unquoted Bash `>`
-is REDIR, and a command substitution or PowerShell `(...)` group stands in its command's word as the
+a `$` that expands is marked EXPAND, a PowerShell quoted string opens with QUOTED, a redirection is a word
+of its own that holds REDIR or INPUT, and a command substitution or PowerShell `(...)` group stands in its command's word as the
 placeholder GROUP<n>GROUP while its own commands are listed separately. Standard library only.
 """
 
@@ -26,12 +26,14 @@ PWSH_VALUE_PARAMS = {
 BASH_DECLARE = {"export", "declare", "typeset", "local", "readonly"}
 
 # Lexer marks: EXPAND stands for a `$` that expands, QUOTED opens a PowerShell quoted string, GROUP
-# brackets the number of a substitution or group, REDIR is an unquoted `>`, COMMA an unquoted PowerShell `,`.
+# brackets the number of a substitution or group, REDIR is an unquoted `>` or Bash `<>`, INPUT any other unquoted Bash
+# `<`, COMMA an unquoted PowerShell `,`.
 EXPAND = "\0"
 QUOTED = "\1"
 GROUP = "\2"
 REDIR = "\3"
 COMMA = "\4"
+INPUT = "\5"
 PLACEHOLDER = re.compile(GROUP + r"(\d+)" + GROUP)
 
 
@@ -42,7 +44,7 @@ def placeholder(number: int) -> str:
 def plain(word: str) -> str:
     """A marked word as the user wrote it, a group shown as `(...)`."""
     word = PLACEHOLDER.sub("(...)", word.replace(QUOTED, ""))
-    return word.replace(EXPAND, "$").replace(REDIR, ">").replace(COMMA, ",")
+    return word.replace(EXPAND, "$").replace(REDIR, ">").replace(INPUT, "<").replace(COMMA, ",")
 
 
 def cd_reason(tool: str, target: str) -> str:
@@ -61,10 +63,31 @@ def cd_reason(tool: str, target: str) -> str:
     )
 
 
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
+# A heredoc and its delimiter. A digit first or `))` after it is the shift of an arithmetic expression.
+HEREDOC = re.compile(r"""<<-?[ \t]*(?!\d)((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;&|<>()'"\\])++)(?![ \t]*\)\))""")
+# Bash redirection operators, each with its mark, and the file descriptor that may stand before one.
+REDIRECTION = re.compile(r"&>>?|<<<|<<-?|<>|<&|>>|>\||>&|[<>]")
+REDIRECTION_MARKS = {"&>": "&" + REDIR, "&>>": "&" + REDIR * 2, ">": REDIR, ">>": REDIR * 2, ">|": REDIR + "|",
+                     ">&": REDIR + "&", "<>": REDIR, "<": INPUT, "<&": INPUT + "&", "<<<": INPUT * 3,
+                     "<<": INPUT * 2, "<<-": INPUT * 2}
+DESCRIPTOR = re.compile(r"\d*|\{[A-Za-z_]\w*\}")
+PWSH_STREAM = re.compile(r"[1-6*]?")
 ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)(\+?)=")
 VARIABLE = re.compile(r"\0(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 PWSH_ASSIGNMENT = re.compile(r"(?:\[[^\]\s]+\])*\0([A-Za-z_]\w*) ?([^\s\w]?)= ?")
+
+
+def operands(words: list[str]) -> list[str]:
+    """The words of a command other than its redirections and their targets."""
+    kept, skip = [], False
+    for word in words:
+        if skip:
+            skip = False
+        elif REDIR in word or INPUT in word:
+            skip = not re.split(f"[{REDIR}{INPUT}]", word)[-1].lstrip("|&")
+        else:
+            kept.append(word)
+    return kept
 
 
 def bash_commands(text: str) -> list[tuple[int, list[str]]]:
@@ -87,6 +110,7 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
     words: list[str] = []
     word: list[str] = []
     in_word = False
+    quoted = False  # the open word holds a quoted or escaped character
     backtick = False
     heredocs: list[str] = []
     # One entry per open `(`: None for a subshell, else the substituting command's words, word and in_word.
@@ -97,11 +121,16 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
     i, n = 0, len(text)
 
     def end_word() -> None:
-        nonlocal in_word
+        nonlocal in_word, quoted
         if in_word:
             words.append("".join(word))
             word.clear()
             in_word = False
+        quoted = False
+
+    def descriptor() -> bool:
+        """Whether the open word is the file descriptor of the redirection that follows it."""
+        return not quoted and DESCRIPTOR.fullmatch("".join(word)) is not None
 
     def end_command(background: bool = False) -> None:
         end_word()
@@ -115,11 +144,11 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
         scope.append(scopes)
 
     def open_substitution() -> None:
-        nonlocal in_word
+        nonlocal in_word, quoted
         stack.append((words.copy(), word.copy(), in_word))
         words.clear()
         word.clear()
-        in_word = False
+        in_word = quoted = False
         open_scope()
 
     def close_group() -> None:
@@ -152,7 +181,7 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             end = text.find("'", i + 1)
             end = n if end < 0 else end
             word.append(text[i + 1:end])
-            in_word = True
+            in_word = quoted = True
             i = end + 1
             continue
         if c == '"':
@@ -166,7 +195,7 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
                 else:
                     word.append(EXPAND if text[i] == "$" else text[i])
                 i += 1
-            in_word = True
+            in_word = quoted = True
             i += 1
             continue
         if c == "\\" and i + 1 < n:
@@ -174,14 +203,17 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             # Windows path survives; before a space, quote or operator it escapes.
             nxt = text[i + 1]
             word.append(nxt if nxt in " \t'\"\\;&|()<>$`\n" else c + nxt)
-            in_word = True
+            in_word = quoted = True
             i += 2
             continue
         if c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i):
             match = HEREDOC.match(text, i)
             if match:
+                if descriptor():
+                    word.clear()
+                    in_word = False
                 end_word()
-                heredocs.append(match.group(2))
+                heredocs.append(re.sub(r"['\"\\]", "", match.group(1)))
                 i = match.end()
                 continue
         if c == "#" and not in_word:
@@ -210,15 +242,19 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             close_group()
             i += 1
             continue
-        if c == ">":
-            # `>|` and `>&` belong to the redirection; the `>>` of an append is two marks.
-            word.append(REDIR + (text[i + 1] if text[i + 1:i + 2] in ("|", "&") else ""))
+        # `<(` is a process substitution; the `&` of `&&>` ends a command.
+        redirection = REDIRECTION.match(text, i) if not text.startswith("<(", i) and (
+            c != "&" or i == 0 or text[i - 1] not in "&|") else None
+        if redirection:
+            if c == "&" or not descriptor():
+                end_word()
+            word.append(REDIRECTION_MARKS[redirection.group()])
             in_word = True
-            i += 2 if text[i + 1:i + 2] in ("|", "&") else 1
+            i = redirection.end()
             continue
         if c in ";&|":
-            # A lone `&` backgrounds the command before it; `&&`, `>&`, `&>` and `|&` do not.
-            lone = c == "&" and text[i + 1:i + 2] not in ("&", ">") and (i == 0 or text[i - 1] not in "&|<>")
+            # A lone `&` backgrounds the command before it; `&&` and `|&` do not.
+            lone = c == "&" and text[i + 1:i + 2] != "&" and (i == 0 or text[i - 1] not in "&|")
             end_command(background=lone)
             i += 1
             continue
@@ -266,6 +302,7 @@ def bash_targets(text: str) -> list[str]:
     for depth, words in bash_commands(text):
         if depth:
             continue
+        words = operands(words)
         rest = words
         while rest and rest[0] in BASH_PREFIX:
             rest = rest[1:]
@@ -404,6 +441,8 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
             i += 1
             continue
         if c == ">":
+            if text[i - 1:i] != ">" and not PWSH_STREAM.fullmatch("".join(word)):
+                end_word()
             word.append(REDIR)
             in_word = True
             i += 1
@@ -448,7 +487,8 @@ def pwsh_targets(text: str) -> list[str]:
     targets = []
     variables: dict[str, str] = {}
     for words in pwsh_commands(text):
-        if pwsh_assign(variables, words):
+        words = operands(words)
+        if not words or pwsh_assign(variables, words):
             continue
         words = [w.replace(QUOTED, "") for w in words]
         if words[0].lower() not in PWSH_CD:
@@ -489,7 +529,7 @@ PWSH_OPTION_VALUES = ("-executionpolicy", "-ep", "-ex", "-workingdirectory", "-w
 
 
 def shell_script(words: list[str]) -> tuple[str, str | None] | None:
-    """("bash" or "pwsh", script) of a shell argv of plain words that runs code given in the call itself.
+    """("bash" or "pwsh", script) of a shell argv of plain words, without its redirections, that runs code given in the call itself.
 
     `bash -c`, `pwsh -Command`, `-EncodedCommand` and Windows PowerShell's positional command give their
     script; a shell reading its script from stdin (`| bash`, `bash <<< ...`, `bash -s`, `pwsh -Command -`)
@@ -500,7 +540,7 @@ def shell_script(words: list[str]) -> tuple[str, str | None] | None:
     if len(words) == 2 and words[1].lower() in ("--version", "--help", "-version", "-v", "-help", "-?", "/?"):
         return None
     if head in SHELLS_BASH:
-        operands, rest = [], iter(words[1:])
+        files, rest = [], iter(words[1:])
         for word in rest:
             if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word):
                 return "bash", next(rest, None)
@@ -508,9 +548,9 @@ def shell_script(words: list[str]) -> tuple[str, str | None] | None:
                 next(rest, None)
             elif word == "-s":
                 return "bash", None
-            elif not word.startswith(("-", "+", "<")) and REDIR not in word and ">" not in word:
-                operands.append(word)
-        return None if operands else ("bash", None)
+            elif not word.startswith(("-", "+")):
+                files.append(word)
+        return None if files else ("bash", None)
     if head in SHELLS_PWSH:
         rest = iter(words[1:])
         for word in rest:
@@ -531,8 +571,6 @@ def shell_script(words: list[str]) -> tuple[str, str | None] | None:
             if lower.startswith("-"):
                 if any(name == full or (len(name) >= 3 and full.startswith(name)) for full in PWSH_OPTION_VALUES):
                     next(rest, None)
-                continue
-            if word.startswith("<") or REDIR in word:
                 continue
             # A positional is the command in Windows PowerShell and the script file in pwsh.
             if head == "powershell":
@@ -564,3 +602,83 @@ def native(path: str, cwd: str) -> str:
 
 def within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("\\") + "\\")
+
+
+# Commands that start another one
+
+UV_VALUE = {
+    "--project", "--directory", "--with", "--with-editable", "--with-requirements", "--python", "-p", "--package",
+    "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index", "--default-index", "--index-url",
+    "--extra-index-url", "-w", "--from", "--cache-dir", "--config-file", "--color", "--script",
+}
+PYTHON_VALUE = {"-X", "-W", "-c"}
+PYTHONS = {"python", "python3", "py", "pythonw"}
+MODULE_COMMANDS = {"atc_cli": "atc"}
+# uv's global options that take a value, dropped with it before the subcommand.
+UV_GLOBAL_VALUE = {"--directory", "--project", "--cache-dir", "--config-file", "--color", "--python", "-p",
+                   "--allow-insecure-host", "--python-preference", "--index-url", "--extra-index-url",
+                   "--default-index", "--index", "--keyring-provider", "--find-links", "-f"}
+
+
+def skip_options(words: list[str], valued: set[str]) -> list[str]:
+    """Drop leading options, and the value of each option in `valued` written without `=`."""
+    i = 0
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in valued else 1
+    return words[i:]
+
+
+def skip_atc_globals(argv: list[str]) -> list[str]:
+    """argv of `atc` as its command sees it: every `--root DIR` / `--root=DIR` before a `--` removed, wherever it
+    stands, as `take_root` in atc_cli removes them (so `--root --check` is a directory, never a `--check`)."""
+    if argv[:1] != ["atc"]:
+        return argv
+    kept, index = [argv[0]], 1
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "--":
+            kept.extend(argv[index:])
+            break
+        if arg == "--root":
+            index += 2
+            continue
+        if not arg.startswith("--root="):
+            kept.append(arg)
+        index += 1
+    return kept
+
+
+def launched(words: list[str]) -> list[str] | None:
+    """The command one `uv run`, `uvx` or `python -m <module>` starts, its words with their marks; None for any other
+    command."""
+    head = program(plain(words[0])) if words else ""
+    text = [plain(word) for word in words]
+    if head == "uv":
+        rest = skip_options(text[1:], UV_GLOBAL_VALUE)
+        if rest[:1] != ["run"]:
+            return None
+        rest = skip_options(rest[1:], UV_VALUE)
+        return words[len(words) - len(rest):]
+    if head == "uvx":
+        rest = skip_options(text[1:], UV_VALUE)
+        return words[len(words) - len(rest):]
+    if head in PYTHONS:
+        j = 1
+        while j < len(text) and text[j].startswith("-") and text[j] != "-m":
+            j += 2 if text[j] in PYTHON_VALUE else 1
+        if text[j:j + 1] == ["-m"] and j + 1 < len(text):
+            return [MODULE_COMMANDS.get(text[j + 1], text[j + 1]), *words[j + 2:]]
+    return None
+
+
+def private_command(words: list[str]) -> list[str] | None:
+    """The command `atc test --private --` runs, also when `launched` steps start that `atc`: the words after the
+    first `--`, with their marks; None for any other command."""
+    while (behind := launched(words)) is not None:
+        words = behind
+    text = [plain(word) for word in words]
+    if not text or program(text[0]) != "atc" or "--" not in text:
+        return None
+    end = text.index("--")
+    head = skip_atc_globals(["atc", *text[1:end]])
+    return words[end + 1:] if head[1:2] == ["test"] and "--private" in head else None

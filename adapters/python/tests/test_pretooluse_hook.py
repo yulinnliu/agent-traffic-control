@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -1044,3 +1045,167 @@ def test_ordinary_spellings_inside_the_roots_stay_allowed(monkeypatch, tool, com
     monkeypatch.delenv("TMPDIR", raising=False)
     monkeypatch.delenv("TMP", raising=False)
     assert decide(tool, command=command, cwd="C:\\hami\\repo") is None
+
+
+# The command behind `atc test --private --`, and redirections (docs/ENFORCEMENT.md § PreToolUse hook)
+
+PRIVATE = "atc test --private -- "
+OUT = "D:/outside/x"
+PUSH = "git push origin main"
+BOTH = ("Bash", "PowerShell")
+
+
+def verdicts(tool: str, command: str) -> list[str | None]:
+    """The reason each harness gives, None where the call passes."""
+    return [decide(tool, harness=harness, command=command) for harness in ("claude", "codex")]
+
+
+def denied_by(rule: str, tool: str, command: str) -> None:
+    assert all(reason is not None and f"`{rule}`" in reason for reason in verdicts(tool, command)), command
+
+
+@pytest.mark.parametrize("tool", BOTH)
+@pytest.mark.parametrize("command", [
+    PRIVATE + PUSH, PRIVATE + f'bash -c "{PUSH}"', PRIVATE + f'pwsh -Command "{PUSH}"', "uv run " + PRIVATE + PUSH,
+    f"uv run {PRIVATE}{PRIVATE}bash -c \"{PUSH}\"", "atc --root D:/w test --private -- " + PUSH,
+    "python -m atc_cli test --private -- " + PUSH,
+])
+def test_a_denied_command_behind_private_names_its_rule(tool, command):
+    denied_by("git-push-main", tool, command)
+
+
+@pytest.mark.parametrize("command", [PRIVATE + "python app.py", PRIVATE + "git status", "uv run " + PRIVATE + "ls"])
+def test_a_background_private_call_is_denied_whatever_stands_behind_it(command):
+    for harness in ("claude", "codex"):
+        reason = decide("Bash", harness=harness, command=command, run_in_background=True)
+        assert reason is not None and "`atc-test-background`" in reason
+
+
+GLUED = [PUSH + ">ok.txt", PUSH + ">>ok.txt", PUSH + ">ok.txt 2>&1", "git push>ok.txt origin main", ">ok.txt " + PUSH,
+         f'bash -c "{PUSH}>ok.txt"']
+
+
+@pytest.mark.parametrize("prefix", ["", PRIVATE], ids=["direct", "private"])
+@pytest.mark.parametrize("tool", BOTH)
+def test_a_redirection_glued_to_a_word_hides_no_denied_command(tool, prefix):
+    for command in GLUED:
+        denied_by("git-push-main", tool, prefix + command)
+    denied_by("git-reset-hard", tool, prefix + "git reset --hard>ok.txt")
+    for command in ("git push origin topic>ok.txt", "git status>ok.txt", f"echo '{PUSH}'>ok.txt"):
+        assert verdicts(tool, prefix + command) == [None, None], command
+
+
+# Every redirection of Bash, each as (text, heredoc body); a word stands before or after each. PowerShell has the `>`
+# forms alone: a `<` of its own does not parse there, and a glued one is text.
+REDIRECTIONS = [(form, "") for form in (
+    "<f", "< f", "3<f", "{fd}<f", "<<<x", "<<< x", "<<<'a b'", "0<<<x", "<>f", "<> f", "3<>f", "<&0", "<&-", "3<&0-",
+    ">f", "> f", "2>f", "{fd}>f", ">>f", "2>>f", ">|f", "2>|f", ">&f", ">& f", ">&2", "2>&1", ">&-", "&>f", "&> f",
+    "&>>f", "<f>g", ">f<g", ">f 2>&1 <g")] + [
+    (form, f"\nbody\n{end}\n") for form, end in (
+        ("<<E", "E"), ("<< E", "E"), ("3<<E", "E"), ("<<-E", "E"), ("<<'E'", "E"), ('<<"E F"', "E F"), ("<<\\E", "E"),
+        ("<<E.x", "E.x"), ("<<1", "1"))]
+UNGLUED = re.compile(r"\d|\{")  # a form that needs a space before it
+
+
+@pytest.mark.parametrize("form, body", REDIRECTIONS, ids=[form for form, _ in REDIRECTIONS])
+def test_no_redirection_of_bash_hides_a_command_or_a_write(form, body):
+    glued = " " + form if UNGLUED.match(form) else form
+    for prefix in ("", PRIVATE):
+        for command in (f"{prefix}{PUSH}{glued}", f"{prefix}{PUSH} {form}", f"{form} {prefix}{PUSH}",
+                        f"{prefix}git{glued} push origin main", f"{prefix}git push {form} origin main"):
+            denied_by("git-push-main", "Bash", command + body)
+        denied_by("git-reset-hard", "Bash", f"{prefix}git reset --hard{glued}{body}")
+        for command in (f"{prefix}rm {OUT}{glued}", f"{form} {prefix}rm {OUT}", f"{prefix}rm{glued} {OUT}"):
+            assert all(verdicts("Bash", command + body)), command
+        for command in (f"{prefix}git push origin topic{glued}", f"{form} {prefix}git push origin topic",
+                        f"{prefix}rm {form} C:/hami/a"):
+            assert decide("Bash", command=command + body) is None, command
+    assert decide("Bash", command=f"cd C:/hami/worktrees/x/y{glued}{body}")
+    assert decide("Bash", command=f"{form} cd C:/hami/worktrees/x/y{body}")
+    assert all(verdicts("Bash", f"cd D:/outside{glued}; rm rel{body}"))
+
+
+@pytest.mark.parametrize("command", [
+    f"bash -c '{PUSH}</dev/null'", f"</dev/null bash -c '{PUSH}'", f"X=$((1<<n))\n{PUSH}", f"X=$(( 1 << n ))\n{PUSH}",
+    f"X=$((1<<2|1))\n{PUSH}"])
+def test_a_command_beside_an_input_redirection_is_read(command):
+    denied_by("git-push-main", "Bash", command)
+
+
+@pytest.mark.parametrize("command", ["cd 2>ok.txt C:/hami/worktrees/x/y", "cd C:/hami/worktrees/x/y >ok.txt",
+                                     "Set-Location *>ok.txt C:/hami/worktrees/x/y"])
+def test_a_redirection_hides_no_powershell_location_change(command):
+    reason = decide("PowerShell", command=command)
+    assert reason is not None and "changing directory to C:/hami/worktrees/x/y in" in reason
+
+
+WRITES_DENIED = [
+    # A file `<>` creates, a stream-like word that is an operand, and scripts from stdin
+    ("Bash", f"echo a 1<>{OUT}"), ("Bash", f"ls <> {OUT}"), ("Bash", "cd D:/outside; rm *>C:/hami/ok.txt"),
+    ("Bash", 'cd D:/outside; rm "2">C:/hami/ok.txt'), ("PowerShell", f"ls *>{OUT}"), ("Bash", "bash <<<'rm x'"),
+    ("Bash", "bash < s.sh"), ("Bash", "bash<s.sh"),
+    ("Bash", f'cmd /c "del<nul {OUT}"'), ("Bash", f'cmd /c "del 2>&1 {OUT}"'), ("Bash", f'cmd /c "echo a 2>{OUT}"'),
+    # Behind the wrapper, however it is reached
+    ("Bash", PRIVATE + f"rm {OUT}"), ("Bash", "atc --root D:/w test --private -- " + f"rm {OUT}"),
+    ("Bash", "python -m atc_cli test --private -- " + f"rm {OUT}"), ("Bash", f"timeout 5 {PRIVATE}rm {OUT}"),
+    ("Bash", f"uv run {PRIVATE}rm {OUT}"), ("Bash", f"find . -exec {PRIVATE}rm {OUT} \\;"), ("Bash", f"ls | xargs {PRIVATE}rm"),
+    ("Bash", f'cmd /c "{PRIVATE}cmd /c del {OUT}"'), ("Bash", PRIVATE + "rm $u"), ("Bash", PRIVATE + f'bash -c "rm {OUT}"'),
+    ("PowerShell", PRIVATE + f"rm {OUT}"), ("PowerShell", PRIVATE + f'"rm" {OUT}'), ("PowerShell", PRIVATE + f"rm C:/hami/a,{OUT}"),
+    ("PowerShell", PRIVATE + f'rm "-rf" {OUT}'), ("PowerShell", PRIVATE + "rm $u"),
+    ("PowerShell", PRIVATE + f"pwsh -Command 'Remove-Item {OUT}'"),
+    ("PowerShell", f'& "atc" "test" "--private" "--" cmd /c del {OUT}'),
+    ("PowerShell", f"Set-Alias q atc; q test --private -- cmd /c del {OUT}"),
+    ("PowerShell", f"Start-Process atc -ArgumentList 'test --private -- cmd /c del {OUT}' -Wait"),
+    ("PowerShell", f"Start-Process atc -ArgumentList 'test','--private','--','rm','{OUT}' -Wait"),
+    ("PowerShell", "Start-Process atc -ArgumentList 'test','--private','--','rm',$u -Wait"),
+    # The value of an assignment
+    ("PowerShell", f"$x = {PRIVATE}cmd /c del {OUT}"), ("PowerShell", f"$x = {PRIVATE}rm $u"),
+    ("PowerShell", f"$x = pwsh -Command 'Remove-Item {OUT}'"),
+    # The directory before the call
+    ("Bash", f"cd /d/outside; {PRIVATE}rm rel"),
+    # Redirections of every command
+    ("Bash", f'bash -c "echo hi" > {OUT}'), ("Bash", f'bash -c "echo hi" 2> {OUT}'), ("Bash", f'timeout 5 bash -c "echo hi" > {OUT}'),
+    ("Bash", f"export X=1 > {OUT}"), ("Bash", f"X=1>{OUT}"), ("Bash", f"timeout > {OUT} 5 ls"),
+    ("PowerShell", f"iex 'echo hi' > {OUT}"), ("PowerShell", f"cd a > {OUT}"), ("PowerShell", f"Pop-Location > {OUT}"),
+    ("PowerShell", f"Set-Alias q ls > {OUT}"),
+    ("Bash", PRIVATE + f"echo hi > {OUT}"), ("Bash", PRIVATE + f'bash -c "echo" > {OUT}'), ("Bash", 'bash -c "echo" > $UNKNOWN'),
+    # Glued redirections
+    ("Bash", f"rm {OUT}>ok.txt"), ("Bash", f'bash -c "rm {OUT}">ok.txt'), ("Bash", f'eval "rm {OUT}">ok.txt'),
+    ("Bash", f"cp a {OUT}>ok.txt"), ("Bash", "cd /c/out>ok.txt; rm rel"), ("Bash", f'X="{OUT}">ok.txt; rm $X'),
+    ("Bash", "rm $UNKNOWN>ok.txt"), ("Bash", f"echo a>ok.txt>{OUT}"), ("Bash", f"echo a 2>&1>{OUT}"),
+    ("Bash", f'cmd /c "del {OUT}>ok.txt"'), ("PowerShell", f'rm "{OUT}">ok.txt'), ("PowerShell", f"iex 'rm {OUT}'>ok.txt"),
+    ("PowerShell", f"pwsh -Command 'rm {OUT}'>ok.txt"),
+    ("Bash", PRIVATE + f"rm {OUT}>ok.txt"), ("Bash", PRIVATE + f"cp a {OUT}>ok.txt"), ("Bash", PRIVATE + f'bash -c "rm {OUT}">ok.txt'),
+    ("Bash", PRIVATE + f"echo a>ok.txt>{OUT}"), ("Bash", PRIVATE + f"echo a 2>&1>{OUT}"),
+]
+
+
+@pytest.mark.parametrize("tool, command", WRITES_DENIED)
+def test_a_write_behind_private_or_a_redirection_is_denied(tool, command):
+    assert all(verdicts(tool, command)), command
+
+
+CALLS_ALLOWED = [
+    ("Bash", f"echo '{PUSH}</dev/null'"), ("Bash", f"git status<<<'{PUSH}'"), ("Bash", 'git commit -m "a < b"'),
+    ("Bash", f"python app.py<<E\n{PUSH}\nE"), ("Bash", "bash s.sh </dev/null"), ("Bash", 'bash -c "echo hi"<f'),
+    ("Bash", "diff <(git show a) <(git show b)"), ("Bash", "while read x; do echo $x; done < <(ls)"),
+    ("Bash", "X=$((3<2))"), ("Bash", 'cmd /c "dir<nul"'), ("Bash", 'cmd /c "dir 2>&1"'), ("Bash", "echo a\\<b"),
+    ("Bash", PRIVATE + "python app.py"), ("Bash", PRIVATE + "git status"), ("Bash", PRIVATE + "rm C:/hami/a"),
+    ("PowerShell", PRIVATE + "rm C:/hami/a"), ("Bash", PRIVATE + "atc integrate ATC-1 --check"),
+    ("Bash", 'atc test ATC-1 -- -k "git push"'), ("Bash", f"atc test ATC-1 -- {PUSH}"), ("Bash", f"{PRIVATE}cd D:/outside; rm rel"),
+    ("PowerShell", "$f = 'pwsh'"), ("PowerShell", "$x = atc test --private -- python app.py 2>&1"),
+    ("PowerShell", "Start-Process atc -ArgumentList 'test --private -- python app.py' -Wait"),
+    ("Bash", 'bash -c "echo" > ok.txt'), ("Bash", "export X=1 > ok.txt"), ("PowerShell", "iex 'echo' > ok.txt"),
+    ("PowerShell", "$x = 'a' > ok.txt"), ("Bash", 'bash -c "echo" 2>&1'), ("Bash", "X=$((3>2))"), ("Bash", "> ok.txt"),
+    ("Bash", 'bash -c "echo hi">ok.txt'), ("Bash", 'bash -c "echo hi">>ok.txt'), ("Bash", 'bash -c "echo hi"2>ok.txt'),
+    ("Bash", 'bash -c "echo hi"&>ok.txt'), ("Bash", 'export F="a">ok.txt; touch $F'), ("Bash", "cd sub>ok.txt; rm rel"),
+    ("Bash", "bash s.sh>ok.txt"), ("Bash", "ls>a>b"), ("PowerShell", 'pwsh -Command "echo hi">ok.txt'),
+    ("PowerShell", "iex 'echo hi'>ok.txt"), ("PowerShell", "pwsh -File s.ps1>ok.txt"),
+    ("PowerShell", 'cd "sub">ok.txt; rm rel'), ("PowerShell", "(Get-Date)>ok.txt"), ("PowerShell", "ls *>&1"),
+]
+
+
+@pytest.mark.parametrize("tool, command", CALLS_ALLOWED)
+def test_a_harmless_call_behind_private_or_with_a_redirection_passes(tool, command):
+    # Codex names no shell, so its reading of a Bash call as PowerShell may refuse what Claude Code lets through.
+    assert decide(tool, command=command) is None, command

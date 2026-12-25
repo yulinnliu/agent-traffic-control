@@ -203,6 +203,14 @@ by token, with a rule's `argv_prefix`:
 - `uv run [options]`, `uvx`, `python -m <module>` (`atc_cli` reads as
   `atc`), `cmd /c` and `Start-Process -FilePath ... -ArgumentList ...` resolve
   to the command they launch;
+- `atc test --private -- <command>` is itself and `<command>`: each is compared,
+  the command as if it were the call;
+- redirections are dropped with their targets, wherever they stand: glued to a
+  word (`git push origin main>file`, `git push origin main</dev/null`), before
+  the command or between its words. Bash has `<`, `<>`, `<&`, `<<`, `<<-`,
+  `<<<`, `>`, `>>`, `>|`, `>&`, `&>` and `&>>`, all but the last two also behind
+  a file descriptor (`2`, `{fd}`); PowerShell has `>` and `>>`, also behind
+  a stream (`2`, `*`), and does not parse a `<` that stands alone;
 - `bash -c`, `sh -c`, `pwsh -Command` and `powershell -Command` strings, and
   a decoded `-EncodedCommand`, are lexed again, one level deep;
 - a command substitution (`$(...)`, backticks) or PowerShell group (`(...)`,
@@ -242,9 +250,12 @@ does not model either refuses (the forms below) or is a known limit listed
 at the end of this section. The write targets of a shell call
 (`write_targets.py`) are:
 
-- redirections outside quotes: Bash `>`, `>>`, `>|`, `2>`, `&>`, `>& file`;
+- redirections outside quotes: Bash `>`, `>>`, `>|`, `2>`, `&>`, `&>>`,
+  `>& file` and `<>`, which creates its file;
   PowerShell `>`, `>>`, `2>`, `3>` and `*>`, also glued to a quoted word
-  (`"a">file`); `cmd /c` redirections. `>&2` and `2>&1` duplicate a stream;
+  (`"a">file`); `cmd /c` redirections. `>&2` and `2>&1` duplicate a stream.
+  They are read for every command of a call, one that assigns, changes directory
+  or runs a shell string (`bash -c "..." > file`, `iex '...' > file`) included;
 - Bash `mkdir`, `rm`, `rmdir`, `touch`, `tee`, `truncate`, `unlink`,
   `shred`, every operand of `mv` and `install -d`, the destination of `cp`,
   `ln`, `install`, `rsync` and `scp` (`-t`/`--target-directory` included),
@@ -260,7 +271,9 @@ at the end of this section. The write targets of a shell call
   wrappers `env`, `sudo`, `doas`, `nice`,
   `ionice`, `timeout`, `stdbuf`, `nohup`, `time`, `command`, `exec`,
   `builtin`, `setsid`, `chrt`, `taskset` and `flock` are looked through; `xargs`
-  running a writing command is refused, since its operands come from input;
+  running a writing command is refused, since its operands come from input.
+  The command behind `atc test --private --` is read the same way, in both shells
+  as a program's argv;
 - PowerShell `New-Item` (joined with `-Name`, and the `-Target`/`-Value` of
   a `SymbolicLink`, `Junction` or `HardLink`), `Remove-Item`, `Clear-Content`
   and their aliases on every path; `Set-Content`, `Add-Content`, `Out-File`,
@@ -343,6 +356,9 @@ Known limits, which the hook allows:
   `patch -o`, `tar -c`, `zip`, `7z -o`, `pip --target`, `npm --prefix`,
   `python -m venv`, `python -c`, `powershell -File`, a script file run by
   path) are not read; neither are `awk -i inplace`, `chmod` and `chown`.
+- The command whose output a PowerShell variable takes (`$x = git push ...`) is
+  not compared with the command rules, and `$x = iex '...'` and
+  `$x = Start-Process ...` are not read for write targets.
 - .NET APIs outside the fixed list (`Net.WebClient.DownloadFile`,
   `Microsoft.VisualBasic.FileIO.FileSystem`, `Add-Type` code), a .NET type
   or member that is not literal (`$t::`, `([IO.File])::`, `::$m`,

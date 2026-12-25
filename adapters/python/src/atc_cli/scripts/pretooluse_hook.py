@@ -48,21 +48,9 @@ WRAPPERS = {"command", "exec", "builtin", "nohup", "time", "then", "do", "else",
             "!", "{", "&", "."}
 ENV_VALUE = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path", "--super-prefix"}
-UV_VALUE = {
-    "--project", "--directory", "--with", "--with-editable", "--with-requirements", "--python", "-p", "--package",
-    "--extra", "--group", "--only-group", "--no-group", "--env-file", "--index", "--default-index", "--index-url",
-    "--extra-index-url", "-w", "--from", "--cache-dir", "--config-file", "--color", "--script",
-}
-PYTHON_VALUE = {"-X", "-W", "-c"}
-PYTHONS = {"python", "python3", "py", "pythonw"}
-MODULE_COMMANDS = {"atc_cli": "atc"}
 PWSH_JOBS = {"start-job", "sajb", "start-threadjob"}
 PUSH_VALUE = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
 PUSH_EVERYTHING = {"--all", "--mirror", "--branches"}
-# uv's global options that take a value, dropped with it before the subcommand.
-UV_GLOBAL_VALUE = {"--directory", "--project", "--cache-dir", "--config-file", "--color", "--python", "-p",
-                   "--allow-insecure-host", "--python-preference", "--index-url", "--extra-index-url",
-                   "--default-index", "--index", "--keyring-provider", "--find-links", "-f"}
 
 
 class TableError(Exception):
@@ -91,20 +79,6 @@ def load_table(path: Path) -> dict:
 # Commands
 
 
-def command_name(word: str) -> str:
-    """A command word by basename, case-folded, without `.exe`."""
-    base = word.replace("\\", "/").rsplit("/", 1)[-1].lower()
-    return base[:-4] if base.endswith(".exe") else base
-
-
-def skip_options(words: list[str], valued: set[str]) -> list[str]:
-    """Drop leading options, and the value of each option in `valued` written without `=`."""
-    i = 0
-    while i < len(words) and words[i].startswith("-"):
-        i += 2 if words[i] in valued else 1
-    return words[i:]
-
-
 def start_process(words: list[str]) -> list[str]:
     """The argv a PowerShell `Start-Process` launches: -FilePath (or the first positional) and -ArgumentList."""
     file, arguments = None, []
@@ -128,14 +102,15 @@ def start_process(words: list[str]) -> list[str]:
 
 
 def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[list[str], str]]:
-    """The argvs a simple command runs, each with its directory; argv[0] by `command_name`."""
-    words = [word.replace(g.QUOTED, "").replace(g.EXPAND, "$").replace(g.REDIR, ">").replace(g.COMMA, ",") for word in words]
+    """The argvs a simple command runs, each with its directory; argv[0] by `shell_words.program`."""
+    words = g.operands(words)
+    words = [word.replace(g.QUOTED, "").replace(g.EXPAND, "$").replace(g.COMMA, ",") for word in words]
     i = 0
     while i < len(words):
         word = words[i]
         if g.ASSIGNMENT.match(word) or word in WRAPPERS:
             i += 1
-        elif command_name(word) == "env":
+        elif g.program(word) == "env":
             i += 1
             while i < len(words) and (g.ASSIGNMENT.match(words[i]) or words[i].startswith("-")):
                 i += 2 if words[i] in ENV_VALUE else 1
@@ -144,21 +119,15 @@ def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[li
     words = words[i:]
     if not words:
         return []
-    head = command_name(words[0])
+    head = g.program(words[0])
+    behind = g.launched(words)
+    if behind is not None:
+        return normalise(behind, cwd, nested)
     if head == "uv":
-        rest = skip_options(words[1:], UV_GLOBAL_VALUE)
-        if rest[:1] == ["run"]:
-            return normalise(skip_options(rest[1:], UV_VALUE), cwd, nested)
-        words = ["uv", *rest]
-    if head == "uvx":
-        return normalise(skip_options(words[1:], UV_VALUE), cwd, nested)
-    if head in PYTHONS:
-        j = 1
-        while j < len(words) and words[j].startswith("-") and words[j] != "-m":
-            j += 2 if words[j] in PYTHON_VALUE else 1
-        if words[j:j + 1] == ["-m"] and j + 1 < len(words):
-            module = words[j + 1]
-            return normalise([MODULE_COMMANDS.get(module, module), *words[j + 2:]], cwd, nested)
+        words = ["uv", *g.skip_options(words[1:], g.UV_GLOBAL_VALUE)]
+    behind = g.private_command(words)
+    if behind is not None:
+        return [([head, *words[1:]], cwd), *normalise(behind, cwd, nested)]
     if head == "cmd" and len(words) > 1 and words[1].lower() in ("/c", "//c", "/k", "//k"):
         return normalise(words[2:], cwd, nested)
     if head == "start-process":
@@ -249,30 +218,10 @@ def pushes_to(args: list[str], branches: list[str], directory: str) -> bool:
     return False
 
 
-def skip_atc_globals(argv: list[str]) -> list[str]:
-    """argv of `atc` as its command sees it: every `--root DIR` / `--root=DIR` before a `--` removed, wherever it
-    stands, as `take_root` in atc_cli removes them (so `--root --check` is a directory, never a `--check`)."""
-    if argv[:1] != ["atc"]:
-        return argv
-    kept, index = [argv[0]], 1
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--":
-            kept.extend(argv[index:])
-            break
-        if arg == "--root":
-            index += 2
-            continue
-        if not arg.startswith("--root="):
-            kept.append(arg)
-        index += 1
-    return kept
-
-
 def command_rule_hit(rule: dict, argv: list[str], directory: str, background: bool) -> bool:
     prefix = rule["argv_prefix"]
-    argv = skip_atc_globals(argv)
-    if len(argv) < len(prefix) or argv[0] != command_name(prefix[0]) or argv[1:len(prefix)] != prefix[1:]:
+    argv = g.skip_atc_globals(argv)
+    if len(argv) < len(prefix) or argv[0] != g.program(prefix[0]) or argv[1:len(prefix)] != prefix[1:]:
         return False
     rest = argv[len(prefix):]
     if rule.get("with_args") and not has_arg(rest, rule["with_args"]):
@@ -293,9 +242,9 @@ def simple_commands(tool: str, text: str, harness: str) -> list[tuple[list[str],
         found += [(words, background) for _, words, background in g.bash_simple_commands(text)]
     if tool == "PowerShell" or harness == "codex":
         commands = g.pwsh_simple_commands(text)
-        job = any(command_name(words[0].replace(g.QUOTED, "")) in PWSH_JOBS for words, _ in commands)
+        job = any(g.program(words[0].replace(g.QUOTED, "")) in PWSH_JOBS for words, _ in commands)
         for words, background in commands:
-            detached = command_name(words[0].replace(g.QUOTED, "")) == "start-process" and not any(
+            detached = g.program(words[0].replace(g.QUOTED, "")) == "start-process" and not any(
                 word.replace(g.QUOTED, "").lower() == "-wait" for word in words)
             found.append((words, background or job or detached))
     return found
