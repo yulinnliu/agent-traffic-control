@@ -245,7 +245,7 @@ from the candidate tree the check compared. The integration record then carries 
 `integrations.jsonl` line carries `verification_evidence`, which is the same
 note, or `null` when the verifier ran. The result reports
 `verification_reuse`, which is `REUSED` or the reason, and on reuse
-`verification_reused`, the record path. The progress line on stderr reads
+`candidate_record`, the record path. The progress line on stderr reads
 `verify: candidate <sha> REUSED <path> (verified <at>)` or
 `verify: candidate <sha> RUN (evidence: <reason>) ...`.
 

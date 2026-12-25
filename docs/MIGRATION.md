@@ -60,7 +60,6 @@ An old command or option is a usage error, exit 2.
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |
 | `atc doctor` exits 1 on a NOTE | exits 1 on an ERROR alone |
 | `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, `PROJECT_PROBLEMS` |
-| `atc guard --json`: `legacy` | gone |
 | **first**: `atc-testkit` older than 0.22.0 | the testkit of 1.0.0, which its release notes name, vendored under 0.x from step 2 of `TESTKIT.md` § Upgrading a project's testkit |
 | **first**: `[tool.atc-testkit]` `lint_scope` | no key |
 | **first**: reports `atc-verification-report/1`, `/2` | `/3` (`shared/conformance/verification-evidence/README.md` § Report); another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |
@@ -73,6 +72,61 @@ An old command or option is a usage error, exit 2.
 | lines without `project` in `~/.atc/run/timings.jsonl` | skipped |
 | four-column lines in `<tmp>/scratch-dirs.tsv` | no registered scratch |
 | `atc_testkit.stages.worker_memory` | `worker_memory_source`, whose first value it is |
+
+## Old and new JSON fields
+
+A script that reads one of these changes with the upgrade. A field in no row
+keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
+`shared/conformance/CLI.md` § JSON fields lists the fields 1.0.0 promises.
+
+| Command | 0.19.0 | 1.0.0 |
+| --- | --- | --- |
+| `task resume` | `worktree`, relative to the workspace | absolute |
+| `task list` | `overlaps[].tasks` | `overlaps[].task_ids` |
+| `task list -v` | `tasks[].worktree_state.path`, relative | `tasks[].worktree_state.worktree`, absolute |
+| `task list -v` | `tasks[].worktree_state.code` | `tasks[].worktree_state.reason` |
+| `task report` | `check` | `check_line` |
+| `task close` | `task` | `task_id` |
+| `task close` | `items[].outcome`, `items[].why` | `items[].verdict`, `items[].detail` |
+| `task cost` | `tasks[].task` | `tasks[].task_id` |
+| `integrate --check`, `test --candidate` | `resolved.project`, `resolved.reviewed`, `resolved.warnings` | `project`, `reviewed_sha`, `warnings` |
+| `integrate --check`, `test --candidate` | `resolved.binding.tasks`, `.authority`, `.records_only` | `task_ids`, with `task_id` for a single task; `authority`; `records_only` |
+| `integrate` | `check`, under `--check` alone | `check`, `true` or `false`, in every result |
+| `integrate` | `task`, `tasks`, `reviewed` | `task_id`, `task_ids`, `reviewed_sha` |
+| `integrate` | `source_before` | `topic_tip` |
+| `integrate` | `evidence` | `evidence_record` |
+| `integrate` | `verification_reused` | `candidate_record` |
+| `integrate`, `test --candidate` | `carried_over.rebased` | gone; it is `reviewed_sha` |
+| `integrate`, `test --candidate` | `carried_over.commits` | `carried_over.commit_count` |
+| `integrate --check`, `test --candidate` | `resolved.carried_from` | `resolved.carried_over_from` |
+| `integrate`, `test --candidate` | `preflight.command` | gone |
+| `integrate`, `test --candidate` | `preflight.next` | `preflight.hint` |
+| `integrate`, `test --candidate` | `preflight.evidence.main_advanced_by` | `preflight.evidence.behind_main` |
+| `test --candidate` | `merge` | gone; it is `preflight.verdict` |
+| `integrate` | `push.commits[].sha`, `.integration`, `.reviewed`, `.task`, `.tasks` | `push.commits[].commit`, `.candidate_sha`, `.reviewed_sha`, `.task_id`, `.task_ids` |
+| `integrate` | `recovered_candidates[].tasks` | `recovered_candidates[].task_ids` |
+| `integrate` | `recovered_candidates[].candidate_refs`, a list of one | `recovered_candidates[].candidate_ref` |
+| `integrate` | `stale_candidate_refs[].ref`, `.sha` | `stale_candidate_refs[].candidate_ref`, `.candidate_sha` |
+| `push` | `repositories[].name`, `.commits` | `repositories[].project`, `.commit_count` |
+| `policy render --check` | `drift` | `files` |
+| `add` | `path` | `repo` |
+| `sync` | `mode`, `check` or `sync` | `check`, `true` or `false` |
+| `sync` | `checkouts[].path`, `.readiness` | `checkouts[].repo`, `.status` |
+| `sync` | `checkouts[].mode` | gone; it is `check` |
+| `doctor` | `worker_pool.token`, `verifier_turn.token` | `worker_pool.reason`, `verifier_turn.reason` |
+| `doctor` | `task` and `candidate` of `verifier_turn.holder` and `verifier_turn.waiters[]` | `task_id`, `candidate_sha` |
+| `doctor` | `why` in each list of `leftovers` | `detail` |
+| `guard` | `table.token` | `table.reason` |
+| `guard` | `legacy` | gone |
+| `guard --install` | `baseline` | `baseline_path` |
+| `guard --install` | `installed`, a list of paths | `settings`, the path of each harness |
+| `guard --reset` | `drops` | `drops_rules` |
+| `checkout` | `path` | `tree`; after `--remove --no-git` the `tree` of the removed scratch, not the scratch |
+| `checkout` | `task` | `task_id` |
+| `scratch list` | `scratches[].scratch`, `.task` | `scratches[].path`, `.task_id` |
+| `scratch clean` | `task` | `task_id` |
+| `scratch clean` | `items[].outcome`, `items[].why` | `items[].verdict`, `items[].detail` |
+| `test --timings` | `groups[].atc`, `groups[].testkit` | `groups[].atc_version`, `groups[].testkit_version` |
 
 ## Check
 

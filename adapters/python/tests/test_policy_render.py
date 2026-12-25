@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import git_history
+import json_fields
 import policy_render
 import validate_workspace
 import workspace_files
@@ -125,6 +126,29 @@ def test_an_invalid_policy_lists_each_problem_and_writes_nothing(tmp_path, capsy
     assert "STOP POLICY_INVALID: 1 problems" in err and "unresolved-token: filesystem.deny[0]" in err
     assert "hint: fix policies/hard-deny.yaml, then run atc policy render X" in err
     assert not (tree / "generated").exists()
+
+
+@pytest.mark.unit
+def test_json_lists_the_files_written_or_differing_and_the_problems(tmp_path, capsys):
+    tree = tree_with(tmp_path)
+
+    def printed(code: int, check: bool = False) -> dict:
+        assert policy_render.report(tree, check=check, verbose=False, as_json=True, again="x") == code
+        return json.loads(capsys.readouterr().out)
+    drift = printed(1, check=True)
+    json_fields.held("policy render", drift)
+    assert drift["verdict"] == "DRIFT" and drift["files"] and not (tree / "generated").exists()
+    rendered = printed(0)
+    json_fields.held("policy render", rendered)
+    assert (rendered["verdict"], rendered["files"]) == ("RENDERED", drift["files"])
+    for check in (False, True):
+        current = printed(0, check)
+        json_fields.held("policy render", current)
+        assert (current["verdict"], current["files"]) == ("CURRENT", [])
+    (tree / "policies/hard-deny.yaml").write_text(POLICY.replace('"**/.env"', '"${ROOT}/**"'), encoding="utf-8")
+    invalid = printed(1)
+    json_fields.held("policy render, refused with POLICY_INVALID", invalid)
+    assert invalid["refusal"]["reason"] == "POLICY_INVALID" and "unresolved-token" in invalid["problems"][0]
 
 
 # The task's worktree

@@ -136,9 +136,11 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
                   if args.json else f"UPDATED {args.task} ({', '.join(changed)})")
             return cli_conventions.OK
         if args.command == "resume":
-            path, behind = task_records.resume(root, environ, args.task)
-            print(json.dumps({"verdict": "RESUMED", "task_id": args.task, "worktree": path, "behind_main": behind},
-                             indent=2) if args.json else f"RESUMED {args.task} {path} (behind main {behind})")
+            worktree, behind = task_records.resume(root, environ, args.task)
+            path = cli_conventions.relative(worktree, root)
+            print(json.dumps({"verdict": "RESUMED", "task_id": args.task, "worktree": str(worktree),
+                              "behind_main": behind}, indent=2)
+                  if args.json else f"RESUMED {args.task} {path} (behind main {behind})")
             return cli_conventions.OK
         if args.command == "close":
             return close_out.close(root, environ, cwd, args.task, check=args.check, abandon=args.abandon,
@@ -198,7 +200,7 @@ def worktree_findings(root: Path, environ: dict[str, str], ws, name: str, rows: 
         where = hw.display_target(result.target, ws)
         if row is not None:
             row["worktree"] = [f"{where}: {result.detail or result.code}"]
-            row["worktree_state"] = {"path": where, "code": result.code, "detail": result.detail,
+            row["worktree_state"] = {"worktree": str(Path(result.target)), "reason": result.code, "detail": result.detail,
                                      "removable": result.evidence.get("removable")}
         else:
             findings.append(f"{result.code} {where}" + (f" ({result.detail})" if result.detail else ""))

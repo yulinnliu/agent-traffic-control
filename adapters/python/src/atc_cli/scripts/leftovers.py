@@ -24,7 +24,7 @@ def _entries(directory: Path) -> list[os.DirEntry]:
 
 
 def home_entries(home: Path, tmp: Path) -> list[dict]:
-    return [{"path": entry.path, "why": "outside the layout"} for entry in _entries(home)
+    return [{"path": entry.path, "detail": "outside the layout"} for entry in _entries(home)
             if entry.name.lower() not in LAYOUT and not hw.within(str(tmp), entry.path)]
 
 
@@ -43,7 +43,7 @@ def tmp_entries(tmp: Path, now: datetime) -> list[dict]:
         except FileNotFoundError:
             continue
         if changed < now - scratch.PRUNE_AGE:
-            found.append({"path": entry.path, "why": "not registered, older than seven days"})
+            found.append({"path": entry.path, "detail": "not registered, older than seven days"})
     return found
 
 
@@ -55,7 +55,7 @@ def taskless_scratches(tmp: Path, now: datetime) -> list[dict]:
         except ValueError:
             continue
         if not row.task and not row.source and created < now - scratch.PRUNE_AGE and os.path.lexists(row.scratch):
-            found.append({"path": row.scratch, "why": "names no task"})
+            found.append({"path": row.scratch, "detail": "names no task"})
     return found
 
 
@@ -73,7 +73,7 @@ def stray_worktrees(root: Path, environ: dict[str, str], tmp: Path) -> list[dict
             if (any(hw.within(path, place) for place in (project.worktrees, *elsewhere))
                     or any(locations.same_path(path, tree) for tree in trees)):
                 continue
-            found.append({"path": path, "why": f"a worktree of {project.name} outside the managed places"})
+            found.append({"path": path, "detail": f"a worktree of {project.name} outside the managed places"})
     return found
 
 

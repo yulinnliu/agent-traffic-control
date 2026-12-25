@@ -118,7 +118,7 @@ def report(tree: Path, check: bool, verbose: bool, as_json: bool, again: str) ->
         return cli_conventions.refuse(refusal, as_json, problems=exc.problems)
     if check and changed:
         if as_json:
-            print(json.dumps({"verdict": "DRIFT", "drift": changed}, indent=2))
+            print(json.dumps({"verdict": "DRIFT", "files": changed}, indent=2))
         else:
             print(f"DRIFT {len(changed)} files")
             print("\n".join(f"  {rel} differs from {POLICY}" for rel in changed))
@@ -128,7 +128,7 @@ def report(tree: Path, check: bool, verbose: bool, as_json: bool, again: str) ->
     else:
         verdict, line = "RENDERED", f"RENDERED {len(changed)} files"
     if as_json:
-        print(json.dumps({"verdict": verdict, "files": [] if check else changed}, indent=2))
+        print(json.dumps({"verdict": verdict, "files": changed}, indent=2))
     else:
         print(line)
         if verbose:

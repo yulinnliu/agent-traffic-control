@@ -525,7 +525,9 @@ def list_scratches(*, say: Callable[[str], None] = print, environ=None, as_json:
     rows = [row for row in registered(root) if task is None or row.task == task]
     sizes = [_size(row.scratch) if os.path.isdir(row.scratch) else None for row in rows]
     if as_json:
-        say(json.dumps({"scratches": [{**row._asdict(), "size": size} for row, size in zip(rows, sizes)]}, indent=2))
+        names = {"scratch": "path", "task": "task_id"}
+        say(json.dumps({"scratches": [{**{names.get(key, key): value for key, value in row._asdict().items()},
+                                       "size": size} for row, size in zip(rows, sizes)]}, indent=2))
         return 0
     now = now or datetime.now(UTC)
     for row, size in zip(rows, sizes):

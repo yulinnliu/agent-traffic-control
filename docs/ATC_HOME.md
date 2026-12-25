@@ -214,8 +214,8 @@ so `atc scratch clean ID` and `atc task close` remove it.
   owner's command, task and PID (or `no owner marker`) and its repository (or
   `repository gone`), and a last line counts them.
   `atc scratch list --json` prints the envelope of `shared/conformance/CLI.md`
-  § Output with every row under `scratches`, all its columns plus `size` in
-  bytes (`null` when the directory is missing).
+  § Output with every row under `scratches`: its columns, `scratch` as `path` and
+  `task` as `task_id`, plus `size` in bytes (`null` when the directory is missing).
 
 Scratches are classified by the `project` column, never by a directory level,
 so classification costs no path length.
@@ -340,7 +340,7 @@ line that old whose directory is gone is dropped (`DROPPED`).
 `atc doctor` names, as `WARN` lines that leave its exit code alone, what
 nothing accounts for; it deletes nothing, and the Owner decides entry by
 entry. `--json` lists every entry under `leftovers` with its `path` and
-`why`, and under `errors` a list that could not be read, from the same reading
+`detail`, and under `errors` a list that could not be read, from the same reading
 as the lines.
 
 - `home`: an entry of `~/.atc` that § Layout does not name and that does not

@@ -139,6 +139,11 @@ class Report:
         if self.verdict == "STOP" and self.next is None:
             self.next = NEXT[self.reason]
 
+    def as_dict(self) -> dict:
+        """The report as the `preflight` field of `--json`."""
+        return {"verdict": self.verdict, "reason": self.reason, "detail": self.detail, "hint": self.next,
+                "evidence": self.evidence}
+
 
 def git_env(extra_env: dict[str, str] | None = None) -> dict[str, str]:
     env = {key: value for key, value in os.environ.items() if key not in SCRUBBED_ENV}
@@ -379,7 +384,7 @@ def merge_preflight(repo: Path, branch: str, reviewed: str | None, main: str = "
         "main_tip": main_tip,
         "merge_base": merge_base,
         "topic_commits": count(repo, f"{main_tip}..{topic_tip}"),
-        "main_advanced_by": count(repo, f"{topic_tip}..{main_tip}"),
+        "behind_main": count(repo, f"{topic_tip}..{main_tip}"),
         "reviewed_sha": reviewed,
         "reviewed_state": None,
         "unreviewed_commits": None,
@@ -457,7 +462,7 @@ def merge_preflight(repo: Path, branch: str, reviewed: str | None, main: str = "
     if not ev["published_refs"]:
         return report(
             "STOP", "REBASE_REQUIRED",
-            f"main advanced by {ev['main_advanced_by']} commits since the topic's base {merge_base} "
+            f"main advanced by {ev['behind_main']} commits since the topic's base {merge_base} "
             f"and no origin branch is at the reviewed SHA {topic_tip}; rebase the topic onto main {main_tip}",
         )
     return report("NO_FF", "COMPATIBLE")
@@ -688,15 +693,15 @@ def push_listing(repo: Path, main: str = "main", own: set[str] | str | None = No
         authority = integration_view(record)[1] if record else None
         named = tasks.get(record.get("candidate_sha"), [])
         entries.append({
-            "sha": sha,
+            "commit": sha,
             "subject": subject,
-            "integration": record.get("candidate_sha"),
-            "reviewed": record.get("reviewed"),
+            "candidate_sha": record.get("candidate_sha"),
+            "reviewed_sha": record.get("reviewed"),
             "kind": record.get("kind"),
             "source_revision": record.get("source_revision"),
             "authority_reference": record.get("authority_reference"),
-            "task": named[0] if len(named) == 1 else None,
-            "tasks": named,
+            "task_id": named[0] if len(named) == 1 else None,
+            "task_ids": named,
             "authority": authority,
             "candidate_on_main": record["candidate_sha"] in position if record else None,
             "recorded_by": source.get(sha),
@@ -719,14 +724,14 @@ def render_push(listing: dict) -> list[str]:
              f"{short(listing['main_tip'])}"]
     group = object()
     for entry in entries:
-        key = (entry["integration"], entry["push_approval"])
+        key = (entry["candidate_sha"], entry["push_approval"])
         if key != group:
             group = key
-            if entry["integration"]:
+            if entry["candidate_sha"]:
                 authority = entry.get("authority") or {}
-                named = ",".join(entry.get("tasks") or [])
+                named = ",".join(entry.get("task_ids") or [])
                 task = json.dumps(named, ensure_ascii=False) if named else "-"
-                source = (f"integration {short(entry['integration'])} task={task} "
+                source = (f"integration {short(entry['candidate_sha'])} task={task} "
                           f"authority={authority.get('kind', '-')}")
                 if entry.get("candidate_on_main") is False:
                     source += " candidate off main"
@@ -737,7 +742,7 @@ def render_push(listing: dict) -> list[str]:
             elif entry["push_approval"] is False:
                 source += " [NO PUSH APPROVAL]"
             lines.append(f"  {source}")
-        lines.append(f"    {short(entry['sha'])} {entry['subject']}")
+        lines.append(f"    {short(entry['commit'])} {entry['subject']}")
     return [FULL_SHA_WORD.sub(r"\1", line) for line in lines]
 
 

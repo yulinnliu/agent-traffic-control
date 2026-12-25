@@ -135,7 +135,7 @@ def report(root: Path, environ: dict[str, str], cwd: str, task: str, stated: Sta
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     if as_json:
-        print(json.dumps({"verdict": "WROTE", "path": str(path), "check": check, "hint": hint,
+        print(json.dumps({"verdict": "WROTE", "path": str(path), "check_line": check, "hint": hint,
                           "warnings": [line.removeprefix("WARNING ") for line in warnings]}, indent=2))
     else:
         print(f"WROTE {path}")

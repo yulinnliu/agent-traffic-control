@@ -167,12 +167,12 @@ def status(environ: Mapping[str, str]) -> dict:
         directory = _directory(environ)
         found = rows(directory, prune=False) if (directory / ROWS).is_dir() else []
     except locations.Refusal as refusal:
-        return {"state": "error", "token": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
+        return {"state": "error", "reason": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
     holder = _holder(found)
     waiters = [row for row in found if row.held_since is None]
 
     def shown(row: TurnRow, key: str, since: float | None, line: str) -> dict:
-        return {"project": row.project, "task": row.task, "candidate": row.candidate, "pid": row.pid,
+        return {"project": row.project, "task_id": row.task, "candidate_sha": row.candidate, "pid": row.pid,
                 key: round(now - since) if since else 0, "line": line}
 
     if holder is None:

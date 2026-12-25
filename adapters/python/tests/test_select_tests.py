@@ -60,14 +60,14 @@ def test_the_declared_readers_are_the_pyproject_dependents_table(graph):
 
 def test_a_test_file_selects_itself_and_the_test_files_that_import_it(graph):
     assert chosen(graph, f"{ADAPTER}/tests/test_tooling.py") == [
-        "tests/test_bootstrap.py", "tests/test_cli_conventions.py", "tests/test_manifest_content.py",
-        "tests/test_select_tests.py", "tests/test_shell_install.py", "tests/test_sync_commit.py",
-        "tests/test_sync_prune.py", "tests/test_tooling.py"]
+        "tests/test_bootstrap.py", "tests/test_cli_conventions.py", "tests/test_integration_verify.py",
+        "tests/test_json_fields.py", "tests/test_manifest_content.py", "tests/test_select_tests.py",
+        "tests/test_shell_install.py", "tests/test_sync_commit.py", "tests/test_sync_prune.py", "tests/test_tooling.py"]
     assert "tests/test_integrate_moving_main.py" in chosen(graph, f"{ADAPTER}/tests/test_git_integrate.py")
 
 
 def test_a_removed_test_file_selects_nothing_unless_another_module_imports_it(graph):
-    assert chosen(graph, f"{ADAPTER}/tests/test_gone.py") == ["tests/test_select_tests.py"]
+    assert chosen(graph, f"{ADAPTER}/tests/test_gone.py") == ["tests/test_json_fields.py", "tests/test_select_tests.py"]
     graph.modules["test_tooling_helpers_user"] = select_tests.Module(
         "test_tooling_helpers_user", f"{ADAPTER}/tests/test_tooling_helpers_user.py", None, imports={"test_gone"})
     try:
@@ -320,7 +320,8 @@ def test_the_run_starts_no_stage_for_an_empty_selection_and_the_full_suite_for_a
     assert started == [[*runner, "-x"]]
     started.clear()
     assert select_tests.main(["--paths", f"{select_tests.TESTS}/{select_tests.SELF_TEST}", "--run", "--workers", "16"]) == 0
-    assert started == [[*runner, "--workers", "16", f"tests/{select_tests.SELF_TEST}"]]
+    assert started == [[*runner, "--workers", "16", "tests/test_json_fields.py",
+                        f"tests/{select_tests.SELF_TEST}"]]
 
 
 @pytest.mark.parametrize(("path", "readers"), [

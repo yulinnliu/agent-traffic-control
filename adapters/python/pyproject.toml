@@ -83,6 +83,7 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
     "adapters/python/tests",
 ]
 "tests/test_tooling.py" = ["shared/skills", ".dsh/skills"]
+"tests/test_json_fields.py" = ["adapters/python/tests"]
 "tests/test_manifest_content.py" = ["atc-manifest.yaml"]
 "tests/test_integration_verify.py" = ["AGENTS.md"]
 # Builds with this checkout's site configuration and compares the Pages workflow's paths with the hook's.

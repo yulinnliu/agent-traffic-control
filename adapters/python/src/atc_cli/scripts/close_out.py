@@ -403,7 +403,7 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
     items = []
     for line in lines:
         outcome, target, why = _parts(line)
-        items.append({"outcome": outcome, "path": target, "why": why[:-1] if why.endswith(")") else why or None})
+        items.append({"verdict": outcome, "path": target, "detail": why[:-1] if why.endswith(")") else why or None})
     verdict = "REFUSED" if refused else ("CHECK" if check else "CLOSED")
     held = any(line.startswith("REFUSED ") and "PERMISSION_DENIED: held open: " in line for line in lines)
     again = f"run atc task close {task}{' --check' if check else ''} again"
@@ -413,7 +413,7 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
             else f"each REFUSED item names why; fix it and {again}")
     if as_json:
         stored, cost_lines = cost() if cost is not None and code == cli_conventions.OK else (None, [])
-        print(json.dumps({"verdict": verdict, "hint": hint, "task": task, "check": check, "items": items,
+        print(json.dumps({"verdict": verdict, "hint": hint, "task_id": task, "check": check, "items": items,
                           "counts": {k.lower(): v for k, v in counts.items()}, "left": left, "cost": stored,
                           "cost_lines": cost_lines}, indent=2))
         return code

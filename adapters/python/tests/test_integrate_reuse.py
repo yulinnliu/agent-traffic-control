@@ -14,6 +14,7 @@ import pytest
 
 import git_integrate as gi
 import integration_evidence
+import json_fields
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     commit, declare_verifier, evidence_dir, integrate, main_tip, publish, records, repo, run_git, task_at, topic,
 )
@@ -79,6 +80,7 @@ def test_integrate_reuses_a_passing_verify_of_the_same_candidate(
     tip = topic(repo, {"a.txt": "a2\n"})
     assert verify(repo, tip, "--json") == 0
     out = json.loads(capsys.readouterr().out)
+    json_fields.held("test --candidate, a candidate was verified", out)
     record = candidate_record(repo, "FF", base, tip)
     assert out["candidate_record"] == str(integration_evidence.candidate_record_path(repo, "FF", base, tip))
     assert (record["kind"], record["result"], record["clean"], record["candidate_sha"]) == ("verify", "PASS", True, tip)
@@ -90,16 +92,30 @@ def test_integrate_reuses_a_passing_verify_of_the_same_candidate(
     data = json.loads(captured.out)
     assert run_count(runs) == 1 and main_tip(repo) == tip
     assert (data["verification"], data["verification_reuse"]) == ("PASS", "REUSED")
-    assert data["verification_reused"] == out["candidate_record"]
+    assert data["candidate_record"] == out["candidate_record"]
     assert re.fullmatch(rf"STEP verify repo \d+\.\ds REUSED {re.escape(out['candidate_record'])} "
                         rf"\(verified {re.escape(record['verified_at'])}\)",
                         next(line for line in captured.err.splitlines() if line.startswith("STEP verify ")))
-    evidence = json.loads(Path(data["evidence"]).read_text(encoding="utf-8"))
+    evidence = json.loads(Path(data["evidence_record"]).read_text(encoding="utf-8"))
     note = {"record": out["candidate_record"], "candidate_sha": tip, "verified_at": record["verified_at"],
             "reused_from": {"ran_on": tip, "inputs": record["report"]["inputs"]["digest"]}}
     assert evidence.get("reused") == note and evidence["report"] == record["report"]
     line = json.loads((repo / ".git" / "atc" / "integrations.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert line["verification_evidence"] == note
+
+
+def test_a_failed_candidate_prints_its_fields(repo: Path, counted: tuple[Path, Path],
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    _runs, failing = counted
+    tip = topic(repo, {"a.txt": "a2\n"})
+    failing.write_text("x")
+    assert verify(repo, tip, "--json") == 3
+    captured = capsys.readouterr()
+    data = json.loads(captured.out)
+    json_fields.held("test --candidate, a candidate was verified", data)
+    assert (data["candidate_sha"], data["reviewed_sha"], data["preflight"]["verdict"]) == (tip, tip, "FF")
+    assert (data["refusal"]["verdict"], data["refusal"]["reason"]) == ("PARTIAL", "VERIFICATION_FAILED")
+    assert "STOP VERIFICATION_FAILED: " in captured.err
 
 
 def test_a_merge_candidate_is_reused_when_its_tree_matches(
@@ -115,7 +131,7 @@ def test_a_merge_candidate_is_reused_when_its_tree_matches(
     data = json.loads(capsys.readouterr().out)
     assert run_count(runs) == 1 and data["verification_reuse"] == "REUSED"
     assert run_git(repo, "rev-parse", f"{data['candidate_sha']}^{{tree}}") == record["tree"]
-    evidence = json.loads(Path(data["evidence"]).read_text(encoding="utf-8"))
+    evidence = json.loads(Path(data["evidence_record"]).read_text(encoding="utf-8"))
     assert (evidence.get("reused") or {}).get("candidate_sha") == record["candidate_sha"] != data["candidate_sha"]
     assert evidence["verified_at"] == record["verified_at"]  # the verifier's own time, over a second before this run
 
@@ -206,7 +222,7 @@ def test_a_reworded_tip_reuses_the_record_of_the_same_tree(
     assert integrate(repo, "topic", reworded, "--json") == 0
     data = json.loads(capsys.readouterr().out)
     assert run_count(runs) == 1 and data["verification_reuse"] == "REUSED" and main_tip(repo) == reworded
-    evidence = json.loads(Path(data["evidence"]).read_text(encoding="utf-8"))
+    evidence = json.loads(Path(data["evidence_record"]).read_text(encoding="utf-8"))
     assert evidence["reused"]["reused_from"]["ran_on"] == tip
 
 

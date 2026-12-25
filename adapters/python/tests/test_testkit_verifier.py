@@ -981,7 +981,7 @@ def test_atc_integrate_reuses_the_root_forms_verify_record(
     assert [path.suffix for path in (atc_tmp / "candidates").iterdir()] == [".log"]
     assert gi.main([TASK, "--sha", tip, "--json"], root=workspace_beside(integration_repo)) == 0
     captured = capsys.readouterr()
-    assert json.loads(captured.out)["verification_reused"] and " REUSED " in captured.err
+    assert json.loads(captured.out)["candidate_record"] and " REUSED " in captured.err
     line = json.loads((integration_repo / ".git/atc/integrations.jsonl").read_text(encoding="utf-8").splitlines()[-1])
     assert line["reviewed"] == tip and line["verification_evidence"]["candidate_sha"] == tip
 

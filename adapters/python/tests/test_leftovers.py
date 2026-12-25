@@ -52,7 +52,7 @@ def test_an_entry_of_the_home_outside_the_layout_is_named(ws: Workspace, environ
         (home / name).write_text("", encoding="utf-8")
     found = collect(ws.root, environ, NOW)
     assert paths(found, "home") == [str(home / "jtloc"), str(home / "stray.txt")]
-    assert {entry["why"] for entry in found["home"]} == {"outside the layout"}
+    assert {entry["detail"] for entry in found["home"]} == {"outside the layout"}
 
 
 def test_a_tmp_elsewhere_in_the_home_is_part_of_it(tmp_path: Path) -> None:
@@ -89,7 +89,7 @@ def test_an_old_scratch_line_without_task_and_source_is_named(ws: Workspace, env
             (atc_tmp / name).mkdir()
         scratch.register(atc_tmp, atc_tmp / name, atc_tmp / name / "tree", NOW - timedelta(days=days), **extra)
     found = collect(ws.root, environ, NOW)
-    assert found["scratches"] == [{"path": str(atc_tmp / "taskless"), "why": "names no task"}]
+    assert found["scratches"] == [{"path": str(atc_tmp / "taskless"), "detail": "names no task"}]
 
 
 def test_a_worktree_outside_the_managed_places_is_named(ws: Workspace, environ: dict[str, str], atc_tmp: Path,
@@ -103,7 +103,7 @@ def test_a_worktree_outside_the_managed_places_is_named(ws: Workspace, environ: 
     scratch.register(atc_tmp, atc_tmp / "review", atc_tmp / "review/tree", task="DEMO-0001")
     found = collect(ws.root, environ, NOW)
     assert paths(found, "worktrees") == [str(tmp_path / "root-stray"), str(tmp_path / "squash116")]
-    assert found["worktrees"][1]["why"] == f"a worktree of {PROJECT} outside the managed places"
+    assert found["worktrees"][1]["detail"] == f"a worktree of {PROJECT} outside the managed places"
 
 
 def test_a_list_that_cannot_be_read_leaves_the_others(ws: Workspace, environ: dict[str, str], atc_tmp: Path) -> None:

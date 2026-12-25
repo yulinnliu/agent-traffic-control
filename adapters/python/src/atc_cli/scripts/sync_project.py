@@ -505,7 +505,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
     """One line for a checkout, then its collisions and stops with their hints; ``verbose`` lists each changed
     file by its path relative to the checkout."""
     if EVENTS is not None:
-        event = {"project": name, "path": str(project_path), "mode": mode, "summary": summary(plan),
+        event = {"project": name, "repo": str(project_path), "summary": summary(plan),
                  "items": [{"action": item.action, "path": str(item.path), "detail": item.detail,
                             **({"hint": COLLISION_HINT} if item.action == "collision" else {})}
                            for item in plan if verbose or item.action != "skip"]}
@@ -898,14 +898,14 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             print(f"{name} NOT_INITIALIZED (the registered repo path {project_path} is absent)")
             print(f"  hint: atc add {name}, or fix its repo path in workspace.yaml")
             if EVENTS is not None:
-                EVENTS.append({"project": name, "path": str(project_path), "mode": mode, "readiness": "NOT_INITIALIZED"})
+                EVENTS.append({"project": name, "repo": str(project_path), "status": "NOT_INITIALIZED"})
             continue
         ahead = behind_lock(project_path, root, target)
         if ahead:
             print(f"{name} current (locked at {ahead[:7]}, ahead of {target.tag or target.revision[:7]}; "
                   "sync never moves a project back without --revision)")
             if EVENTS is not None:
-                EVENTS.append({"project": name, "path": str(project_path), "mode": mode, "summary": "ahead",
+                EVENTS.append({"project": name, "repo": str(project_path), "summary": "ahead",
                                "items": []})
             continue
         plan = build_plan(project_path, root, target, tools.get(name, validator.TOOL_DIRS), adopt)
@@ -1000,7 +1000,7 @@ def _with_events(as_json: bool, mode: str, body) -> int:
     try:
         with contextlib.redirect_stdout(sys.stderr):
             code = body()
-        result = {"mode": mode, "checkouts": EVENTS, "changed": list(CHANGED)}
+        result = {"check": mode == "check", "checkouts": EVENTS, "changed": list(CHANGED)}
         if TARGET_EVENT is not None:
             result["target"] = TARGET_EVENT
         if mode == "check":

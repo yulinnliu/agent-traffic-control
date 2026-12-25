@@ -187,12 +187,12 @@ def test_doctor_shows_the_holder_and_each_waiter_and_removes_nothing(tmp_path: P
         assert waiter.stdout.readline().startswith("WAIT verifier turn: held by demo DEMO-0001")
         field = verifier_turn.status(environ)
         assert field["state"] == "held"
-        assert {key: field["holder"][key] for key in ("project", "task", "candidate", "pid")} == {
-            "project": "demo", "task": "DEMO-0001", "candidate": "d" * 40, "pid": pid}
-        assert [(found["task"], found["pid"]) for found in field["waiters"]] == [("DEMO-0002", field["waiters"][0]["pid"])]
+        assert {key: field["holder"][key] for key in ("project", "task_id", "candidate_sha", "pid")} == {
+            "project": "demo", "task_id": "DEMO-0001", "candidate_sha": "d" * 40, "pid": pid}
+        assert [(found["task_id"], found["pid"]) for found in field["waiters"]] == [("DEMO-0002", field["waiters"][0]["pid"])]
         assert field["waiters"][0]["pid"] not in (pid, os.getpid())
-        assert set(field["waiters"][0]) == {"project", "task", "candidate", "pid", "waiting_seconds", "line"}
-        assert set(field["holder"]) == {"project", "task", "candidate", "pid", "held_seconds", "line"}
+        assert set(field["waiters"][0]) == {"project", "task_id", "candidate_sha", "pid", "waiting_seconds", "line"}
+        assert set(field["holder"]) == {"project", "task_id", "candidate_sha", "pid", "held_seconds", "line"}
         waiting = [row for row in verifier_turn.rows(pool, prune=False) if row.task == "DEMO-0002"]
         assert waiting[0].waiting_since is not None and waiting[0].held_since is None
         checks = doctor.verifier_turn_checks(environ)
@@ -214,7 +214,7 @@ def test_doctor_warns_of_a_turn_it_cannot_read_and_keeps_its_exit_code(tmp_path:
     not_a_directory.write_text("x")
     environ = {workers.POOL_DIRECTORY: str(not_a_directory)}
     field = verifier_turn.status(environ)
-    assert (field["state"], field["token"]) == ("error", workers.POOL_UNSUITABLE)
+    assert (field["state"], field["reason"]) == ("error", workers.POOL_UNSUITABLE)
     assert [check.status for check in doctor.verifier_turn_checks(environ)] == ["WARN"]
     with pytest.raises(workers.locations.Refusal):
         with verifier_turn.turn(environ, project="", task="", candidate="a" * 40, log=tmp_path / "v.log",

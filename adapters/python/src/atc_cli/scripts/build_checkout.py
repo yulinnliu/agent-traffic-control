@@ -181,8 +181,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, None,
                                                               cli_conventions.ERROR), args.json)
     if args.json:
-        print(json.dumps({"verdict": verdict, "project": project.name, "commit": commit, "path": str(path),
-                          "task": task[0] if task else None}, indent=2))
+        print(json.dumps({"verdict": verdict, "project": project.name, "commit": commit,
+                          "tree": str(path / testkit_checkout.TREE if args.remove and args.no_git else path),
+                          "task_id": task[0] if task else None}, indent=2))
     else:
         print(f"{verdict} {commit} {path}")
     return cli_conventions.OK

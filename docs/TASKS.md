@@ -216,8 +216,8 @@ Next action: <--next>
   under the same first line, and no check runs.
 - Success prints `WROTE <path>`, then the check's verdict line, when it stops
   its `hint:`, and its `WARNING` lines; exit 0 whatever that verdict is.
-  `--json` has `path`, `check`, `hint` and `warnings`. The command writes no verdict of its own and sends
-  nothing.
+  `--json` has `path`, `check_line`, `hint` and `warnings`. The command writes no
+  verdict of its own and sends nothing.
 
 It stops (exit 1) before anything is written:
 
@@ -278,7 +278,7 @@ cost (§ Cost).
    `CONSENT <path> (...)`: the close never deletes it, and the Owner decides.
    Such lines change no exit code, and the summary line adds
    `, <n> need the Owner's consent` when there are any; under `--json` each
-   is an item with outcome `CONSENT` and `counts` has `consent`.
+   is an item with verdict `CONSENT` and `counts` has `consent`.
 4. Each report file `~/.atc/reports/<ID>-*.md` is deleted. A writer report
    `<ID>-<sha>.md` is deleted with no ledger line (`--check`:
    `writer report, no ledger line`); any other first appends one line to the
@@ -315,7 +315,7 @@ items count. The exit code is 0 when none is
 refusal also prints `STOP ITEM_REFUSED: <n> refused, <n> deleted` on
 stderr, then `hint:`. `-v` lists every item, and without it only the
 `REFUSED` and `CONSENT` lines follow the verdict line. `--json` prints
-`verdict`, `hint`, `task`, `check`, the `items` (`outcome`, `path`, `why`),
+`verdict`, `hint`, `task_id`, `check`, the `items` (`verdict`, `path`, `detail`),
 the `counts` and `left` (`worktree` and `branch` a path or name or `null`,
 `scratches`, `runs`, `reports` and `unregistered` lists of paths).
 
@@ -434,7 +434,7 @@ be read stops with `ERROR COST_STORE` (exit 2).
   tasks each coordinator call counts once. No task: `no cost records`, exit 0.
 - With `ID`: one column per role and one line per count, then the signals. A
   task without lines stops with `STOP NO_COST_RECORD` (exit 1).
-- `--json`: `tasks`, each with `task`, `total`, `roles` (the stored lines) and
+- `--json`: `tasks`, each with `task_id`, `total`, `roles` (the stored lines) and
   `signals`, and `mean`.
 
 | Signal | When | Line |

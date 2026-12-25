@@ -11,6 +11,7 @@ import time
 import pytest
 
 import close_out
+import json_fields
 import task_command
 import task_costs
 from atc_testkit import workers
@@ -374,7 +375,8 @@ def test_cost_lists_tasks_and_roles(host: Host, capsys: pytest.CaptureFixture[st
         [TASK, "5k", "4k", "50%", "1k", "0k", "4", "-"], [OTHER, "3k", "0k", "-", "3k", "0k", "2", "-"],
         ["mean", "4k", "2k", "2k", "0k", "3"]]
     payload = json.loads(cost("--since", "2030-01-02", "--json")[1])
-    assert [one["task"] for one in payload["tasks"]] == [OTHER] and payload["mean"]["total"] == 3000
+    json_fields.held("task cost", payload)
+    assert [one["task_id"] for one in payload["tasks"]] == [OTHER] and payload["mean"]["total"] == 3000
     code, out, _ = cost(TASK)
     lines = [line.split() for line in out.splitlines()]
     assert code == 0 and lines[0] == [TASK, "coordinator", "writers"] and ["calls", "3", "1"] in lines

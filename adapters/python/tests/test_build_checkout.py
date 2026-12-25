@@ -12,6 +12,7 @@ import atc_cli
 import build_checkout
 import close_out
 import git_history
+import json_fields
 import pretooluse_hook
 from atc_testkit import locations, scratch
 
@@ -222,10 +223,26 @@ def test_task_requires_no_git(ws: Ws, capsys: pytest.CaptureFixture[str]) -> Non
 def test_the_json_names_the_task(
         ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert ws.run("demo", tip, "--no-git", "--task", TASK, "--json") == 0
-    assert json.loads(capsys.readouterr().out)["task"] == TASK
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("checkout", result)
+    assert result["task_id"] == TASK
     assert ws.run("demo", ws.on_main, "--no-git", "--json") == 0
-    assert json.loads(capsys.readouterr().out)["task"] is None
+    assert json.loads(capsys.readouterr().out)["task_id"] is None
     assert ws.run("demo", ws.on_main, "--no-git", "--remove") == 0
+
+
+@pytest.mark.parametrize("form", [[], ["--no-git"]], ids=["worktree", "export"])
+def test_the_json_names_the_tree_made_and_removed(ws: Ws, form: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    def printed(*argv: str) -> dict:
+        assert ws.run("demo", ws.on_main, *form, *argv, "--json") == 0
+        result = json.loads(capsys.readouterr().out)
+        json_fields.held("checkout", result)
+        return result
+    made = printed()
+    assert (Path(made["tree"]) / "a.txt").is_file()
+    removed = printed("--remove")
+    assert (removed["verdict"], removed["tree"]) == ("REMOVED", made["tree"]) and not Path(made["tree"]).exists()
+    assert printed("--remove") == {**removed, "verdict": "ABSENT"}
 
 
 def test_an_unknown_project_stops(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:

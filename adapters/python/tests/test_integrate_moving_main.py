@@ -13,6 +13,7 @@ import pytest
 
 import atc_cli
 import git_integrate as gi
+import json_fields
 import git_preflight as gp
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     OWNER, REPORT, add_origin, assert_settled, commit, declare_verifier, evidence_dir, integrate, kill_after_ff, main_tip,
@@ -175,8 +176,10 @@ def test_a_clean_rebase_carries_the_approval_over(repo: Path, capsys: pytest.Cap
     assert run(repo, reviewed[:12], "--check") == 0
     assert capsys.readouterr().out.rstrip().endswith(f"carried_from={short(reviewed)} reuse=NO_RECORD")
     assert run(repo, reviewed, "--check", "--json") == 0
-    carried = json.loads(capsys.readouterr().out)["carried_over"]
-    assert (carried["carried_over_from"], carried["rebased"], carried["commits"]) == (reviewed, rebased, 2)
+    data = json.loads(capsys.readouterr().out)
+    json_fields.held("integrate or test --candidate, the review carried over", data)
+    carried = data["carried_over"]
+    assert (carried["carried_over_from"], data["reviewed_sha"], carried["commit_count"]) == (reviewed, rebased, 2)
     assert len(carried["main_between"]) == 1 and carried["main_between"][0].startswith(between)
     assert run(repo, reviewed) == 0
     captured = capsys.readouterr()
@@ -284,7 +287,7 @@ def test_a_refused_carry_over_prints_the_refusals_verdict(repo: Path, capsys: py
     data = json.loads(capsys.readouterr().out)
     assert (data["verdict"], data["refusal"]["verdict"], data["refusal"]["reason"]) == (
         "STOP", "STOP", "CARRY_OVER_REFUSED")
-    assert data["reason"] == "FAST_FORWARD"
+    assert (data["reason"], data["check"]) == ("FAST_FORWARD", False)
 
 
 def test_a_conflicting_replay_is_refused_even_when_the_patch_ids_match(

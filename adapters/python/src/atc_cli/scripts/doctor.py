@@ -140,7 +140,7 @@ def worker_pool(environ: dict[str, str]) -> dict:
                     "waiters": [], "detail": f"{size} tokens, no run has used it yet ({directory})"}
         status = host_workers.Pool(directory, size).status(prune=False)
     except locations.Refusal as refusal:
-        return {"state": "error", "token": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
+        return {"state": "error", "reason": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
     runs = len(status.runs)
     return {"state": "on", "directory": str(directory), "size": status.size, "free": status.free,
             "runs": [row(found) for found in status.runs], "waiters": [row(found) for found in status.waiters],
@@ -285,7 +285,7 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
         checks.append(Check("pretooluse table", "READY", f"composes; {table['rules']} rules; inputs {inputs}; "
                             + ("cached" if table["cached"] else "recomposes on the next call")))
     else:
-        checks.append(Check("pretooluse table", "ERROR", f"{table['token']}: {table['detail']}"))
+        checks.append(Check("pretooluse table", "ERROR", f"{table['reason']}: {table['detail']}"))
     checks += [Check("pretooluse retained", "WARN", line) for line in hook_report.warnings(found)]
     return checks
 

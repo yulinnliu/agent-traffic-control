@@ -106,7 +106,7 @@ def skew_hint(root: Path) -> str | None:
 def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path | None = None) -> int:
     found = report(workspace, home, atc_home)
     refusal = stop_of(found)
-    if refusal is not None and not found["table"]["composes"] and refusal.token == found["table"]["token"]:
+    if refusal is not None and not found["table"]["composes"] and refusal.token == found["table"]["reason"]:
         hint = skew_hint(root or workspace.parent)
         if hint:
             refusal.detail = f"{refusal.detail}; {hint}"
@@ -184,7 +184,7 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
                 cli_conventions.ERROR), ["baseline", *installed]), as_json)
         installed[harness] = str(path)
     if as_json:
-        print(json.dumps({"verdict": "INSTALLED", "baseline": str(paths["baseline"]), "installed": list(installed.values()),
+        print(json.dumps({"verdict": "INSTALLED", "baseline_path": str(paths["baseline"]), "settings": installed,
                           "inputs": result.get("inputs")}, indent=2))
     else:
         print(f"INSTALLED guard (baseline and {len(installed)} hook entries; Codex asks to trust the hook once in "
@@ -216,7 +216,7 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
     dropped = hook_state.ratchet(before, fresh)[1]["rules"] if before else []
     dropped_roots = [r for r in (before or {}).get("write_roots", []) if r not in fresh["write_roots"]]
     added_roots = [r for r in fresh["write_roots"] if before and r not in before["write_roots"]]
-    plan = {"inputs": result.get("inputs"), "against": against, "drops": dropped, "drops_write_roots": dropped_roots,
+    plan = {"inputs": result.get("inputs"), "against": against, "drops_rules": dropped, "drops_write_roots": dropped_roots,
             "adds_write_roots": added_roots}
     if as_json and not yes:
         print(json.dumps({"verdict": "PLANNED", "hint": YES_HINT, **plan}, indent=2))

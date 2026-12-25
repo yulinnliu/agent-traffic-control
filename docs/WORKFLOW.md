@@ -330,7 +330,7 @@ without `atc-testkit`: the scratch `<ID>-<sha7>`, registered to the task, of
 a commit in the history of the task's branch or of `main` (else
 `NOT_ON_TASK`), its `tree` the export. `atc scratch list ID` shows it, and
 `atc scratch clean ID` and `atc task close ID` remove it; `--json` names the
-task under `task`. `--task` without `--no-git` is a usage error. The scratch
+task under `task_id`. `--task` without `--no-git` is a usage error. The scratch
 has the name `atc test ID --sha SHA` gives the same commit, which reuses its
 `tree` and builds no environment there: in a project with `atc-testkit` that
 run stops with `VENV_MISSING` until `atc scratch clean ID` removes it.

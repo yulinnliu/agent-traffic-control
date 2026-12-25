@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 import bootstrap
+import json_fields
 import sync_project
 import validate_workspace as validator
 from test_tooling import VERIFICATION_SECTION, make_workspace, release_workspace, run_git, user_home, write  # noqa: F401  (user_home: autouse)
@@ -125,12 +126,14 @@ def test_add_prints_its_result_or_its_problems_as_one_object(released: Path, cap
         assert bootstrap.main(["add", "second", "--json"], root=released) != 0
         captured = capsys.readouterr()
         result = json.loads(captured.out)
+        json_fields.held("add, refused with PROJECT_PROBLEMS", result)
         assert result["refusal"]["reason"] == "PROJECT_PROBLEMS" and result["problems"] == ["one", "two"]
         assert "PROBLEM one\nPROBLEM two\n" in captured.err and "project" not in result
     assert bootstrap.main(["add", "second", "--json"], root=released) == 0
     captured = capsys.readouterr()
+    json_fields.held("add", json.loads(captured.out))
     assert json.loads(captured.out) == {
-        "verdict": "ADDED", "project": "second", "path": str(project.resolve()),
+        "verdict": "ADDED", "project": "second", "repo": str(project.resolve()),
         "worktrees": str((released / "worktrees" / "second").resolve()),
         "state": str((released / "state" / "second-data").resolve())}
     assert captured.err.endswith("ADDED second projects/second\n")

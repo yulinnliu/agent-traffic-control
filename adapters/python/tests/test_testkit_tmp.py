@@ -13,6 +13,7 @@ import sys
 import pytest
 
 import git_history
+import json_fields
 from atc_testkit import isolation, locations, owner, scratch
 
 
@@ -469,9 +470,13 @@ def test_list_json_carries_every_row_field_and_the_size(atc_tmp: Path) -> None:
     scratch.register(atc_tmp, atc_tmp / "absent", atc_tmp / "absent")
     lines: list[str] = []
     assert scratch.list_scratches(say=lines.append, as_json=True) == 0
-    rows = json.loads("\n".join(lines))["scratches"]
-    assert [set(row) for row in rows] == [set(scratch.Row._fields) | {"size"}] * 2
-    assert (rows[0]["task"], rows[0]["source"], rows[0]["commit"], rows[0]["size"]) == ("ATC-1", "src", "c" * 40, 5)
+    printed = json.loads("\n".join(lines))
+    json_fields.held("scratch list", printed)
+    rows = printed["scratches"]
+    columns = {{"scratch": "path", "task": "task_id"}.get(name, name) for name in scratch.Row._fields}
+    assert [set(row) for row in rows] == [columns | {"size"}] * 2
+    assert rows[0]["path"] == str(atc_tmp / "present")
+    assert (rows[0]["task_id"], rows[0]["source"], rows[0]["commit"], rows[0]["size"]) == ("ATC-1", "src", "c" * 40, 5)
     assert rows[1]["size"] is None
 
 

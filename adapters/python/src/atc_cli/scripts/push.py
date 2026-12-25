@@ -110,7 +110,7 @@ def assess(name: str, repo: Path, steps: cli_conventions.Steps) -> tuple[cli_con
         steps.done("ledger", "origin has no main")
         return cli_conventions.Refusal("NO_ORIGIN_MAIN", f"{name}: origin has no main",
                                        "the Owner publishes main the first time by hand"), listing
-    unrecorded = [entry["sha"][:12] for entry in listing["commits"] if entry["integration"] is None]
+    unrecorded = [entry["commit"][:12] for entry in listing["commits"] if entry["candidate_sha"] is None]
     steps.done("ledger", f"{count_commits(len(listing['commits']))} in origin/main..main, "
                          f"{len(listing['commits']) - len(unrecorded)} recorded")
     if unrecorded:
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
         except (gp.GitError, OSError) as exc:
             refusal, listing = git_failed(name, exc), None
         commits = listing["commits"] if listing else []
-        row = {"name": name, "repo": str(repo), "commits": len(commits),
+        row = {"project": name, "repo": str(repo), "commit_count": len(commits),
                "main_tip": listing["main_tip"] if listing else None}
         if refusal is None and not commits:
             row["verdict"] = "CURRENT"
@@ -211,7 +211,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
                     refusal = cli_conventions.Refusal("DECLINED", f"{name} was not pushed",
                                                       f"atc push {name}")
             if refusal is None:
-                tasks = [task for entry in commits for task in entry.get("tasks") or ()]
+                tasks = [task for entry in commits for task in entry.get("task_ids") or ()]
                 try:
                     refusal = (gate(repo, listing["main_tip"], listing["origin_main_tip"], steps,
                                     cli_conventions.testkit_inputs(name, tasks))

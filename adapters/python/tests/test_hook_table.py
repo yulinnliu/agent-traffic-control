@@ -18,6 +18,7 @@ import generate_enforcement as ge
 import git_history
 import guard
 import hook_state
+import json_fields
 import pretooluse_hook as hook
 
 pytestmark = pytest.mark.integration
@@ -803,6 +804,15 @@ def test_install_writes_the_baseline_and_replaces_the_managed_entry(workspace, h
     assert guard.main([], root=workspace.parent, home=home) == 0
 
 
+def test_install_prints_the_baseline_and_the_settings_files(workspace, home, capsys):
+    assert install(workspace, home, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("guard --install", result)
+    assert result["baseline_path"] == str(paths(workspace, home)["baseline"])
+    assert result["settings"] == {"claude": str(home / ".claude" / "settings.json"),
+                                  "codex": str(home / ".codex" / "hooks.json")}
+
+
 def test_g42_install_composes_before_writing(workspace, home):
     commit(workspace.parent / "projects" / "p", {"policies/hard-deny.yaml": "version: [\n"})
     assert install(workspace, home) == 1
@@ -929,7 +939,9 @@ def test_the_hook_goes_where_the_agent_reads_its_settings(workspace, home, tmp_p
     assert guard.main([], root=workspace.parent, home=home) == 0
     capsys.readouterr()
     assert guard.main(["--json"], root=workspace.parent, home=home) == 0
-    assert json.loads(capsys.readouterr().out)["settings"][harness] == str(moved)
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("guard", result)
+    assert result["settings"][harness] == str(moved)
     monkeypatch.setenv(variable, "")
     missing = f"the {harness} hook entry in {home / folder / name} is missing"
     for argv in ([], ["--reset", "--yes"]):
@@ -998,9 +1010,11 @@ def test_g50_reset_writes_only_on_yes(workspace, home, capsys):
     assert guard.main(["--reset", "--json"], root=workspace.parent, home=home) == 1
     planned = json.loads(capsys.readouterr().out)
     assert (planned["verdict"], planned["hint"]) == ("PLANNED", "pass --yes to write it")
-    assert any("gh-secret" in rule for rule in planned["drops"])
+    assert any("gh-secret" in rule for rule in planned["drops_rules"])
+    json_fields.held("guard --reset", planned)
     assert paths(workspace, home)["baseline"].read_bytes() == before
     assert guard.main(["--reset", "--json", "--yes"], root=workspace.parent, home=home) == 0
+    json_fields.held("guard --reset", json.loads(capsys.readouterr().out))
     assert paths(workspace, home)["baseline"].read_bytes() != before
 
 
@@ -1077,7 +1091,8 @@ def test_guard_reports_a_table_that_does_not_compose(workspace, home, capsys):
     commit(workspace.parent / "projects" / "p", {"policies/hard-deny.yaml": "version: [\n"})
     capsys.readouterr()
     assert guard.main(["--json"], root=workspace.parent, home=home) == 1
-    assert json.loads(capsys.readouterr().out)["refusal"]["reason"] == "POLICY_INVALID"
+    result = json.loads(capsys.readouterr().out)
+    assert result["refusal"]["reason"] == result["table"]["reason"] == "POLICY_INVALID"
     line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse table"]
     assert line.status == "ERROR" and line.detail.startswith("POLICY_INVALID")
 

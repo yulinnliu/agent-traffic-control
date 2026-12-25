@@ -158,6 +158,66 @@ These commands take no `--json`:
 | `atc hook` | it speaks the protocol of the harness that calls it |
 | `atc test`, except with `--candidate` or `--timings` | a run leaves its evidence record and its log for machines; `--private` passes its command's output through |
 
+## JSON fields
+
+The promise of § Versions and compatibility covers `command`, `verdict`,
+`exit_code` and `hint` of every result, `refusal.verdict`, `refusal.reason`,
+`refusal.detail` and `refusal.hint` of every refusal, and the fields of this
+table. `a[].b` is the field `b` of each element of the list `a`. A listed
+field is there whenever its row applies, `null` when it has no value. A
+refusal can come before a command knows its fields and then lacks them.
+
+| Result | Fields |
+| --- | --- |
+| `task create` | `task_id`, `worktree` |
+| `task update` | `task_id`, `changed` |
+| `task list` | `tasks[].project`, `tasks[].task_id`, `tasks[].status`, `tasks[].branch`, `tasks[].title`, `tasks[].tests`, `tasks[].conflict`, `overlaps[].project`, `overlaps[].task_ids`, `overlaps[].files` |
+| `task resume` | `task_id`, `worktree`, `behind_main` |
+| `task report` | `path`, `warnings` |
+| `task close` | `task_id`, `check`, `items[].verdict`, `items[].path`, `items[].detail`, `left` |
+| `task close`, without `--check` | `left.worktree`, `left.branch`, `left.scratches`, `left.runs`, `left.reports`, `left.unregistered` |
+| `task cost` | `tasks[].task_id`, `tasks[].total`, `tasks[].signals` |
+| `policy render` | `files` |
+| `policy render`, refused with `POLICY_INVALID` | `problems` |
+| `integrate`, integrated or `RECOVERED` | `project`, `check`, `task_id`, `task_ids`, `reviewed_sha`, `main_before`, `main_after`, `candidate_sha`, `verification`, `warnings` |
+| `integrate --check`, it would proceed | `project`, `check`, `task_id`, `task_ids`, `reviewed_sha`, `preflight.verdict`, `preflight.reason`, `preflight.detail`, `verification_reuse`, `warnings` |
+| `integrate` or `test --candidate`, the review carried over | `carried_over.carried_over_from`, `carried_over.main_between` |
+| `test --candidate`, a candidate was verified | `project`, `task_id`, `task_ids`, `reviewed_sha`, `preflight.verdict`, `preflight.reason`, `preflight.detail`, `candidate_sha`, `verification`, `log`, `warnings` |
+| `push` | `repositories[].project`, `repositories[].repo`, `repositories[].verdict`, `repositories[].commit_count`, `repositories[].main_tip` |
+| `push`, a refused repository | `repositories[].reason`, `repositories[].detail`, `repositories[].hint` |
+| `init` | `workspace`, `governance_source`, `install` |
+| `add` | `project`, `repo`, `worktrees`, `state` |
+| `add`, refused with `PROJECT_PROBLEMS` | `problems` |
+| `remove` | `project`, `drops`, `removes`, `keeps` |
+| `sync` | `check`, `changed`, `target.revision`, `target.tag`, `checkouts[].project`, `checkouts[].repo` |
+| `sync --check` | `problems` |
+| `sync`, a checkout with changes | `checkouts[].items[].action`, `checkouts[].items[].path` |
+| `sync`, a committed checkout | `checkouts[].commit` |
+| `sync`, a stopped checkout | `checkouts[].stops[].reason`, `checkouts[].stops[].detail`, `checkouts[].stops[].hint` |
+| `sync`, an absent checkout | `checkouts[].status` |
+| `doctor` | `errors`, `notes`, `not_initialized`, `checks[].name`, `checks[].status`, `checks[].detail` |
+| `guard` | `entries`, `baseline.status`, `table.composes` |
+| `guard --install` | `baseline_path`, `settings` |
+| `guard --reset` | `drops_rules`, `drops_write_roots`, `adds_write_roots` |
+| `checkout` | `project`, `commit`, `tree`, `task_id` |
+| `scratch list` | `scratches[].project`, `scratches[].path`, `scratches[].tree`, `scratches[].created_utc`, `scratches[].task_id`, `scratches[].commit`, `scratches[].size` |
+| `scratch clean` | `task_id`, `items[].verdict`, `items[].path`, `items[].detail` |
+
+Every other field is a diagnostic: a person or this repository's own tools
+read it, and any version may change it. Among them:
+
+| Result | Left out | Why |
+| --- | --- | --- |
+| `doctor` | `worker_pool`, `verifier_turn`, `memory`, `leftovers`, `checks[].follows` | readings of the host, whose checks carry their conclusion |
+| `test --timings` | `groups` | figures for a person |
+| `task cost`, `task close` | `tasks[].roles`, `mean`, `cost`, `cost_lines` | the lines of the cost store as stored, and figures from them |
+| `task close` | `counts` | counts of `items` |
+| `task list -v`, `task report` | `tasks[].worktree_state`, `findings`, `check_line` | detail lines |
+| `integrate`, `test --candidate` | `resolved`, `preflight.evidence`, `push`, `authority`, `records_only`, `reason`, the candidate's parents and message, the paths of records, the recovery fields | how the verdict came about |
+| `sync` | `target.named`, `target.stops`, `checkouts[].summary`, `checkouts[].items[].detail`, `checkouts[].items[].hint` | text, or a repeat of `refusal` |
+| `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `retained`, `inputs`, `against` | the table's sources |
+| `scratch list` | `scratches[].source` | the checkout a tree was copied from |
+
 ## Flags and names
 
 - `--check` rehearses the command's write: it writes nothing, takes no lock and
@@ -190,7 +250,7 @@ meaning, or refuses a value it accepted:
 
 - a command, subcommand, option or positional of the CLI;
 - an exit code, or a verdict, refusal or reason token;
-- a `--json` field;
+- a `--json` field that § JSON fields lists;
 - a file format a workspace, a project or its own tools read or write:
   `workspace.yaml`, `atc-manifest.yaml`, `atc.lock`, task records, policies,
   verification reports and evidence, and the integration ledger, whose lines
@@ -199,7 +259,7 @@ meaning, or refuses a value it accepted:
 - the oldest `atc-testkit` a project may vendor.
 
 These are not breaking: a new command, option, token, `--json` field or
-optional file field; help text and the words after a token; the hook reading
+optional file field; a `--json` field § JSON fields does not list; help text and the words after a token; the hook reading
 a denied command in one more spelling; a file only ATC reads and can rebuild;
 the adapter's internal modules and script paths; `atc-maintain`, which serves
 this repository's maintainers.

@@ -687,7 +687,7 @@ def overlaps(repos: dict[str, Path], rows: list[dict]) -> list[dict]:
             for right in open_rows[index + 1:]:
                 shared = sorted(files[left["task_id"]] & files[right["task_id"]])
                 if shared:
-                    found.append({"project": name, "tasks": [left["task_id"], right["task_id"]], "files": shared})
+                    found.append({"project": name, "task_ids": [left["task_id"], right["task_id"]], "files": shared})
     return found
 
 
@@ -702,13 +702,14 @@ def render(rows: list[dict], with_project: bool, found: list[dict]) -> list[str]
     for entry in found:
         files = entry["files"]
         more = f" (+{len(files) - OVERLAP_SHOWN})" if len(files) > OVERLAP_SHOWN else ""
-        lines.append(f"OVERLAP {' '.join(entry['tasks'])}: {len(files)} files: {', '.join(files[:OVERLAP_SHOWN])}{more}")
+        lines.append(f"OVERLAP {' '.join(entry['task_ids'])}: {len(files)} files: {', '.join(files[:OVERLAP_SHOWN])}{more}")
     return lines or ["no tasks"]
 
 
 # resume
 
-def resume(root: Path, environ: dict[str, str], task_id: str):
+def resume(root: Path, environ: dict[str, str], task_id: str) -> tuple[Path, int]:
+    """The absolute path of the task's worktree, and how many commits `main` is ahead of its branch."""
     ws = workspace(root, environ)
     target = project_of_task(ws, task_id)
     branch, _ = task_record(Path(target.repo), task_id)
@@ -720,7 +721,7 @@ def resume(root: Path, environ: dict[str, str], task_id: str):
         raise Refusal(result.code, f"{hw.display_target(result.target, ws)}: {result.detail}".rstrip(": "),
                       result.hint(task_id),
                       cli_conventions.ERROR if result.code in hw.ENVIRONMENT_CODES else cli_conventions.STOP)
-    return hw.display_target(result.target, ws), result.evidence["behind_main"]
+    return Path(result.target), result.evidence["behind_main"]
 
 
 # check (atc-maintain task check)

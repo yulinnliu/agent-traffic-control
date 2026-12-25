@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import git_preflight as gp
+import json_fields
 import push
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     add_origin, commit, main_tip, publish, repo, run_git,
@@ -219,7 +220,9 @@ def test_a_refusal_beside_a_push_exits_3_in_both_orders(ws: Path, pushed: str,
     assert push.main(["root", "p", "--json"], root=ws) == 3
     result = json.loads(capsys.readouterr().out)
     assert (result["verdict"], result["exit_code"]) == ("PARTIAL", 3)
-    rows = {row["name"]: row for row in result["repositories"]}
+    json_fields.held("push", result)
+    json_fields.held("push, a refused repository", result)
+    rows = {row["project"]: row for row in result["repositories"]}
     refused = rows["p" if pushed == "root" else "root"]
     assert rows[pushed]["verdict"] == "PUSHED"
     assert (refused["verdict"], refused["reason"]) == ("REFUSED", "UNRECORDED_COMMITS") and refused["hint"]
@@ -500,7 +503,7 @@ def reset_below(ws: Path) -> tuple[str, str, str, str]:
 
 
 def owners(listing: dict) -> list[tuple]:
-    return [(e["sha"], e["integration"], e["candidate_on_main"], e["recorded_by"]) for e in listing["commits"]]
+    return [(e["commit"], e["candidate_sha"], e["candidate_on_main"], e["recorded_by"]) for e in listing["commits"]]
 
 
 def test_a_commit_kept_by_a_reset_below_its_candidate_is_recorded(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -608,18 +611,18 @@ def test_an_off_main_binding_names_every_task(ws: Path) -> None:
     base, c1, c2, c3 = reset_below(ws)
     write_ledger(ws, line(c2, base, task="ATC-0001"), line(c2, base, task="ATC-0003"), line(c3, c1))
     entry = gp.push_listing(ws)["commits"][0]
-    assert (entry["task"], entry["tasks"]) == (None, ["ATC-0001", "ATC-0003"])
+    assert (entry["task_id"], entry["task_ids"]) == (None, ["ATC-0001", "ATC-0003"])
 
 
 def test_an_unrecorded_commit_lists_null_provenance_in_json(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
     publish(ws, "main")
     stray = commit(ws, "a.txt", "stray\n")
     entry = gp.push_listing(ws)["commits"][0]
-    assert (entry["sha"], entry["integration"], entry["candidate_on_main"], entry["recorded_by"]) == (
+    assert (entry["commit"], entry["candidate_sha"], entry["candidate_on_main"], entry["recorded_by"]) == (
         stray, None, None, None)
     assert push.main(["root", "--check", "--json"], root=ws) == 1
     row = json.loads(capsys.readouterr().out)["repositories"][0]
-    assert set(row) == {"name", "repo", "commits", "main_tip", "verdict", "reason", "detail", "hint"}
+    assert set(row) == {"project", "repo", "commit_count", "main_tip", "verdict", "reason", "detail", "hint"}
     assert (row["reason"], row["detail"]) == ("UNRECORDED_COMMITS", f"root: {stray[:12]}")
 
 

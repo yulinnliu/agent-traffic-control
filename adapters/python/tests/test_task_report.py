@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import git_integrate
+import json_fields
 import task_command
 from atc_testkit import elapsed, workers
 from test_task_records import Workspace, commit, record, run_git, ws  # noqa: F401 - the fixture
@@ -77,7 +78,8 @@ def test_a_report_without_runs_or_a_verdict_says_missing(topic: Topic, monkeypat
         "ERROR GIT no such ref\nhint: repair it", file=git_integrate.sys.stderr) or 2)
     assert topic.write("--json") == 0
     payload = json.loads(capsys.readouterr().out)
-    assert (payload["check"], payload["hint"]) == ("MISSING, GIT no such ref", "repair it")
+    json_fields.held("task report", payload)
+    assert (payload["check_line"], payload["hint"]) == ("MISSING, GIT no such ref", "repair it")
     lines = topic.text().splitlines()
     assert f"Tests: MISSING, no run recorded at {topic.tip}" in lines and "Check: MISSING, GIT no such ref" in lines
     assert "Scope completed: not stated" in lines and not any(line.startswith("Guards") for line in lines)

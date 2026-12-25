@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import git_preflight
+import json_fields
 import sync_project
 from integration_slot import IntegrationSlot
 from test_tooling import RELEASE, make_workspace, run_git, user_home, write  # noqa: F401  (user_home: autouse)
@@ -431,10 +432,16 @@ def test_check_keeps_the_drift_as_the_refusal_beside_project_problems(
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert (result["refusal"]["reason"], result["refusal"]["hint"]) == ("DRIFT", "atc sync demo")
-    assert result["problems"] == ["demo: a problem"]
+    assert result["problems"] == ["demo: a problem"] and result["check"] is True
+    json_fields.held("sync", result)
+    json_fields.held("sync --check", result)
+    json_fields.held("sync, a checkout with changes", result)
     assert "STOP DRIFT: " in captured.err and "STOP PROJECT_PROBLEMS: 1 found" in captured.err
     assert sync_project.main(["demo", "--json"], root=root) == 0
-    assert "problems" not in json.loads(capsys.readouterr().out)
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("sync", result)
+    json_fields.held("sync, a committed checkout", result)
+    assert "problems" not in result and result["check"] is False
     assert sync_project.main(["demo", "--check", "--json"], root=root) == 1
     result = json.loads(capsys.readouterr().out)
     assert (result["refusal"]["reason"], result["problems"]) == ("PROJECT_PROBLEMS", ["demo: a problem"])
@@ -463,8 +470,19 @@ def test_a_stopped_or_colliding_project_ends_the_run_with_its_name(
         assert item["hint"] == sync_project.COLLISION_HINT and "stops" not in event
         assert all("hint" not in item for item in event["items"] if item["action"] != "collision")
     else:
+        json_fields.held("sync, a stopped checkout", result)
         [stop] = event["stops"]
         assert (stop["reason"], stop["hint"]) == ("CHECKOUT_DIRTY", sync_project.STOP_HINTS["CHECKOUT_DIRTY"])
+
+
+def test_json_names_an_absent_checkout(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    project.rename(tmp_path / "moved")
+    sync_project.main(["demo", "--json"], root=root)
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("sync, an absent checkout", result)
+    assert result["checkouts"] == [{"project": "demo", "repo": str(project), "status": "NOT_INITIALIZED"}]
 
 
 def test_a_collision_in_the_workspaces_own_adapters_names_the_workspace(

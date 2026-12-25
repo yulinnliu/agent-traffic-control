@@ -492,7 +492,7 @@ def show(project: str, task: str | None, since: str | None, as_json: bool, envir
     else:
         found = found[-LISTED:]
     if as_json:
-        print(json.dumps({"tasks": [{"task": one["task"], "total": round(one["total"]), "roles": one["roles"],
+        print(json.dumps({"tasks": [{"task_id": one["task"], "total": round(one["total"]), "roles": one["roles"],
                                      "signals": one["signals"]} for one in found], "mean": mean_of(found)}, indent=2))
     elif not found:
         print("no cost records")

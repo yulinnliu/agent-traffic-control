@@ -9,6 +9,7 @@ from pathlib import Path
 
 import atc_cli
 import cli_conventions
+import json_fields
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import pytest
 from test_atc_cli import (  # noqa: F401  (fixtures)
@@ -218,6 +219,7 @@ def test_init_prints_its_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setattr(bootstrap.shutil, "which", lambda name: "atc")
     assert call(["--root", str(tmp_path), "init", "--governance-source", "owner/repo", "--json"]) == 0
     captured = capsys.readouterr()
+    json_fields.held("init", json.loads(captured.out))
     assert json.loads(captured.out) == {
         "command": "atc init", "verdict": "INITIALIZED", "exit_code": 0, "hint": None,
         "workspace": str(tmp_path.resolve()), "governance_source": "owner/repo", "install": None}
@@ -253,6 +255,7 @@ def test_remove_asks_on_stderr_and_an_end_of_input_is_no(
     result = json.loads(captured.out)
     assert "remove demo? [y/N] " in captured.err and "  drop projects.demo from workspace.yaml" in captured.err
     if code == 0:
+        json_fields.held("remove", result)
         assert result == {"command": "atc remove", "verdict": "REMOVED", "exit_code": 0, "hint": None, **listing}
         assert not worktrees.exists() and path.read_bytes() != before
     else:
@@ -321,6 +324,7 @@ def test_doctor_takes_json_and_refuses_unknown_arguments(monkeypatch: pytest.Mon
         doctor.Check("x", "ERROR", "d")])
     assert doctor.main(["--json"]) == 1
     result = json.loads(capsys.readouterr().out)
+    json_fields.held("doctor", result)
     assert (result["verdict"], result["errors"]) == ("NOT_READY", 1)
     assert result["checks"] == [{"name": "x", "status": "ERROR", "detail": "d"}]
     with pytest.raises(SystemExit) as stop:

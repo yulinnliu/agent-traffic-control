@@ -75,7 +75,7 @@ def summarize(records: Iterable[dict], project: str | None = None, since: str | 
         groups.setdefault(key, Group()).add(record)
         commands.setdefault((*key, str(record.get("command") or UNKNOWN)), Group()).add(record)
     return [
-        {"project": key[0], "atc": key[1], "testkit": key[2], **group.row(),
+        {"project": key[0], "atc_version": key[1], "testkit_version": key[2], **group.row(),
          "commands": [{"command": command[3], **commands[command].row()}
                       for command in sorted(commands) if command[:3] == key]}
         for key, group in sorted(groups.items())
@@ -97,7 +97,7 @@ def render(rows: list[dict]) -> list[str]:
                 str(row["reused_runs"])]
     table = [list(COLUMNS)]
     for row in rows:
-        table.append(cells([row["project"], row["atc"], row["testkit"]], row))
+        table.append(cells([row["project"], row["atc_version"], row["testkit_version"]], row))
         for command in row["commands"]:
             table.append(cells([f"  {command['command']}", "", ""], command))
     widths = [max(len(line[index]) for line in table) for index in range(len(COLUMNS))]

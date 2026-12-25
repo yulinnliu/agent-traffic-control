@@ -21,6 +21,7 @@ import integration_candidate
 import integration_evidence
 import integration_stop
 import integration_target
+import json_fields
 import push
 import verifier_run
 
@@ -456,7 +457,7 @@ def test_recovery_ref_from_other_request_does_not_short_circuit_integration(
     assert integrate(repo, "topic-two", second_tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
     assert data["verdict"] == "FF"
-    assert data["reviewed"] == second_tip
+    assert data["reviewed_sha"] == second_tip
     assert data["main_after"] == second_tip
     assert data["recovered_candidates"][0]["candidate_sha"] == first_tip
     assert main_tip(repo) == second_tip
@@ -473,7 +474,7 @@ def test_stale_candidate_ref_is_reported_without_automatic_deletion(
     assert integrate(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
     assert data["main_after"] == tip
-    assert data["stale_candidate_refs"] == [{"ref": stale_ref, "sha": stale_sha}]
+    assert data["stale_candidate_refs"] == [{"candidate_ref": stale_ref, "candidate_sha": stale_sha}]
     assert run_git(repo, "rev-parse", stale_ref) == stale_sha
 
 def test_untracked_file_does_not_make_checkout_dirty_for_integration(
@@ -968,36 +969,37 @@ def test_failed_merge_is_aborted(repo: Path, monkeypatch: pytest.MonkeyPatch, ca
 
 
 def test_json_fields(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    keys = {"command", "project", "task", "tasks", "authority", "records_only", "verdict", "reason", "main_before", "main_after", "reviewed", "source_before", "candidate_sha", "first_parent", "second_parent", "message", "verification", "verification_seconds", "evidence", "evidence_reason", "candidate_ref", "integration_record", "ledger_backfill", "warnings", "push", "verification_reuse", "hint"}
     before = main_tip(repo)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
+    json_fields.held("integrate, integrated or RECOVERED", data)
     assert data.pop("verification_seconds") >= 0
     assert Path(data.pop("integration_record")) == repo / ".git" / "atc" / "integrations.jsonl"
     assert [w for w in data.pop("warnings") if "atc tool checkout" not in w] == []
     assert data.pop("push") == {"main": "main", "main_tip": tip, "origin_main_tip": None, "commits": []}
     assert data.pop("hint") == "atc task close ATC-0001"
-    assert data == {
-        "command": "integrate", "project": "repo", "task": "ATC-0001",
-        "tasks": ["ATC-0001"], "authority": {"kind": "owner_words", "quote": OWNER}, "records_only": False, "verdict": "FF", "reason": "FAST_FORWARD", "main_before": before,
-        "main_after": tip, "reviewed": tip, "source_before": tip, "candidate_sha": tip,
+    expected = {
+        "command": "integrate", "check": False, "project": "repo", "task_id": "ATC-0001",
+        "task_ids": ["ATC-0001"], "authority": {"kind": "owner_words", "quote": OWNER}, "records_only": False, "verdict": "FF", "reason": "FAST_FORWARD", "main_before": before,
+        "main_after": tip, "reviewed_sha": tip, "topic_tip": tip, "candidate_sha": tip,
         "first_parent": None, "second_parent": None, "message": None, "verification": "PASS",
-        "evidence": None, "evidence_reason": "NO_REPORT", "candidate_ref": None, "verification_reuse": "NO_RECORD",
+        "evidence_record": None, "evidence_reason": "NO_REPORT", "candidate_ref": None, "verification_reuse": "NO_RECORD",
         "ledger_backfill": {"added": 0, "unresolvable": 0},
     }
+    assert {key: data.get(key, "absent") for key in expected} == expected
 
     second = topic(repo, {"b.txt": "b2\n"}, branch="next")
     publish(repo, "main", "next")
     base = commit(repo, "c.txt", "c\n")
     assert integrate(repo, "next", second, "--json") == 0
     data = json.loads(capsys.readouterr().out)
-    assert set(data) == keys
+    json_fields.held("integrate, integrated or RECOVERED", data)
     assert (data["verdict"], data["reason"], data["main_before"]) == ("NO_FF", "COMPATIBLE", base)
     assert (data["main_after"], data["candidate_sha"], data["first_parent"], data["second_parent"]) == (main_tip(repo), main_tip(repo), base, second)
     assert data["verification"] == "PASS"
     assert data["message"] == "merge(next): integrate reviewed changes"
-    approved = {entry["sha"]: entry["push_approval"] for entry in data["push"]["commits"]}
+    approved = {entry["commit"]: entry["push_approval"] for entry in data["push"]["commits"]}
     assert approved == {base: False, second: True, main_tip(repo): True}
 
 
@@ -1008,6 +1010,9 @@ def test_json_stop_carries_preflight(repo: Path, capsys: pytest.CaptureFixture[s
     data = json.loads(capsys.readouterr().out)
     assert (data["verdict"], data["reason"], data["main_before"], data["main_after"]) == ("STOP", "CONFLICT", before, before)
     assert data["preflight"]["evidence"]["conflict_files"] == ["a.txt"]
+    assert data["check"] is False and data["refusal"] == {
+        key: data["preflight"][key] for key in ("verdict", "reason", "detail", "hint")}
+    assert data["refusal"]["verdict"] == "STOP" and data["refusal"]["hint"]
 
 
 @pytest.mark.unit
@@ -1026,7 +1031,7 @@ def test_a_stop_after_the_preflight_prints_the_refusals_verdict(repo: Path,
     captured = capsys.readouterr()
     data = json.loads(captured.out)
     assert (data["verdict"], data["exit_code"], data["refusal"]["verdict"]) == ("PARTIAL", 3, "PARTIAL")
-    assert (data["reason"], data["candidate_sha"]) == ("FAST_FORWARD", tip)
+    assert (data["reason"], data["check"], data["candidate_sha"]) == ("FAST_FORWARD", False, tip)
     assert refusal(captured.err)[0].startswith("STOP VERIFICATION_FAILED: ")
 
 
@@ -1111,7 +1116,7 @@ def test_a_report_of_another_schema_integrates_with_a_warning_and_no_record(
     assert integrate_with(repo, "topic", tip, "--json") == 0
     captured = capsys.readouterr()
     data = json.loads(captured.out)
-    assert (data["verification"], data["evidence"], data["evidence_reason"]) == (
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == (
         "PASS", None, "REPORT_SCHEMA_UNSUPPORTED")
     assert data["verification_warning"] == integration_evidence.SCHEMA_WARNING
     assert main_tip(repo) == tip and records(repo) == []
@@ -1150,7 +1155,7 @@ def test_no_ff_record_names_the_merge_commit_only(repo: Path, capsys: pytest.Cap
     merged = main_tip(repo)
     assert merged not in (tip, base)
     assert records(repo) == [f"{merged}.json"]
-    assert Path(data["evidence"]).resolve() == (evidence_dir(repo) / f"{merged}.json").resolve()
+    assert Path(data["evidence_record"]).resolve() == (evidence_dir(repo) / f"{merged}.json").resolve()
     assert data["evidence_reason"] is None
     record = json.loads((evidence_dir(repo) / f"{merged}.json").read_text(encoding="utf-8"))
     assert (record["candidate_sha"], record["verdict"], record["expected_main"], record["reviewed"]) == (
@@ -1166,7 +1171,7 @@ def test_verifier_without_report_integrates_and_writes_no_record(
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
-    assert (data["verification"], data["evidence"], data["evidence_reason"]) == ("PASS", None, "NO_REPORT")
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("PASS", None, "NO_REPORT")
     assert main_tip(repo) == tip
     assert records(repo) == []
 
@@ -1196,7 +1201,7 @@ def test_invalid_report_integrates_and_writes_no_record(
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
-    assert (data["verification"], data["evidence"], data["evidence_reason"]) == ("PASS", None, "INVALID_REPORT")
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("PASS", None, "INVALID_REPORT")
     assert main_tip(repo) == tip
     assert records(repo) == []
 
@@ -1207,7 +1212,7 @@ def test_failed_verification_writes_no_record(repo: Path, capsys: pytest.Capture
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 3
     data = json.loads(capsys.readouterr().out)
-    assert (data["verification"], data["evidence"], data["evidence_reason"]) == ("NOT_RUN", None, None)
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("NOT_RUN", None, None)
     assert data["candidate_sha"] == tip
     assert main_tip(repo) == before
     assert records(repo) == []
@@ -1228,7 +1233,7 @@ def test_record_write_failure_keeps_the_integration(
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 0
     data = json.loads(capsys.readouterr().out)
-    assert (data["verification"], data["evidence"], data["evidence_reason"]) == ("PASS", None, "WRITE_FAILED")
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("PASS", None, "WRITE_FAILED")
     assert main_tip(repo) == tip
 
 
@@ -1616,7 +1621,8 @@ def test_check_warns_of_whitespace_problems_and_keeps_its_verdict(repo: Path, ca
     assert run(repo, tip, "--check", "--json") == 0
     captured = capsys.readouterr()
     data = json.loads(captured.out)
-    [warning] = [w for w in data["resolved"]["warnings"] if w.startswith("DIFF_CHECK: ")]
+    json_fields.held("integrate --check, it would proceed", data)
+    [warning] = [w for w in data["warnings"] if w.startswith("DIFF_CHECK: ")]
     assert warning.startswith("DIFF_CHECK: 2 whitespace problems in ") and "first: a.txt:1: trailing whitespace." in warning, warning
     assert warning.endswith("LINT_FAILED where the repository's .pre-commit-config.yaml holds a whitespace hook, "
                             "else the token of the project's own verifier"), warning
@@ -2178,7 +2184,7 @@ def test_a_candidate_main_does_not_hold_gets_no_line_and_keeps_its_ref(
     capsys.readouterr()
     assert integrate(repo, "topic-two", second, "--json") == 1
     data = json.loads(capsys.readouterr().out)
-    assert data["stale_candidate_refs"] == [{"ref": f"{CANDIDATES}/{first}", "sha": first}]
+    assert data["stale_candidate_refs"] == [{"candidate_ref": f"{CANDIDATES}/{first}", "candidate_sha": first}]
     assert "recovered_candidates" not in data
     assert ledger_lines(repo) == [] and gi._lines_file(repo, first).exists()
     assert run_git(repo, "for-each-ref", "--format=%(refname)", CANDIDATES) == f"{CANDIDATES}/{first}"
@@ -2206,7 +2212,7 @@ def test_a_candidate_that_reaches_main_inside_a_later_one_gets_no_line(
     data = json.loads(capsys.readouterr().out)
     assert [(line["candidate_sha"], line["main_before"], line["commits"]) for line in ledger_lines(repo)] == [
         (second, before, [first, second]), (other, second, [other])]
-    assert data["stale_candidate_refs"] == [{"ref": f"{CANDIDATES}/{first}", "sha": first}]
+    assert data["stale_candidate_refs"] == [{"candidate_ref": f"{CANDIDATES}/{first}", "candidate_sha": first}]
 
 
 @pytest.mark.integration
@@ -2221,7 +2227,7 @@ def test_an_unreadable_lines_file_makes_its_ref_stale(
     capsys.readouterr()
     assert integrate(repo, "topic-two", second, "--json") == 0
     assert json.loads(capsys.readouterr().out)["stale_candidate_refs"] == [
-        {"ref": f"{CANDIDATES}/{first}", "sha": first}]
+        {"candidate_ref": f"{CANDIDATES}/{first}", "candidate_sha": first}]
     assert [line["candidate_sha"] for line in ledger_lines(repo)] == [second]
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import json_fields
 import scratch_command
 from atc_testkit import scratch
 
@@ -54,7 +55,7 @@ def test_clean_deletes_only_the_scratches_of_the_task(root: Path, atc_tmp: Path,
     assert run(root, atc_tmp, "clean", TASK) == 0
     assert capsys.readouterr().out == f"CLEAN {TASK}: no scratch\n"
     assert run(root, atc_tmp, "clean", TASK, "--json") == 0
-    assert json.loads(capsys.readouterr().out) == {"verdict": "CLEAN", "task": TASK, "items": []}
+    assert json.loads(capsys.readouterr().out) == {"verdict": "CLEAN", "task_id": TASK, "items": []}
 
 
 def test_clean_names_each_item_and_skips_a_missing_one(root: Path, atc_tmp: Path,
@@ -64,9 +65,10 @@ def test_clean_names_each_item_and_skips_a_missing_one(root: Path, atc_tmp: Path
     scratch.register(atc_tmp, gone, gone, task=TASK)
     assert run(root, atc_tmp, "clean", TASK, "--json") == 0
     result = json.loads(capsys.readouterr().out)
-    assert (result["verdict"], result["task"]) == ("CLEAN", TASK) and "refusal" not in result
-    assert result["items"] == [{"outcome": "DELETED", "path": str(place), "why": None},
-                               {"outcome": "SKIPPED", "path": str(gone), "why": "not found"}]
+    assert (result["verdict"], result["task_id"]) == ("CLEAN", TASK) and "refusal" not in result
+    json_fields.held("scratch clean", result)
+    assert result["items"] == [{"verdict": "DELETED", "path": str(place), "detail": None},
+                               {"verdict": "SKIPPED", "path": str(gone), "detail": "not found"}]
 
 
 @pytest.mark.parametrize(("beside", "code", "verdict"), [(None, 1, "STOP"), ("scratch", 3, "PARTIAL"),
@@ -84,9 +86,10 @@ def test_a_refused_scratch_exits_1_and_after_a_deletion_3(root: Path, atc_tmp: P
     result = json.loads(captured.out)
     assert (result["verdict"], result["refusal"]["reason"]) == (verdict, "SCRATCH_REFUSED")
     assert result["hint"] == "each REFUSED line names the scratch and why"
-    [refused] = [one for one in result["items"] if one["outcome"] == "REFUSED"]
-    assert refused["path"] == str(held) and refused["why"]
-    assert sum(one["outcome"] == "DELETED" for one in result["items"]) == (0 if beside is None else 1)
+    json_fields.held("scratch clean", result)
+    [refused] = [one for one in result["items"] if one["verdict"] == "REFUSED"]
+    assert refused["path"] == str(held) and refused["detail"]
+    assert sum(one["verdict"] == "DELETED" for one in result["items"]) == (0 if beside is None else 1)
     assert captured.err.startswith("STOP SCRATCH_REFUSED: 1 refused\nhint: ")
     assert held.is_dir() and [Path(row.scratch).name for row in scratch.registered(atc_tmp)] == [held.name]
 
@@ -104,7 +107,7 @@ def test_the_text_of_a_refused_clean_counts_the_deleted(root: Path, atc_tmp: Pat
 def test_a_path_with_parentheses_keeps_its_reason_apart() -> None:
     path = os.path.join("C:", "a (b)", "ATC-0001")
     assert scratch_command.item(f"REFUSED {path} (held (now))", [path]) == {
-        "outcome": "REFUSED", "path": path, "why": "held (now)"}
+        "verdict": "REFUSED", "path": path, "detail": "held (now)"}
     assert scratch_command.item(f"DELETED {path}", [path, path + "-x"])["path"] == path
     assert scratch_command.item("ANOMALY C:\\x", [path]) is None
 
@@ -126,7 +129,7 @@ def test_list_names_every_scratch_or_the_tasks_alone(root: Path, atc_tmp: Path,
     assert line.split() == ["ATC-0001-aaaaaaa", "tree", "0m", TASK]
     assert run(root, atc_tmp, "list", TASK, "--json") == 0
     [row] = json.loads(capsys.readouterr().out)["scratches"]
-    assert (row["task"], row["size"]) == (TASK, 1) and set(row) == set(scratch.Row._fields) | {"size"}
+    assert (row["task_id"], row["size"]) == (TASK, 1) and Path(row["path"]).name == "ATC-0001-aaaaaaa"
     assert run(root, atc_tmp, "list", "--json") == 0
     assert len(json.loads(capsys.readouterr().out)["scratches"]) == 2
 

@@ -16,6 +16,7 @@ import git_history
 import git_integrate as gi
 import git_preflight as gp
 import integration_target
+import json_fields
 import push
 import task_records
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
@@ -119,9 +120,9 @@ def test_a_records_only_binding_then_an_ff_integrates_the_task(tasks_repo: Path,
     binding = on_branch(repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "work")})
     status, data, err = run_json(repo, capsys, binding)
     assert status == 0, err
-    assert (data["verdict"], data["records_only"], data["tasks"]) == ("FF", True, ["DEMO-0001"])
+    assert (data["verdict"], data["records_only"], data["task_ids"]) == ("FF", True, ["DEMO-0001"])
     assert data["authority"] == AUTHORITY
-    assert (data["evidence"], data["evidence_reason"]) == (None, "RECORDS_ONLY")
+    assert (data["evidence_record"], data["evidence_reason"]) == (None, "RECORDS_ONLY")
     assert [(line["task"], line["records_only"], line["main_before"], line["authority"]) for line in lines(repo)] == [
         ("DEMO-0001", True, before, AUTHORITY),
     ]
@@ -423,6 +424,8 @@ def test_a_recovery_under_the_owner_run_is_recovered(
     recover(tasks_repo, monkeypatch, capsys, tip)
     status, data, err = run_json(tasks_repo, capsys, tip)
     assert (status, data["verdict"], data["authority"]) == (0, "RECOVERED", AUTHORITY), err
+    json_fields.held("integrate, integrated or RECOVERED", data)
+    assert (data["check"], data["task_ids"], data["reviewed_sha"]) == (False, ["DEMO-0001"], None)
     assert len(lines(tasks_repo)) == 1
 
 
@@ -437,7 +440,7 @@ def test_the_push_listing_names_every_task_of_a_binding(tasks_repo: Path, capsys
     })
     assert run_json(tasks_repo, capsys, tip)[0] == 0
     listing = gp.push_listing(tasks_repo)
-    assert [(c["task"], c["tasks"], c["authority"]["kind"]) for c in listing["commits"]] == [
+    assert [(c["task_id"], c["task_ids"], c["authority"]["kind"]) for c in listing["commits"]] == [
         (None, ["DEMO-0001", "DEMO-0002"], "owner_words"),
     ]
     assert gp.render_push(listing)[1] == f'  integration {tip[:12]} task="DEMO-0001,DEMO-0002" authority=owner_words'
@@ -461,7 +464,7 @@ def test_the_push_listing_reads_lines_written_before_task_and_authority(
                       "integrated_at": "2026-11-01T00:00:00+00:00"}) + "\n",
         encoding="utf-8")
     listing = gp.push_listing(tasks_repo)
-    assert [(c["sha"], c["task"], c["authority"], c["authority_reference"] is not None) for c in listing["commits"]] == [
+    assert [(c["commit"], c["task_id"], c["authority"], c["authority_reference"] is not None) for c in listing["commits"]] == [
         (reviewed, "docs/PLAN.md §2 step 1", {"kind": "unclassified"}, True),
         (synced, revision, {"kind": "sync"}, True),
     ]
@@ -483,7 +486,7 @@ def test_a_legacy_line_without_a_task_shows_none_as_a_dash(tasks_repo: Path, cap
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"candidate_sha": tip, "reviewed": tip, "main_before": base}) + "\n", encoding="utf-8")
     listing = gp.push_listing(tasks_repo)
-    assert [(c["task"], c["tasks"]) for c in listing["commits"]] == [(None, [])]
+    assert [(c["task_id"], c["task_ids"]) for c in listing["commits"]] == [(None, [])]
     rendered = gp.render_push(listing)
     assert rendered[1] == f"  integration {tip[:12]} task=- authority=unclassified"
     assert "None" not in "\n".join(rendered)

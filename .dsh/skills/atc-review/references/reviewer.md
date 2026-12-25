@@ -178,7 +178,7 @@ and `atc integrate <task>` takes the reviewed SHA from the newest PASS file.
   Before writing it, run `atc integrate <task> --sha <SHA> --check --json`
   (governance `GIT_WORKFLOW.md` § Integrate). The PASS carries the instruction only when the result has no
   `refusal` and its `preflight.verdict` is `FF` or `NO_FF`; quote that verdict
-  with `preflight.reason` and every entry of `resolved.warnings` in the
+  with `preflight.reason` and every entry of `warnings` in the
   verified line. A `refusal`, such as a missing `## Integration verification`
   section, leaves the PASS without an instruction: give the holder its
   `reason`, `detail` and `hint`. A `refusal` whose `hint` names a rebase (`REBASE_REQUIRED`, or `OVERLAP` or
@@ -186,7 +186,7 @@ and `atc integrate <task>` takes the reviewed SHA from the newest PASS file.
   refusal quoted. In a repository without managed worktrees, a
   `CHECKOUT_NOT_ON_MAIN` refusal naming the topic branch is the expected check
   result: the PASS still carries the instruction, the verified line quotes
-  that refusal and every entry of `resolved.warnings`, and the writer's run
+  that refusal and every entry of `warnings`, and the writer's run
   after `switch main` assesses a dirty checkout and `FF` or `NO_FF`.
 
   When `main` has moved, the topic follows governance `GIT_WORKFLOW.md`

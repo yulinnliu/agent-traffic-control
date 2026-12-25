@@ -81,6 +81,11 @@ class Binding:
     authority: dict
     records_only: bool = False
 
+    def keys(self) -> dict:
+        """The binding as every `--json` result of an integration names it."""
+        return {"task_id": self.tasks[0] if len(self.tasks) == 1 else None, "task_ids": self.tasks,
+                "authority": self.authority, "records_only": self.records_only}
+
 
 def local_branches(repo: Path, main: str, *selector: str) -> list[str]:
     names = git(repo, "for-each-ref", "--format=%(refname:short)", *selector, "refs/heads/").stdout.split()
@@ -118,6 +123,18 @@ class Target:
     fetched: str = "none"
     project: str = ""
     verifier: dict | None = None
+
+    def request(self) -> dict:
+        """What the run integrates, as the top fields of `--json` (shared/conformance/CLI.md § JSON fields)."""
+        return {"project": self.project, **self.binding.keys(), "reviewed_sha": self.reviewed,
+                "warnings": list(self.warnings)}
+
+    def resolved(self) -> dict:
+        """How the request was resolved, as the `resolved` field of `--json`."""
+        return {"repo": str(self.repo), "main": self.main, "main_tip": self.main_tip, "branch": self.branch,
+                "branch_source": self.branch_source, "verify_argv": self.verify_argv, "argv_source": self.argv_source,
+                "timeout": self.timeout, "timeout_source": self.timeout_source,
+                "carried_over_from": self.carried_from, "fetched": self.fetched, "verifier": self.verifier}
 
     def line(self) -> str:
         carried = f" carried_from={self.carried_from}" if self.carried_from else ""

@@ -207,7 +207,7 @@ class Built:
             evidence_reason=self.evidence_reason,
         )
         if self.reused is not None:
-            result["verification_reused"] = self.reused["path"]
+            result["candidate_record"] = self.reused["path"]
         if self.warning:
             result["verification_warning"] = self.warning
         if self.log:

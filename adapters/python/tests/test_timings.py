@@ -112,9 +112,9 @@ def test_the_report_groups_by_project_and_versions_and_skips_a_record_without_a_
         record(task="ZZ-0001", time="2026-11-16T00:00:00Z"),
     ]
     unnamed, root = timings_report.summarize(records)
-    assert (unnamed["project"], unnamed["atc"], unnamed["testkit"], unnamed["runs"], unnamed["tests"]) == (
+    assert (unnamed["project"], unnamed["atc_version"], unnamed["testkit_version"], unnamed["runs"], unnamed["tests"]) == (
         "-", "-", "-", 1, 0)
-    assert root["project"] == "root" and (root["atc"], root["testkit"]) == ("0.9.0", "0.16.0")
+    assert root["project"] == "root" and (root["atc_version"], root["testkit_version"]) == ("0.9.0", "0.16.0")
     assert (root["runs"], root["tests"], root["test_seconds"]) == (3, 30, 50.0)
     assert root["seconds_per_test"] == round(40.0 / 30, 3)
     assert (root["full_runs"], root["full_seconds"], root["reuse"], root["reused_runs"]) == (1, 40.0, 0.5, 1)

@@ -55,8 +55,8 @@ Owner with what was observed:
   stands for the reported one. After a
   rebase whose review carries over, the verdict and the command still name
   the reviewed SHA and the writer reports the rebased tip: the check's
-  `carried_over` names the reviewed SHA as `carried_over_from` and the
-  reported tip as `rebased`, and the line's `reviewed` is the rebased tip and
+  `carried_over` names the reviewed SHA as `carried_over_from`, its
+  `reviewed_sha` is the reported tip, and the line's `reviewed` is the rebased tip and
   its `carried_over_from` the reviewed SHA. Any other difference stops the
   task.
 - **Incomplete verdict.** A verdict without its verdict token, its verified

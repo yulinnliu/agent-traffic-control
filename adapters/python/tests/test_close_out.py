@@ -10,6 +10,7 @@ import pytest
 
 import close_out
 import git_preflight
+import json_fields
 import managed_worktree as hw
 import task_command
 from atc_testkit import scratch, testrun
@@ -48,8 +49,8 @@ def close(ws: Workspace, environ: dict[str, str], capsys: pytest.CaptureFixture[
 
 
 def outcomes(payload: dict) -> dict[str, tuple[str, str | None]]:
-    """Each item's path mapped to (outcome, why)."""
-    return {item["path"]: (item["outcome"], item["why"]) for item in payload["items"]}
+    """Each item's path mapped to (verdict, detail)."""
+    return {item["path"]: (item["verdict"], item["detail"]) for item in payload["items"]}
 
 
 def test_an_integrated_task_loses_its_worktree_scratches_and_reports(done, atc_tmp: Path,
@@ -58,7 +59,9 @@ def test_an_integrated_task_loses_its_worktree_scratches_and_reports(done, atc_t
     code, payload, err = close(ws, environ, capsys, ws.root)
     assert code == 0, (payload, err)
     reports = Path(environ["HOME"]) / ".atc" / "reports"
-    assert (payload["verdict"], payload["counts"]["deleted"]) == ("CLOSED", 4)
+    json_fields.held("task close", payload)
+    json_fields.held("task close, without --check", payload)
+    assert (payload["verdict"], payload["task_id"], payload["counts"]["deleted"]) == ("CLOSED", TASK, 4)
     found = outcomes(payload)
     assert found[str(topic)][0] == "DELETED" and not topic.exists()
     assert found[str(atc_tmp / "mine")][0] == "DELETED" and (atc_tmp / "theirs").is_dir()
@@ -75,6 +78,7 @@ def test_check_lists_what_the_run_would_do_and_deletes_nothing(done, atc_tmp: Pa
     before = ledger.read_bytes()
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     assert code == 0, (payload, err)
+    json_fields.held("task close", payload)
     assert (payload["verdict"], payload["check"], payload["left"]) == ("CHECK", True, None)
     found = outcomes(payload)
     assert found[str(topic)][0] == "DELETE"
@@ -739,7 +743,7 @@ def test_check_lists_unregistered_entries_named_for_the_task_for_consent_and_kee
     for name in (f"{TASK}-file (1).txt", f"{TASK}1.txt"):
         (atc_tmp / name).write_text("x", encoding="utf-8")
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
-    consent = sorted(item["path"] for item in payload["items"] if item["outcome"] == "CONSENT")
+    consent = sorted(item["path"] for item in payload["items"] if item["verdict"] == "CONSENT")
     assert code == 0, (payload, err)
     assert consent == sorted(str(atc_tmp / name) for name in (
         TASK, f"{TASK.lower()}-review", "demo0001-probe", "DEMO_0001", f"{TASK}-1abc",
@@ -778,6 +782,6 @@ def test_a_report_the_close_does_not_delete_needs_consent_and_stays(done, capsys
     for argv in (["--check"], []):
         code, payload, err = close(ws, environ, capsys, ws.root, *argv)
         assert code == 0, (payload, err)
-        assert [item["path"] for item in payload["items"] if item["outcome"] == "CONSENT"] == [str(other)]
+        assert [item["path"] for item in payload["items"] if item["verdict"] == "CONSENT"] == [str(other)]
     assert other.is_file() and not (reports / f"{TASK}-abc.md").exists()
     assert payload["left"]["unregistered"] == [str(other)] and payload["left"]["reports"] == []

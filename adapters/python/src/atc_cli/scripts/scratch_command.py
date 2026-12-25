@@ -55,7 +55,7 @@ def item(line: str, known: list[str]) -> dict | None:
     path = max((path for path in known if rest == path or rest.startswith(f"{path} (")), key=len,
                default=rest.partition(" (")[0])
     why = rest[len(path):].strip()
-    return {"outcome": outcome, "path": path, "why": why[1:-1] if why else None}
+    return {"verdict": outcome, "path": path, "detail": why[1:-1] if why else None}
 
 
 def clean(task_id: str, environ: dict[str, str], as_json: bool = False) -> int:
@@ -71,20 +71,20 @@ def clean(task_id: str, environ: dict[str, str], as_json: bool = False) -> int:
             items.append(found)
     if names:
         scratch.clean(names, with_runs=True, say=say, environ=environ)
-    refused = [one for one in items if one["outcome"] == "REFUSED"]
-    deleted = sum(one["outcome"] == "DELETED" for one in items)
+    refused = [one for one in items if one["verdict"] == "REFUSED"]
+    deleted = sum(one["verdict"] == "DELETED" for one in items)
     if not as_json:
         print(f"{'REFUSED' if refused else 'CLEAN'} {task_id}: "
               + (f"{deleted} scratches deleted" if names else "no scratch"))
         for one in refused:
-            print(f"  REFUSED {one['path']}" + (f" ({one['why']})" if one["why"] else ""))
+            print(f"  REFUSED {one['path']}" + (f" ({one['detail']})" if one["detail"] else ""))
     if refused:
         return cli_conventions.refuse(
             Refusal("SCRATCH_REFUSED", f"{len(refused)} refused", "each REFUSED line names the scratch and why",
                     cli_conventions.PARTIAL if deleted else cli_conventions.STOP),
-            as_json, task=task_id, items=items)
+            as_json, task_id=task_id, items=items)
     if as_json:
-        print(json.dumps({"verdict": "CLEAN", "task": task_id, "items": items}, indent=2))
+        print(json.dumps({"verdict": "CLEAN", "task_id": task_id, "items": items}, indent=2))
     return cli_conventions.OK
 
 

@@ -1179,8 +1179,8 @@ def found_leftovers(**lists: list) -> dict[str, list]:
 @pytest.mark.unit
 def test_leftovers_are_one_warning_per_list_with_three_names() -> None:
     assert doctor.leftover_checks(found_leftovers()) == [doctor.Check("leftovers", "READY", "none")]
-    home = [{"path": os.path.join("h", name), "why": "outside the layout"} for name in "abcd"]
-    stray = [{"path": os.path.join("w", "squash116"), "why": "a worktree of demo outside the managed places"}]
+    home = [{"path": os.path.join("h", name), "detail": "outside the layout"} for name in "abcd"]
+    stray = [{"path": os.path.join("w", "squash116"), "detail": "a worktree of demo outside the managed places"}]
     checks = doctor.leftover_checks(found_leftovers(home=home, worktrees=stray, errors=["tmp: denied"]))
     assert [(check.name, check.status) for check in checks] == [
         ("leftovers in ~/.atc", "WARN"), ("leftover worktrees", "WARN"), ("leftovers", "WARN")]
@@ -1194,7 +1194,7 @@ def test_doctor_reports_leftovers_and_they_leave_its_exit_code_alone(
         tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]) -> None:
     root, _project = make_workspace(tmp_path, tmp_path_factory)
-    found = found_leftovers(tmp=[{"path": os.path.join("t", "0cb"), "why": "not registered, older than seven days"}])
+    found = found_leftovers(tmp=[{"path": os.path.join("t", "0cb"), "detail": "not registered, older than seven days"}])
     monkeypatch.setattr(leftovers, "collect", lambda _root, _environ: found)
     line = {check.name: check for check in doctor.diagnose(root, {})}["leftovers in <tmp>"]
     assert line.status == "WARN" and "(0cb)" in line.detail

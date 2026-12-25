@@ -12,7 +12,7 @@ import os
 import re
 import sys
 from contextlib import contextmanager, nullcontext, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,15 +61,6 @@ def _record_integration(repo: Path, records: list[dict]) -> tuple[Path, dict | N
         with path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
     return path, backfill
-
-
-def _binding_keys(binding: Binding) -> dict:
-    return {
-        "task": binding.tasks[0] if len(binding.tasks) == 1 else None,
-        "tasks": binding.tasks,
-        "authority": binding.authority,
-        "records_only": binding.records_only,
-    }
 
 
 def _ledger_lines(t: Target, candidate_sha: str, main_before: str, reuse: dict | None) -> list[dict]:
@@ -183,7 +174,7 @@ def settle(repo: Path, main: str, task: str, reviewed: str, *, check: bool = Fal
         consistent = head == main_tip and not status
         for ref, sha, lines in _retained(repo):
             if not lines or main_tip is None or not is_ancestor(repo, sha, main_tip):
-                settled.notes.setdefault("stale_candidate_refs", []).append({"ref": ref, "sha": sha})
+                settled.notes.setdefault("stale_candidate_refs", []).append({"candidate_ref": ref, "candidate_sha": sha})
                 continue
             binding = Binding([line["task"] for line in lines], lines[0]["authority"], lines[0]["records_only"])
             written: dict = {}
@@ -196,8 +187,8 @@ def settle(repo: Path, main: str, task: str, reviewed: str, *, check: bool = Fal
                 continue
             settled.notes.setdefault("recovered_candidates", []).append({
                 "candidate_sha": sha,
-                "candidate_refs": [ref],
-                "tasks": binding.tasks,
+                "candidate_ref": ref,
+                "task_ids": binding.tasks,
                 "ledger_backfill": written.get("ledger_backfill"),
                 "disposition": (
                     "main_retains_commit_ref_retained_checkout_inconsistent" if not consistent
@@ -213,20 +204,20 @@ def _recovered(binding: Binding, main_tip: str, candidate_sha: str, ref: str | N
     """The exit code, result and tasks of the request's own interrupted integration."""
     result = {
         "command": "integrate",
-        **_binding_keys(binding),
+        **binding.keys(),
         "verdict": "RECOVERED",
         "reason": "CANDIDATE_ALREADY_ON_MAIN",
         "main_before": main_tip,
         "main_after": main_tip,
-        "reviewed": None,
-        "source_before": None,
+        "reviewed_sha": None,
+        "topic_tip": None,
         "candidate_sha": candidate_sha,
         "first_parent": None,
         "second_parent": None,
         "message": None,
         "verification": "PASS",
         "verification_seconds": None,
-        "evidence": None,
+        "evidence_record": None,
         "evidence_reason": "RECOVERED",
         "candidate_ref": ref,
         "recovery_status": "CONSISTENT",
@@ -306,7 +297,7 @@ def carry_over(repo: Path, main: str, approved: str, rebased: str, main_tip: str
     if git_ok(repo, "rev-parse", f"{replay}^{{tree}}") != git_ok(repo, "rev-parse", f"{rebased}^{{tree}}"):
         raise refuse(f"the clean replay of {old_base}..{approved} onto {main_tip} differs from the rebased tree")
     between = git(repo, "log", "--reverse", "--format=%H %s", f"{old_base}..{main_tip}").stdout.splitlines()
-    return {"carried_over_from": approved, "rebased": rebased, "commits": len(old), "main_between": between}
+    return {"carried_over_from": approved, "commit_count": len(old), "main_between": between}
 
 
 @dataclass
@@ -320,20 +311,20 @@ def _new_result(t: Target, report: gp.Report) -> dict:
     """The result of a run whose preflight gave ``report``, before anything is built."""
     return {
         "command": "integrate",
-        **_binding_keys(t.binding),
+        **t.binding.keys(),
         "verdict": report.verdict,
         "reason": report.reason,
         "main_before": report.evidence["main_tip"],
         "main_after": report.evidence["main_tip"],
-        "reviewed": t.reviewed,
-        "source_before": report.evidence["topic_tip"],
+        "reviewed_sha": t.reviewed,
+        "topic_tip": report.evidence["topic_tip"],
         "candidate_sha": None,
         "first_parent": None,
         "second_parent": None,
         "message": None,
         "verification": "NOT_RUN",
         "verification_seconds": None,
-        "evidence": None,
+        "evidence_record": None,
         "evidence_reason": None,
         "candidate_ref": None,
     }
@@ -390,7 +381,7 @@ def _record_run(t: Target, built: Built, main_before: str, reuse: dict | None, r
     repo, main, reviewed = t.repo, t.main, t.reviewed
     if built.report is not None:
         try:
-            result["evidence"] = str(write_evidence(repo, {
+            result["evidence_record"] = str(write_evidence(repo, {
                 "schema": EVIDENCE_SCHEMA,
                 "candidate_sha": built.candidate_sha,
                 "tree": git_ok(repo, "rev-parse", f"{built.candidate_sha}^{{tree}}"),
@@ -575,7 +566,7 @@ def _print_stop_report(report: gp.Report, payload: dict, as_json: bool) -> None:
     if report.next:
         print(f"hint: {report.next}", file=sys.stderr)
     if as_json:
-        print(json.dumps({**payload, "preflight": asdict(report), "refusal": _report_refusal(report)}, indent=2))
+        print(json.dumps({**payload, "preflight": report.as_dict(), "refusal": _report_refusal(report)}, indent=2))
 
 
 def _print_refusal(refusal: Refused, payload: dict, as_json: bool) -> None:
@@ -604,12 +595,11 @@ def diff_check_warning(repo: Path, main: str, reviewed: str) -> str | None:
 
 
 def check(t: Target, as_json: bool) -> int:
-    payload = {"command": "integrate", "check": True, "resolved": {**asdict(t), "repo": str(t.repo)}}
     gp.memo_invalidate()  # the run reads the refs anew, not as `resolve` read them
     if warning := diff_check_warning(t.repo, t.main, t.reviewed):
         t.warnings.append(warning)
-        payload["resolved"]["warnings"] = list(t.warnings)
         print(f"WARNING {warning}", file=sys.stderr)
+    payload = {"command": "integrate", "check": True, **t.request(), "resolved": t.resolved()}
     report = merge_preflight(t.repo, t.branch, t.reviewed, t.main)
     if report.verdict == "STOP":
         _print_stop_report(report, payload, as_json)
@@ -619,14 +609,14 @@ def check(t: Target, as_json: bool) -> int:
         try:
             carried = carry_over(t.repo, t.main, t.carried_from, t.reviewed, report.evidence["main_tip"])
         except Refused as refusal:
-            _print_refusal(refusal, {**payload, "preflight": asdict(report)}, as_json)
+            _print_refusal(refusal, {**payload, "preflight": report.as_dict()}, as_json)
             return refusal.code
     if t.binding.records_only and (refusal := check_records_tree(t, report.verdict, report.evidence["main_tip"])):
-        _print_refusal(refusal, {**payload, "preflight": asdict(report)}, as_json)
+        _print_refusal(refusal, {**payload, "preflight": report.as_dict()}, as_json)
         return refusal.code
     reuse = check_reuse(t, report.verdict, report.evidence["main_tip"])
     if as_json:
-        print(json.dumps({**payload, "preflight": asdict(report), **({"carried_over": carried} if carried else {}),
+        print(json.dumps({**payload, "preflight": report.as_dict(), **({"carried_over": carried} if carried else {}),
                           "verification_reuse": reuse, "hint": None}, indent=2))
     else:
         print(render_check(report.verdict, report.reason, t, report.evidence["topic_tip"], carried, reuse))
@@ -693,7 +683,7 @@ def _print_settled(notes: dict, as_json: bool) -> None:
     for entry in [] if as_json else notes.get("recovered_candidates", []):
         ledger = "PRESENT" if entry["ledger_backfill"] is None else "WRITTEN"
         print(f"NOTE recovery ref for candidate {entry['candidate_sha']}: {entry['disposition']}"
-              f" ({', '.join(entry['candidate_refs'])}); ledger line {ledger} for {', '.join(entry['tasks'])}",
+              f" ({entry['candidate_ref']}); ledger line {ledger} for {', '.join(entry['task_ids'])}",
               file=sys.stderr)
         _print_backfill(entry)
 
@@ -702,7 +692,7 @@ def _print_recovered(code: int, result: dict, binding: Binding, payload: dict, p
                      args: argparse.Namespace) -> int:
     """The output of a request whose own interrupted integration `settle` found."""
     refusal = result.pop("refusal", None)
-    result = {**payload, **result, **({"check": True} if args.check else {}), "project": project, "warnings": []}
+    result = {**payload, **result, "project": project, "warnings": []}
     if not args.json:
         _print_backfill(result)
     if refusal is not None:
@@ -718,7 +708,7 @@ def _print_recovered(code: int, result: dict, binding: Binding, payload: dict, p
 
 
 def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
-    payload = {"command": "integrate"}
+    payload = {"command": "integrate", "check": args.check}
     try:
         locations.enter()
         steps = None if args.check else cli_conventions.Steps("")
@@ -737,7 +727,7 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
         if args.check:
             return check(target, args.json)
         code, result = integrate(target, steps)
-        result.update(settled.notes)
+        result = {**payload, **result}
     except locations.Refusal as refusal:
         return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code),
                                       args.json, **payload)
@@ -771,7 +761,7 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
 def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None) -> int:
     """`atc test ID --candidate`: preflight as `--check` does, then `build_and_verify` with no slot; ``steps`` reports
     each step on stderr."""
-    payload = {"command": "test", "resolved": {**asdict(t), "repo": str(t.repo)}}
+    payload = {"command": "test", **t.request(), "resolved": t.resolved()}
     gp.memo_invalidate()  # the run reads the refs anew, not as `resolve` read them
     if steps is not None:
         steps.begin()
@@ -780,7 +770,7 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
     if report.verdict == "STOP":
         _print_stop_report(report, payload, as_json)
         return STOP_BEFORE_CANDIDATE
-    payload["preflight"] = asdict(report)
+    payload["preflight"] = report.as_dict()
     main_before = report.evidence["main_tip"]
     if main_before != t.main_tip:
         _print_refusal(stop(
@@ -816,8 +806,7 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
     if built.cleanup_warning:
         print(f"WARNING {built.cleanup_warning}", file=sys.stderr)
     if as_json:
-        print(json.dumps({**payload, **result, "verdict": "PASS", "exit_code": 0, "hint": None,
-                          "merge": report.verdict, "log": log,
+        print(json.dumps({**payload, **result, "verdict": "PASS", "exit_code": 0, "hint": None, "log": log,
                           "candidate_cleanup_warning": built.cleanup_warning}, indent=2))
         return 0
     if built.warning:

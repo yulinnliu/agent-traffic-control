@@ -267,8 +267,8 @@ def _add_from(root: Path, name: str, project: Path, skills: list[str], target, t
         (root / entry[key]).mkdir(parents=True, exist_ok=True)
     print(f"ADDED {name} projects/{name}")
     return {"verdict": "ADDED", "project": name,
-            **{field: str((root / entry[key]).resolve())
-               for field, key in (("path", "repo"), ("worktrees", "worktrees"), ("state", "state"))}}
+            **{key: str((root / entry[key]).resolve())
+               for key in ("repo", "worktrees", "state")}}
 
 
 def _block_end(lines: list[str], start: int) -> int:

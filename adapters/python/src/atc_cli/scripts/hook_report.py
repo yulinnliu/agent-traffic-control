@@ -73,7 +73,8 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
     record = hook_state._read_or_none(paths["cache"])
     cached = isinstance(record, dict) and record.get("key") == result.get("key")
     if "failure" in result:
-        found["table"] = {"composes": False, **result["failure"]}
+        failure = dict(result["failure"])
+        found["table"] = {"composes": False, "reason": failure.pop("token"), **failure}
     else:
         found["table"] = {"composes": True, "rules": len(result["table"]["commands"]) + len(result["table"]["filesystem"]),
                           "inputs": result.get("inputs"), "cached": bool(cached and record.get("table"))}
@@ -91,7 +92,7 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
     if found["baseline"]["status"] != "READY":
         return cli_conventions.Refusal(found["baseline"]["status"], found["baseline"]["detail"], RESET_HINT)
     if not found["table"]["composes"]:
-        return cli_conventions.Refusal(found["table"]["token"], found["table"]["detail"],
+        return cli_conventions.Refusal(found["table"]["reason"], found["table"]["detail"],
                                        "fix the input it names; every session is blocked until then")
     return None
 

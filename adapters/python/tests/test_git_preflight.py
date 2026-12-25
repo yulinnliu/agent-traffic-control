@@ -71,7 +71,7 @@ def test_fast_forward_when_main_is_merge_base(repo: Path) -> None:
     report = gp.merge_preflight(repo, "topic", tip)
     assert (report.verdict, report.reason) == ("FF", "FAST_FORWARD")
     assert report.evidence["topic_tip"] == tip
-    assert report.evidence["main_advanced_by"] == 0
+    assert report.evidence["behind_main"] == 0
     assert report.evidence["reviewed_state"] == "tip"
 
 
@@ -81,7 +81,7 @@ def test_no_ff_when_main_advanced_on_other_files(repo: Path) -> None:
     commit(repo, "c.txt", "c\n")
     report = gp.merge_preflight(repo, "topic", tip[:12])
     assert (report.verdict, report.reason) == ("NO_FF", "COMPATIBLE")
-    assert report.evidence["main_advanced_by"] == 1
+    assert report.evidence["behind_main"] == 1
     assert report.evidence["reviewed_sha"] == tip
     assert report.evidence["overlap_files"] == []
 

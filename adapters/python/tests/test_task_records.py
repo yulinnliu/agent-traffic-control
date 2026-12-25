@@ -13,6 +13,7 @@ import pytest
 import yaml
 
 import git_history
+import json_fields
 import task_command
 import task_records
 import task_section
@@ -147,6 +148,25 @@ def bound(ws: Workspace, capsys: pytest.CaptureFixture[str], files: dict[str, st
     if status:
         return status, err
     return status, yaml.safe_load((created(ws) / TASKS_DIR / "DEMO-0001.yaml").read_text(encoding="utf-8"))["governance_revision"]
+
+
+def test_create_update_and_resume_print_their_fields(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    def printed(*argv: str) -> dict:
+        status, out, err = ws.cli(capsys, *argv, "--json", cwd=ws.repo)
+        assert status == 0, err
+        return json.loads(out)
+    made = printed("create", "widget", "--scope", "s")
+    json_fields.held("task create", made)
+    changed = printed("update", "DEMO-0001", "--decision", "Owner: yes")
+    json_fields.held("task update", changed)
+    resumed = printed("resume", "DEMO-0001")
+    json_fields.held("task resume", resumed)
+    assert [one["task_id"] for one in (made, changed, resumed)] == ["DEMO-0001"] * 3
+    assert changed["changed"] and resumed["behind_main"] == 0
+    for one in (made, resumed):
+        assert Path(one["worktree"]).is_absolute() and Path(one["worktree"]).samefile(created(ws))
+    status, out, _ = ws.cli(capsys, "resume", "DEMO-0001", cwd=ws.repo)
+    assert (status, out) == (0, f"RESUMED DEMO-0001 worktrees/{PROJECT}/claude+DEMO-0001 (behind main 0)\n")
 
 
 def test_create_binds_the_lock(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
@@ -579,7 +599,9 @@ def test_list_shows_the_files_two_open_tasks_both_change(ws: Workspace, capsys: 
     overlaps_lines = [line for line in out.splitlines() if line.startswith("OVERLAP ")]
     assert "OVERLAP DEMO-0001 DEMO-0002: 7 files: src/0.py, src/1.py, src/2.py, src/3.py, src/4.py (+2)" in overlaps_lines
     status, out, _ = ws.cli(capsys, "list", "--project", PROJECT, "--json", cwd=ws.root)
-    assert {"project": PROJECT, "tasks": ["DEMO-0001", "DEMO-0002"], "files": sorted(shared)} in json.loads(out)["overlaps"]
+    result = json.loads(out)
+    json_fields.held("task list", result)
+    assert {"project": PROJECT, "task_ids": ["DEMO-0001", "DEMO-0002"], "files": sorted(shared)} in result["overlaps"]
 
 
 # Closed records leave the tree (docs/TASKS.md § Closed records)
