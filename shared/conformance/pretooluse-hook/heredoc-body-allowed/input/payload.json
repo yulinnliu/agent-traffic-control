@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cat <<EOF\ngit push origin main\nEOF"
+  },
+  "cwd": "C:\\ws\\repo"
+}

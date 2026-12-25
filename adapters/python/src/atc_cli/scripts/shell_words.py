@@ -63,8 +63,14 @@ def cd_reason(tool: str, target: str) -> str:
     )
 
 
-# A heredoc and its delimiter. A digit first or `))` after it is the shift of an arithmetic expression.
-HEREDOC = re.compile(r"""<<-?[ \t]*(?!\d)((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;&|<>()'"\\])++)(?![ \t]*\)\))""")
+# A heredoc and its delimiter. A digit first is read as a shift, wherever it stands.
+HEREDOC = re.compile(r"""<<-?[ \t]*(?!\d)((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;&|<>()'"\\])++)""")
+# What the search for a closing bracket steps over whole: an escape, a quoted string.
+BRACKETS = {opening: re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*+"|[%s%s]""" % (re.escape(opening), re.escape(closing)), re.DOTALL)
+            for opening, closing in ("()", "[]", "{}")}
+SUBSCRIPTED = re.compile(r"[A-Za-z_]\w*")
+# The words an assignment may follow in its command: another assignment and what stands before a command.
+BEFORE_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[.*\])?\+?=.*|then|do|else|elif|if|while|until|!|\{|time|coproc", re.DOTALL)
 # Bash redirection operators, each with its mark, and the file descriptor that may stand before one.
 REDIRECTION = re.compile(r"&>>?|<<<|<<-?|<>|<&|>>|>\||>&|[<>]")
 REDIRECTION_MARKS = {"&>": "&" + REDIR, "&>>": "&" + REDIR * 2, ">": REDIR, ">>": REDIR * 2, ">|": REDIR + "|",
@@ -74,7 +80,14 @@ DESCRIPTOR = re.compile(r"\d*|\{[A-Za-z_]\w*\}")
 PWSH_STREAM = re.compile(r"[1-6*]?")
 ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)(\+?)=")
 VARIABLE = re.compile(r"\0(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
-PWSH_ASSIGNMENT = re.compile(r"(?:\[[^\]\s]+\])*\0([A-Za-z_]\w*) ?([^\s\w]?)= ?")
+# What a PowerShell assignment writes: `$name` with its types, members and indexes, or a static property; then the
+# operator. The lexer splits `${name} = ...` at its braces, so that one starts with the operator.
+PWSH_MEMBERS = (r"(?:\.\x01(?>[^=\x01]*?(?=\.\x01|\[|\x04| ?(?:\?\?|[-+*/%])?=))|\.[^\s=.\[\x01\x04]+"
+                r"|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*")
+PWSH_ASSIGNED = rf"(?:\[[^\0]*\] ?)?\0([\w:?^]+)({PWSH_MEMBERS})"
+PWSH_ASSIGNMENT = re.compile(rf"(?:{PWSH_ASSIGNED}(?: ?\x04 ?{PWSH_ASSIGNED})*|(?:\[[^\0]*\]::\w+|\x02\d+\x02){PWSH_MEMBERS})?"
+                             r" ?(?P<operator>\?\?|[-+*/%])?= ?")
+PWSH_ASSIGNED_NAME = re.compile(PWSH_ASSIGNED)
 
 
 def operands(words: list[str]) -> list[str]:
@@ -88,6 +101,25 @@ def operands(words: list[str]) -> list[str]:
         else:
             kept.append(word)
     return kept
+
+
+def closing(text: str, start: int, known: dict[int, int]) -> int:
+    """The index of the bracket that closes the one at ``start``, outside quotes; -1 when none does.
+
+    ``known`` keeps the pairs found on the way, so a text of unclosed brackets is read once, not once for each.
+    """
+    if start in known:
+        return known[start]
+    opened: list[int] = []
+    for match in BRACKETS[text[start]].finditer(text, start):
+        if match.group() == text[start]:
+            opened.append(match.start())
+        elif len(match.group()) == 1:
+            known[opened.pop()] = match.start()
+            if not opened:
+                break
+    known.update(dict.fromkeys(opened, -1))
+    return known[start]
 
 
 def bash_commands(text: str) -> list[tuple[int, list[str]]]:
@@ -111,11 +143,17 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
     word: list[str] = []
     in_word = False
     quoted = False  # the open word holds a quoted or escaped character
-    backtick = False
+    dquote = False  # inside double quotes, where `$(...)` and backticks still run commands
+    backticks: list[int] = []  # the depth of `stack` inside each open backtick
     heredocs: list[str] = []
-    # One entry per open `(`: None for a subshell, else the substituting command's words, word and in_word.
+    # One entry per open `(`: None for a subshell, else the substituting command's words, word and dquote.
     stack: list[tuple[list[str], list[str], bool] | None] = []
     scope: list[int] = []
+    # Where a `<` or `>` stops being an operator of an arithmetic expression, at the top level and per entry of `scope`: the
+    # end of the text inside `((...))` and its parentheses, the closing bracket inside `${...}`, `$[...]` or `name[...]=`.
+    shifts = [0]
+    brackets: dict[int, int] = {}
+    parenthesis = -1  # the index of the last `(` that opened a group
     groups = 0
     scopes = 0
     i, n = 0, len(text)
@@ -138,33 +176,68 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             commands.append((tuple(scope), words.copy(), background))
             words.clear()
 
-    def open_scope() -> None:
+    def assignable() -> bool:
+        """Whether the open word stands where Bash reads `name[...]=` as an assignment, its subscript whole."""
+        kept = operands(words)
+        return words[len(words) - len(kept):] == kept and all(map(BEFORE_ASSIGNMENT.fullmatch, kept))
+
+    def open_scope(shifts_until: int = 0) -> None:
         nonlocal scopes
         scopes += 1
         scope.append(scopes)
+        shifts.append(shifts_until)
 
     def open_substitution() -> None:
-        nonlocal in_word, quoted
-        stack.append((words.copy(), word.copy(), in_word))
+        nonlocal in_word, quoted, dquote
+        stack.append((words.copy(), word.copy(), dquote))
         words.clear()
         word.clear()
-        in_word = quoted = False
+        in_word = quoted = dquote = False
         open_scope()
 
     def close_group() -> None:
-        nonlocal in_word, groups
+        nonlocal in_word, dquote, groups
         end_command()
         if scope:
             scope.pop()
+            shifts.pop()
         saved = stack.pop() if stack else None
+        while backticks and backticks[-1] > len(stack):
+            backticks.pop()
         if saved is not None:
-            words[:], word[:] = saved[0], saved[1]
+            words[:], word[:], dquote = saved
             groups += 1
             word.append(placeholder(groups))
             in_word = True
 
     while i < n:
         c = text[i]
+        if c == "`":  # it closes the open backtick, even from inside a quote its command left open
+            if backticks and backticks[-1] == len(stack):
+                close_group()
+            else:
+                open_substitution()
+                backticks.append(len(stack))
+            i += 1
+            continue
+        if text.startswith("$(", i):
+            open_substitution()
+            parenthesis = i + 1
+            i += 2
+            continue
+        if text.startswith("\\\n", i):  # a line continuation is no character at all: it joins what stands around it
+            i += 2
+            continue
+        if dquote:
+            if c == "\\" and i + 1 < n and text[i + 1] in '$`"\\':
+                i += 1
+                word.append(text[i])
+            elif c == '"':
+                dquote = False
+            else:
+                word.append(EXPAND if c == "$" else c)
+            i += 1
+            continue
         if c == "\n":
             end_command()
             i += 1
@@ -185,28 +258,18 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             i = end + 1
             continue
         if c == '"':
-            i += 1
-            while i < n and text[i] != '"':
-                if text[i] == "\\" and i + 1 < n and text[i + 1] in '$`"\\\n':
-                    i += 1
-                    word.append(text[i])
-                elif text[i] == "`":
-                    word.append(EXPAND + "`")
-                else:
-                    word.append(EXPAND if text[i] == "$" else text[i])
-                i += 1
-            in_word = quoted = True
+            in_word = quoted = dquote = True
             i += 1
             continue
         if c == "\\" and i + 1 < n:
             # A backslash before an ordinary character stays literal so a
             # Windows path survives; before a space, quote or operator it escapes.
             nxt = text[i + 1]
-            word.append(nxt if nxt in " \t'\"\\;&|()<>$`\n" else c + nxt)
+            word.append(nxt if nxt in " \t'\"\\;&|()<>$`" else c + nxt)
             in_word = quoted = True
             i += 2
             continue
-        if c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i):
+        if c == "<" and text.startswith("<<", i) and not text.startswith("<<<", i) and i >= shifts[-1]:
             match = HEREDOC.match(text, i)
             if match:
                 if descriptor():
@@ -220,30 +283,29 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             eol = text.find("\n", i)
             i = n if eol < 0 else eol
             continue
-        if c == "`":
-            if backtick:
-                close_group()
-            else:
-                open_substitution()
-            backtick = not backtick
-            i += 1
-            continue
-        if c == "$" and text.startswith("$(", i):
-            open_substitution()
-            i += 2
-            continue
+        if i >= shifts[-1] and (text.startswith(("${", "$["), i) or (
+                c == "[" and not quoted and SUBSCRIPTED.fullmatch("".join(word)) and assignable())):
+            end = closing(text, i + (c == "$"), brackets)
+            if end > 0 and (c == "$" or text.startswith(("=", "+="), end + 1)):
+                shifts[-1] = end
         if c == "(":
+            # `((` is arithmetic when the parenthesis closing its second one is followed by another.
+            arithmetic = i < shifts[-1]
+            if not arithmetic and 0 <= parenthesis == i - 1:
+                end = closing(text, i, brackets)
+                arithmetic = end > 0 and text.startswith(")", end + 1)
             end_command()
             stack.append(None)
-            open_scope()
+            open_scope(n if arithmetic else 0)
+            parenthesis = i
             i += 1
             continue
         if c == ")":
             close_group()
             i += 1
             continue
-        # `<(` is a process substitution; the `&` of `&&>` ends a command.
-        redirection = REDIRECTION.match(text, i) if not text.startswith("<(", i) and (
+        # `<(` is a process substitution; the `&` of `&&>` ends a command; arithmetic compares and shifts with `<` and `>`.
+        redirection = REDIRECTION.match(text, i) if i >= shifts[-1] and not text.startswith("<(", i) and (
             c != "&" or i == 0 or text[i - 1] not in "&|") else None
         if redirection:
             if c == "&" or not descriptor():
@@ -258,7 +320,7 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             end_command(background=lone)
             i += 1
             continue
-        if c in " \t\r":
+        if c in " \t\r" and not i < shifts[-1] < n:  # a space inside `${...}`, `$[...]` or a subscript ends no word
             end_word()
             i += 1
             continue
@@ -467,19 +529,56 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
     return commands
 
 
-def pwsh_assign(variables: dict[str, str], words: list[str]) -> bool:
-    """Handle a `$name = 'literal'` or `"literal"` command; any other assignment forgets the name."""
-    joined = " ".join(words)
-    match = PWSH_ASSIGNMENT.match(joined)
-    if not match:
-        return False
-    name, value = match.group(1).lower(), joined[match.end():]
-    literal = value.startswith(QUOTED) and value.count(QUOTED) == 1 and EXPAND not in value
-    if match.group(2) or not literal or not words[-1].endswith(value):
-        variables.pop(name, None)
-    else:
-        variables[name] = value[1:]
-    return True
+def pwsh_masked(word: str) -> str:
+    """A word with the text of its quoted string blotted out, up to a `]` that ends the word, in the same length: a
+    space, `=` or bracket inside the quotes is then no part of an assignment."""
+    head, mark, tail = word.partition(QUOTED)
+    kept = tail.endswith("]")
+    return head + mark + re.sub(r"[^\x01\x04]", "_", tail[:len(tail) - kept]) + "]" * kept
+
+
+def pwsh_assignment(words: list[str]) -> tuple[list[str], bool, list[str]] | None:
+    """An assignment's variables, whether each takes the value itself, and the value's words; None for any other command.
+
+    `$a = $b = ...` gives both names. A member or an index (`$a.b`, `$a[0]`) names no variable; a compound
+    operator or a list (`$a, $b = ...`) gives no name the value itself. The names of a list in parentheses are in
+    its group.
+    """
+    names: list[str] = []
+    plainly, found = True, False
+    while match := (PWSH_ASSIGNMENT.match(" ".join(map(pwsh_masked, words))) or PWSH_ASSIGNMENT.match(" ".join(words))):
+        found = True
+        assigned = list(PWSH_ASSIGNED_NAME.finditer(match.group()))
+        names += [target.group(1) for target in assigned if not target.group(2)]
+        plainly = plainly and len(assigned) == 1 and match.group("operator") is None
+        start = match.end()
+        while words and start >= len(words[0]):
+            start -= len(words[0]) + 1
+            words = words[1:]
+        if start > 0:
+            words = [words[0][start:], *words[1:]]
+    return (names, plainly, words) if found else None
+
+
+def pwsh_called(words: list[str]) -> list[str]:
+    """The command an assignment takes the output of, `words` itself when it assigns nothing; [] when its value is an
+    expression: a string, a variable, a group or a type."""
+    assignment = pwsh_assignment(words)
+    if assignment is None:
+        return words
+    value = assignment[2]
+    return [] if not value or value[0][:1] in (QUOTED, EXPAND, GROUP, COMMA, "[") else value
+
+
+def pwsh_assign(variables: dict[str, str], words: list[str]) -> None:
+    """Record each `$name = 'literal'` or `"literal"`; any other assignment forgets the name."""
+    names, plainly, value = pwsh_assignment(words) or ([], False, [])
+    literal = len(value) == 1 and value[0].startswith(QUOTED) and value[0].count(QUOTED) == 1 and EXPAND not in value[0]
+    for name in names:
+        if plainly and literal:
+            variables[name.lower()] = value[0][1:]
+        else:
+            variables.pop(name.lower(), None)
 
 
 def pwsh_targets(text: str) -> list[str]:
@@ -488,7 +587,9 @@ def pwsh_targets(text: str) -> list[str]:
     variables: dict[str, str] = {}
     for words in pwsh_commands(text):
         words = operands(words)
-        if not words or pwsh_assign(variables, words):
+        pwsh_assign(variables, words)
+        words = pwsh_called(words)
+        if not words:
             continue
         words = [w.replace(QUOTED, "") for w in words]
         if words[0].lower() not in PWSH_CD:
@@ -579,6 +680,26 @@ def shell_script(words: list[str]) -> tuple[str, str | None] | None:
             return ("pwsh", None) if word == "-" else None
         return "pwsh", None
     return None
+
+
+def eval_script(words: list[str]) -> str:
+    """The Bash code the plain words of an `eval` give: its arguments joined by spaces, without a leading `--`."""
+    return " ".join(words[2:] if words[1:2] == ["--"] else words[1:])
+
+
+def iex_script(words: list[str]) -> str:
+    """The PowerShell code the plain words of an `Invoke-Expression` give: -Command or the first positional; "" for none."""
+    rest = iter(words[1:])
+    for word in rest:
+        name, colon, value = word.partition(":")
+        name = name.lower()
+        if not word.startswith("-"):
+            return word
+        if len(name) > 1 and "-command".startswith(name):
+            return value if colon else next(rest, "")
+        if name in PWSH_VALUE_PARAMS and not colon:
+            next(rest, None)
+    return ""
 
 
 def windows(path: str) -> str:

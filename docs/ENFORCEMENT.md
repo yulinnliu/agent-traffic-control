@@ -198,11 +198,17 @@ Loosening takes the Owner's `atc guard --reset`.
 any depth, with the lexers of `shell_words.py`. Before an argv compares, token
 by token, with a rule's `argv_prefix`:
 
-- leading assignments and `env`, `command`, `exec`, `builtin`, `nohup`,
-  `time`, PowerShell's `&` and `.` are dropped;
+- leading assignments, the wrappers of the write targets (**Paths**: `env`,
+  `sudo`, `timeout` and the rest of that one list) with their options and those options' values, `xargs`
+  with its own, PowerShell's `&` and `.` are dropped;
+- a PowerShell assignment (`$x = <command>`, also to a typed, scoped or
+  `$env:` variable, a list of them, a member, quoted or not, an index or a static
+  property, with any assignment operator) is the command whose output it takes;
 - `uv run [options]`, `uvx`, `python -m <module>` (`atc_cli` reads as
-  `atc`), `cmd /c` and `Start-Process -FilePath ... -ArgumentList ...` resolve
+  `atc`) and `Start-Process -FilePath ... -ArgumentList ...` resolve
   to the command they launch;
+- `cmd [switches] /c` (`/k`, `/r`) resolves to each command of its line, given as
+  words or quoted as one string, split at `&`, `&&`, `|` and `||`;
 - `atc test --private -- <command>` is itself and `<command>`: each is compared,
   the command as if it were the call;
 - redirections are dropped with their targets, wherever they stand: glued to a
@@ -212,9 +218,17 @@ by token, with a rule's `argv_prefix`:
   a file descriptor (`2`, `{fd}`); PowerShell has `>` and `>>`, also behind
   a stream (`2`, `*`), and does not parse a `<` that stands alone;
 - `bash -c`, `sh -c`, `pwsh -Command` and `powershell -Command` strings, and
-  a decoded `-EncodedCommand`, are lexed again, one level deep;
-- a command substitution (`$(...)`, backticks) or PowerShell group (`(...)`,
-  `$(...)`, `@(...)`) is its own command, and the command around it keeps
+  a decoded `-EncodedCommand`, are lexed again, one level deep; the string
+  Bash `eval` or PowerShell `Invoke-Expression`/`iex` runs is too, at any depth;
+- a Bash backslash at a line's end joins the next line to it, also inside
+  double quotes; a PowerShell backtick there continues the command;
+- a Bash heredoc's body is no command. A `<<` inside `((...))`, `$((...))`,
+  `$[...]`, `${...}` or the subscript of an assignment is a shift, not a heredoc,
+  and a `<` or `>` there redirects nothing. A subscript is one only where Bash
+  takes an assignment, before the command's first word: in an argument
+  (`echo a[1 > f]=c`) `<`, `>` and `<<` are the operators they are elsewhere;
+- a command substitution (`$(...)`, backticks), also inside Bash's double
+  quotes, or a PowerShell group (`(...)`, `$(...)`, `@(...)`) is its own command, and the command around it keeps
   its later words; a push refspec that is a substitution reads the
   checked-out branch;
 - `argv[0]` compares by basename, case-folded, without `.exe`;
@@ -227,7 +241,8 @@ and `--branches` always match, and `HEAD` or no refspec reads the branch from
 the directory's `HEAD` file, counting a directory it cannot resolve as on
 a listed branch. A command runs in the background when the call sets
 `run_in_background`, when a lone `&` ends it (not the `&` of `2>&1`), or when PowerShell starts it
-with `Start-Job`, `Start-ThreadJob` or `Start-Process` without `-Wait`.
+with `Start-Job`, `Start-ThreadJob` or `Start-Process` without `-Wait`, in the
+call or in a string it evaluates.
 
 A Codex `Bash` call carries no shell name, so it is read both as Bash and as
 PowerShell, and a write target either reading refuses refuses the call. Codex `apply_patch` targets come from its `*** Add File:`,
@@ -300,6 +315,9 @@ at the end of this section. The write targets of a shell call
   verbs (`rmdir`, `del`, `mkdir`, `copy`, `move`, and both paths of
   `mklink`) after `/c`, `/k`
   or `/r`, with any switches before it; pytest `--basetemp`;
+- the command whose output a PowerShell assignment takes, read as the same
+  command standing alone: what it writes, and the directory, alias or variable
+  it changes;
 - code the call evaluates from a literal string, read again with the call's
   state: Bash `eval`, `bash -c`/`sh -c`, PowerShell `Invoke-Expression`/`iex`,
   `pwsh`/`powershell` `-Command` (and its prefixes and `/` spelling, and the
@@ -356,9 +374,25 @@ Known limits, which the hook allows:
   `patch -o`, `tar -c`, `zip`, `7z -o`, `pip --target`, `npm --prefix`,
   `python -m venv`, `python -c`, `powershell -File`, a script file run by
   path) are not read; neither are `awk -i inplace`, `chmod` and `chown`.
-- The command whose output a PowerShell variable takes (`$x = git push ...`) is
-  not compared with the command rules, and `$x = iex '...'` and
-  `$x = Start-Process ...` are not read for write targets.
+- Not compared with the command rules: a substitution in a heredoc's body or
+  inside PowerShell's double quotes (`"$(git push ...)"`), the later branches of a
+  `case` in a substitution, a command behind `find -exec`, `env -S`,
+  `flock <file> -c` or PowerShell `return`, or as a hashtable's value
+  (`@{a = git push ...}`), and one behind `call`, `start`, `if`, `for`, `@` or `(`
+  in a `cmd` line. The operands `xargs` adds from its input are not known.
+  Nor are compared: a command behind Bash `coproc`, behind an assigned
+  subscript (`a[0]=1 git push ...`), behind a wrapper's long option cut short
+  with its value apart (`timeout --sig KILL 60 ...`), or behind Windows' `sudo run`;
+  one spelled with `^` escapes in a `cmd` line; and the string of an `eval` held
+  in a variable (`eval "$X"`), which is refused only when the call does not
+  spell the variable out.
+  Nor is the quoted script of a `bash -c` that `Start-Process` starts
+  (`-ArgumentList '-c','"git push ..."'`).
+- An escaped quote inside Bash `$'...'` (`$'it\'s'`) ends the string for the
+  hook, which may then read the lines after it as quoted text.
+- A Bash heredoc ends at the first line equal to its delimiter, also where a
+  backslash at the end of the line before joins the two.
+- A location change inside a string `eval` or `iex` runs is no worktree cd.
 - .NET APIs outside the fixed list (`Net.WebClient.DownloadFile`,
   `Microsoft.VisualBasic.FileIO.FileSystem`, `Add-Type` code), a .NET type
   or member that is not literal (`$t::`, `([IO.File])::`, `::$m`,

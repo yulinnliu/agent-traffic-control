@@ -44,9 +44,6 @@ WRITE_MODES = {"edit", "write"}
 READ_MODES = {"read"}
 GLOB_MAGIC = re.compile(r"[*?\[{]")
 
-WRAPPERS = {"command", "exec", "builtin", "nohup", "time", "then", "do", "else", "elif", "if", "while", "until",
-            "!", "{", "&", "."}
-ENV_VALUE = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"}
 GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path", "--super-prefix"}
 PWSH_JOBS = {"start-job", "sajb", "start-threadjob"}
 PUSH_VALUE = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
@@ -101,25 +98,17 @@ def start_process(words: list[str]) -> list[str]:
     return [file, *arguments] if file else []
 
 
-def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[list[str], str]]:
-    """The argvs a simple command runs, each with its directory; argv[0] by `shell_words.program`."""
+def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[list[str], str, bool]]:
+    """The argvs a simple command runs, each with its directory and whether code the command evaluates runs it in the
+    background; argv[0] by `shell_words.program`."""
     words = g.operands(words)
     words = [word.replace(g.QUOTED, "").replace(g.EXPAND, "$").replace(g.COMMA, ",") for word in words]
-    i = 0
-    while i < len(words):
-        word = words[i]
-        if g.ASSIGNMENT.match(word) or word in WRAPPERS:
-            i += 1
-        elif g.program(word) == "env":
-            i += 1
-            while i < len(words) and (g.ASSIGNMENT.match(words[i]) or words[i].startswith("-")):
-                i += 2 if words[i] in ENV_VALUE else 1
-        else:
-            break
-    words = words[i:]
+    words = w.unwrap_bash(words)
     if not words:
         return []
     head = g.program(words[0])
+    if words[0] in ("&", ".") or head == "xargs":  # PowerShell's call operators; xargs, whose input adds operands
+        return normalise(w.xargs_command(words) if head == "xargs" else words[1:], cwd, nested)
     behind = g.launched(words)
     if behind is not None:
         return normalise(behind, cwd, nested)
@@ -127,18 +116,21 @@ def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[li
         words = ["uv", *g.skip_options(words[1:], g.UV_GLOBAL_VALUE)]
     behind = g.private_command(words)
     if behind is not None:
-        return [([head, *words[1:]], cwd), *normalise(behind, cwd, nested)]
-    if head == "cmd" and len(words) > 1 and words[1].lower() in ("/c", "//c", "/k", "//k"):
-        return normalise(words[2:], cwd, nested)
+        return [([head, *words[1:]], cwd, False), *normalise(behind, cwd, nested)]
+    line = w.cmd_script(words) if head == "cmd" else None
+    if line is not None:
+        return [hit for segment in w.cmd_segments(line) for hit in normalise(segment, cwd, nested)]
+    if head == "eval":
+        return evaluated(bash_calls(g.eval_script(words)), cwd, nested)
+    if head in w.PWSH_EVAL:
+        return evaluated(pwsh_calls(g.iex_script(words)), cwd, nested)
     if head == "start-process":
         launched = start_process(words)
         return normalise(launched, cwd, nested) if launched else []
     script = None if nested else g.shell_script(words)
     if script is not None:
         dialect, text = script
-        if dialect == "bash":
-            return [hit for _, sub, _ in g.bash_simple_commands(text or "") for hit in normalise(sub, cwd, True)]
-        return [hit for sub, _ in g.pwsh_simple_commands(text or "") for hit in normalise(sub, cwd, True)]
+        return evaluated((bash_calls if dialect == "bash" else pwsh_calls)(text or ""), cwd, True)
     if head == "git":
         directory, j = cwd, 1
         while j < len(words) and words[j].startswith("-"):
@@ -146,8 +138,14 @@ def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[li
             if option == "-C" and j + 1 < len(words):
                 directory = ntpath.join(directory, words[j + 1]) if os.name == "nt" else os.path.join(directory, words[j + 1])
             j += 2 if option in GIT_VALUE else 1
-        return [(["git", *words[j:]], directory)]
-    return [([head, *words[1:]], cwd)]
+        return [(["git", *words[j:]], directory, False)]
+    return [([head, *words[1:]], cwd, False)]
+
+
+def evaluated(calls: list[tuple[list[str], bool]], cwd: str, nested: bool) -> list[tuple[list[str], str, bool]]:
+    """`normalise` of the commands of code a call evaluates, each with its own background."""
+    return [(argv, directory, inner or background) for words, background in calls
+            for argv, directory, inner in normalise(words, cwd, nested)]
 
 
 def has_arg(args: list[str], names: list[str]) -> bool:
@@ -235,26 +233,35 @@ def command_rule_hit(rule: dict, argv: list[str], directory: str, background: bo
     return True
 
 
+def bash_calls(text: str) -> list[tuple[list[str], bool]]:
+    """(words, backgrounded) per simple command of Bash source."""
+    return [(words, background) for _, words, background in g.bash_simple_commands(text)]
+
+
+def pwsh_calls(text: str) -> list[tuple[list[str], bool]]:
+    """(words, backgrounded) per command of PowerShell source, an assigned one without what it is assigned to."""
+    commands = [(called, background) for words, background in g.pwsh_simple_commands(text)
+                if (called := g.pwsh_called(words))]
+    job = any(g.program(words[0].replace(g.QUOTED, "")) in PWSH_JOBS for words, _ in commands)
+    found = []
+    for words, background in commands:
+        detached = g.program(words[0].replace(g.QUOTED, "")) == "start-process" and not any(
+            word.replace(g.QUOTED, "").lower() == "-wait" for word in words)
+        found.append((words, background or job or detached))
+    return found
+
+
 def simple_commands(tool: str, text: str, harness: str) -> list[tuple[list[str], bool]]:
     """(words, backgrounded) per simple command; a Codex shell call is read both as Bash and as PowerShell."""
-    found: list[tuple[list[str], bool]] = []
-    if tool == "Bash" or harness == "codex":
-        found += [(words, background) for _, words, background in g.bash_simple_commands(text)]
-    if tool == "PowerShell" or harness == "codex":
-        commands = g.pwsh_simple_commands(text)
-        job = any(g.program(words[0].replace(g.QUOTED, "")) in PWSH_JOBS for words, _ in commands)
-        for words, background in commands:
-            detached = g.program(words[0].replace(g.QUOTED, "")) == "start-process" and not any(
-                word.replace(g.QUOTED, "").lower() == "-wait" for word in words)
-            found.append((words, background or job or detached))
-    return found
+    return (bash_calls(text) if tool == "Bash" or harness == "codex" else []) + (
+        pwsh_calls(text) if tool == "PowerShell" or harness == "codex" else [])
 
 
 def command_denial(table: dict, tool: str, text: str, harness: str, cwd: str, background: bool) -> str | None:
     for words, backgrounded in simple_commands(tool, text, harness):
-        for argv, directory in normalise(words, cwd):
+        for argv, directory, inner in normalise(words, cwd):
             for rule in table["commands"]:
-                if command_rule_hit(rule, argv, directory, backgrounded or background):
+                if command_rule_hit(rule, argv, directory, inner or backgrounded or background):
                     return (f"Refused: `{' '.join(g.plain(word) for word in argv)}` matches hard-deny rule `{rule['id']}` "
                             f"({rule.get('source', 'policy')}). {rule.get('reason', '')}".rstrip())
     return None

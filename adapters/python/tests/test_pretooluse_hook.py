@@ -160,7 +160,8 @@ def test_a_linked_worktree_reads_its_own_head(tmp_path):
 
 
 @pytest.mark.parametrize("command", ["git push origin $(git branch --show-current)",
-                                     "git push origin `git branch --show-current`"])
+                                     "git push origin `git branch --show-current`",
+                                     'git push origin "$(git branch --show-current)"'])
 def test_a_push_to_a_substituted_refspec_reads_the_checked_out_branch(tmp_path, command):
     main = git_repo(tmp_path / "main", "main")
     topic = git_repo(tmp_path / "topic", "topic")
@@ -1209,3 +1210,263 @@ CALLS_ALLOWED = [
 def test_a_harmless_call_behind_private_or_with_a_redirection_passes(tool, command):
     # Codex names no shell, so its reading of a Bash call as PowerShell may refuse what Claude Code lets through.
     assert decide(tool, command=command) is None, command
+
+
+# Five spellings of a denied call (docs/ENFORCEMENT.md § PreToolUse hook, Matching and Paths)
+
+RESET = "git reset --hard"
+TEST = "atc test ATC-1"
+# What a PowerShell assignment may stand on; the value is the command whose output it takes.
+ASSIGNED = ["$x = ", "$x=", "$x += ", "$x ??= ", "$null = ", "$env:X = ", "$script:x = ", "${x} = ", "[string]$x = ",
+            "[string[]] $x = ", "[ValidateNotNull()][string]$x = ", "$x = $y = ", "$a, $b = ", "[string]$a,[int]$b = ",
+            "$x.Out = ", "$x['k'] = ", "$x[$a[0]].b = ", "[Console]::Title = ",
+            "$h.'a b' = ", "$h.'a b'=", "$h.'a = b' = ", "$h.'a b'.'c d'.e += ", "$h['a]'] = ", "$h['a b'], $x.'c d' = ",
+            "($a, $b) = ", "($h).z = ", "[Console]::Out.NewLine = ", "$x = & ", "$x = . ", "$x = `\n"]
+
+
+@pytest.mark.parametrize("target", ASSIGNED)
+def test_the_command_a_powershell_variable_takes_the_output_of_is_read(target):
+    for command in (PUSH, PUSH + " 2>&1 | Out-String", PUSH + ">ok.txt", f'pwsh -Command "{PUSH}"', f'cmd /c "{PUSH}"',
+                    "Start-Process git -ArgumentList 'push','origin','main' -Wait"):
+        denied_by("git-push-main", "PowerShell", target + command)
+    denied_by("git-push-main", "PowerShell", f"pwsh -Command '{target.replace(chr(39), chr(39) * 2)}{PUSH}'")
+    for command in (f"iex 'Remove-Item {OUT}'", f"Start-Process pwsh -ArgumentList '-c','Remove-Item {OUT}'",
+                    f"Remove-Item {OUT}", f"ls > {OUT}"):
+        assert all(verdicts("PowerShell", target + command)), target + command
+    for command in ("git status", "git push origin topic", f"'{PUSH}'", "iex 'echo hi'", "Get-Date", "$c", "$c -join ','",
+                    "'cmd' + ' /c'", "(git status), (git log)", "Start-Process git -ArgumentList 'status' -Wait"):
+        assert decide("PowerShell", command=target + command) is None or target.endswith(("& ", ". ")), target + command
+
+
+@pytest.mark.parametrize("command", ["$x = Start-Process atc -ArgumentList 'test','ATC-1'", f"$x = Start-Job {{ {TEST} }}",
+                                     f"$x = {TEST} &"])
+def test_an_assigned_job_runs_in_the_background(command):
+    denied_by("atc-test-background", "PowerShell", command)
+    assert decide("PowerShell", command=f"$x = {TEST}") is None
+
+
+@pytest.mark.parametrize("command", [
+    "$x = cd D:/outside; rm rel", "$x = Set-Alias w Remove-Item; w D:/outside/x",
+    "$a = 'C:/hami/a'; $v = Get-Variable a; $v.Value = 'D:/outside/x'; rm $a",
+    "$a = 'C:/hami/a'; $a, $b = 'D:/outside/x', 1; rm $a", "$a = $b = 'D:/outside/x'; rm $a",
+    "$a = 'C:/hami/a'; ($a, $b) = 'D:/outside/x', 1; rm $a",
+    "$d = 'C:/hami/a'; $x = foreach ($d in 'D:/outside/x') { rm $d }"])
+def test_an_assigned_command_changes_the_state_of_the_call(command):
+    assert all(verdicts("PowerShell", command))
+
+
+def test_an_assignment_still_gives_a_later_target_its_value():
+    for command in ("$a = $b = 'C:/hami/x'; rm $a; rm $b", "[string] $a = 'C:/hami/x'; rm $a",
+                    "$d = 'C:/hami/x'; $h[$d] = git log; rm $d"):
+        assert decide("PowerShell", command=command) is None, command
+
+
+def test_an_assigned_location_change_into_a_worktree_is_refused():
+    for command in ("$x = cd C:/hami/worktrees/x/y", "$d = 'C:/hami/worktrees/x/y'; $null = Push-Location $d"):
+        assert "changing directory" in decide("PowerShell", command=command)
+    assert decide("PowerShell", command="$x = 'cd C:/hami/worktrees/x/y'") is None
+
+
+@pytest.mark.parametrize("prefix", ["", PRIVATE, "X=1 command ", "cd sub && "])
+def test_the_string_eval_runs_is_read(prefix):
+    for command in (f'eval "{PUSH}"', f"eval '{PUSH}'", f"eval {PUSH}", "eval git push 'origin main'", f'eval -- "{PUSH}"',
+                    f'eval "cd x && {PUSH}"', f"eval \"eval '{PUSH}'\"", f"eval \"bash -c '{PUSH}'\"",
+                    f"bash -c 'eval \"{PUSH}\"'", f'eval "{PUSH}">ok.txt'):
+        denied_by("git-push-main", "Bash", prefix + command)
+
+
+def test_the_string_eval_runs_is_read_for_jobs_and_writes():
+    for command in (f'eval "{TEST} &"', f'eval "{TEST}" &', f"bash -c '{TEST} &'", f"pwsh -c 'Start-Job {{ {TEST} }}'"):
+        denied_by("atc-test-background", "Bash", command)
+    for command in (f'eval "rm {OUT}"', f'eval -- "rm {OUT}"', f"eval -- rm {OUT}"):
+        assert all(verdicts("Bash", command)), command
+    for command in ('eval "echo hi"', "eval 'git status'", f"eval \"echo '{PUSH}'\"", f'eval "{TEST}"', "eval",
+                    'eval -- "rm C:/hami/a"', f"echo eval '{PUSH}'"):
+        assert decide("Bash", command=command) is None, command
+
+
+CMD = ["cmd /c ", "cmd.exe /C ", "cmd //c ", "cmd /k ", "cmd /d /s /c "]
+
+
+@pytest.mark.parametrize("cmd", CMD)
+@pytest.mark.parametrize("tool", BOTH)
+def test_the_line_cmd_runs_is_read(tool, cmd):
+    for line in (f'"{PUSH}"', PUSH, f"'\"{PUSH}\"'", f'"cd x && {PUSH}"', f'"echo a & {PUSH}"', f'"{PUSH}>ok.txt"',
+                 f'"echo a|{PUSH}"', f'"cmd /c {PUSH}"', "'\"C:\\Program Files\\Git\\cmd\\git.exe\" push origin main'",
+                 "'\"\"C:\\Program Files\\Git\\cmd\\git.exe\" push origin main\"'", f"'bash -c \"{PUSH}\"'"):
+        denied_by("git-push-main", tool, cmd + line)
+    for line in (f'"del {OUT}"', f"'\"del {OUT}\"'"):
+        assert all(verdicts(tool, cmd + line)), line
+    for line in ('"dir"', '"git status"', '"git push origin topic && git status"', f"'echo \"{PUSH}\"'", '"del C:/hami/a"'):
+        assert decide(tool, command=cmd + line) is None, line
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin \\\nmain", "git push \\\n  origin \\\n  main", "git push origin ma\\\nin", "git \\\npush origin main",
+    'eval "git push origin \\\nmain"', "bash -c 'git push origin \\\nmain'", 'bash -c "git push origin ma\\\nin"',
+    f"git status \\\n && {PUSH}", f"# note \\\n{PUSH}", f"echo a\\\\\n{PUSH}", f"echo '\\\n{PUSH}'; {PUSH}"])
+def test_a_bash_line_continuation_joins_its_lines(command):
+    denied_by("git-push-main", "Bash", command)
+
+
+def test_a_line_continuation_joins_the_words_of_a_write():
+    for command in (f"rm \\\n{OUT}", f"echo a > \\\n{OUT}", f"echo a >\\\n{OUT}", "rm D:/out\\\nside/x", 'rm "D:/out\\\nside/x"'):
+        assert all(verdicts("Bash", command)), command
+    denied_by("git-push-main", "PowerShell", "git push origin `\nmain")
+    for command in ("git \\\n status", "git push origin \\\ntopic", f"echo \\\n{PUSH}", "rm \\\nC:/hami/a",
+                    "echo a 2\\\n>/dev/null", f"git log \\\n# {PUSH}"):
+        assert decide("Bash", command=command) is None, command
+
+
+SHIFTS = ["X=$((1<<n | 2))", "X=$(( (1<<n) + 1 ))", "((x = 1<<n | 2))", "(( (1<<n) + 1 ))", "X=$(((1<<n)|2))",
+          "for ((i=1<<n; i<9; i++)); do :; done", "X=$[1<<n | 2]", "X=$[ (1 << n) + 1 ]", "echo ${a[1<<n]}",
+          "echo ${s: 1 << n : 2}", "a[1<<n]=3", "a[1 << n]+=3", "X=$((x<<=n , 2))", "X=$(( $(echo 1) <<n | 2 ))",
+          "X=$(( ')' ? 1<<n : 2 ))", "X=$((\n1<<n |\n2 ))",
+          "b=1 a[1<<n]=3", "a[1 << n]=3 b[1 << n]=4", "a[0]=1 b[1<<n]=2", "time a[1<<n]=3", "if a[1<<n]=3; then :; fi",
+          "! a[1<<n]=3", "{ a[1<<n]=3; }", ">/dev/null a[1<<n]=3", "case 1 in 1) a[1<<n]=3;; esac", "if ((1<<n | 2)); then :; fi", "X=$((a[1<<n] | 2))"]
+
+
+@pytest.mark.parametrize("shift", SHIFTS)
+def test_a_shift_hides_no_later_line(shift):
+    denied_by("git-push-main", "Bash", f"{shift}\n{PUSH}")
+    assert all(verdicts("Bash", f"{shift}\nrm {OUT}"))
+    assert decide("Bash", command=f"{shift}\ngit status") is None
+
+
+@pytest.mark.parametrize("command", [
+    f"cat <<E\n{PUSH}\nE", f"cat <<-'E'\n{PUSH}\n\tE", f"(cat <<E\n{PUSH}\nE\n)", f"X=$(cat <<E\n{PUSH}\nE\n)",
+    f"((echo a) && (cat <<E\n{PUSH}\nE\n))", f"( (cat <<E) )\n{PUSH}\nE", f"X=$( (cat <<E))\n{PUSH}\nE",
+    f"X=$(( $(cat <<E\n{PUSH}\nE\n) + 1 ))", f"X=$(( `cat <<E\n{PUSH}\nE\n` + 1 ))", f"X=$((1<<n | 2)); cat <<E\n{PUSH}\nE",
+    f"echo ${{a[1<<n]}}; cat <<E\n{PUSH}\nE", f"echo a[1] <<E\n{PUSH}\nE",
+    f"echo a[1 <<E ]=3\n{PUSH}\nE", f"echo a[1<<n]=3\n{PUSH}\nn]=3", f"command a[1<<n]=3\n{PUSH}\nn]=3",
+    f"b=1 >ok.txt a[1<<n]=3\n{PUSH}\nn]=3", f"find . \\((cat <<E)\n{PUSH}\nE"])
+def test_the_body_of_a_heredoc_is_no_command(command):
+    assert decide("Bash", command=command) is None
+    denied_by("git-push-main", "Bash", f"{command}\n{PUSH}")
+
+
+def test_a_command_inside_an_arithmetic_expression_is_read():
+    denied_by("git-push-main", "Bash", f"X=$(( $({PUSH}) + (1<<n) ))")
+    denied_by("git-push-main", "Bash", f"X=$((1<<n | `{PUSH}`))")
+
+
+def test_unclosed_brackets_are_searched_once():
+    known: dict[int, int] = {}
+    assert hook.g.closing("((a) (')' (", 0, known) == -1
+    assert known == {0: -1, 1: 3, 5: -1, 10: -1}
+
+
+WRAPPED = ["timeout 60 ", "timeout -k 5 -s KILL 60 ", "nice ", "nice -n 5 ", "sudo ", "sudo -u root ", "sudo --user root ",
+           "sudo X=1 ", "doas ", "ionice -c 2 ", "stdbuf -oL ", "stdbuf --output L ", "setsid ", "chrt -f 10 ", "taskset -c 0 ",
+           "flock -n /c/hami/lock ", "/usr/bin/timeout 60 ", "nohup nice ", "X=1 env Y=2 timeout 60 ", "time -p ", "exec -a x ",
+           "xargs ", "xargs -n 1 ", "xargs -i ", "xargs -r -I {} ", "echo a | xargs timeout 60 ", "sudo xargs nice "]
+
+
+@pytest.mark.parametrize("wrapper", WRAPPED)
+def test_a_command_behind_a_wrapper_is_read(wrapper):
+    for command in (PUSH, f'bash -c "{PUSH}"', f"uv run {PUSH}", PRIVATE + PUSH, f'cmd /c "{PUSH}"'):
+        denied_by("git-push-main", "Bash", wrapper + command)
+    denied_by("git-push-main", "Bash", f"bash -c '{wrapper}{PUSH}'")
+    denied_by("atc-test-background", "Bash", f"{wrapper}{TEST} &")
+    for command in ("git status", "git push origin topic", f"echo '{PUSH}'", TEST):
+        assert decide("Bash", command=wrapper + command) is None, command
+
+
+def test_a_wrapper_the_command_rules_read_is_one_the_write_targets_read():
+    for wrapper in WRAPPED:
+        assert all(verdicts("Bash", f"{wrapper}rm {OUT}")), wrapper
+    denied_by("git-push-main", "PowerShell", "sudo " + PUSH)
+    denied_by("git-push-main", "PowerShell", "$x = sudo " + PUSH)
+
+
+@pytest.mark.parametrize("command", [
+    f'X="$({PUSH})"', f'echo "$({PUSH})"', f'echo "a `{PUSH}` b"', f'echo "$(cd "sub dir" && {PUSH})"', f'echo "$(echo "$({PUSH})")"',
+    f'echo "${{x:-$({PUSH})}}"', f'echo "$(( $({PUSH}) + 1 ))"', f'echo "$(echo a)" "$(echo ")")"; {PUSH}',
+    f'echo "`echo "a"`"; {PUSH}', f'echo "`echo "a`"; {PUSH}', f'bash -c "echo $({PUSH})"', f"bash -c 'echo \"$({PUSH})\"'",
+    f'bash -c "echo \\"\\$({PUSH})\\""', f'eval "echo $({PUSH})"', f'git commit -m "$(cat <<\'E\'\nit\'s "a\nE\n)"\n{PUSH}',
+    f'echo "$(\n{PUSH}\n)"', f'echo "$(echo `echo b` "c")"; {PUSH}'])
+def test_a_substitution_inside_double_quotes_is_read(command):
+    denied_by("git-push-main", "Bash", command)
+
+
+def test_a_substitution_inside_double_quotes_is_read_for_writes():
+    for command in (f'X="$(rm {OUT})"', f'echo "`rm {OUT}`"', 'bash -c "rm $(cat list)"', 'eval "rm $(cat list)"', 'rm "$(cat list)"',
+                    'rm "`cat list`"', PRIVATE + 'bash -c "rm $(cat list)"', 'cmd /c "del $(cat list)"', f'echo "$(date)" > {OUT}'):
+        assert all(verdicts("Bash", command)), command
+
+
+@pytest.mark.parametrize("command", [
+    'echo "$(git status)"', f'git commit -m "say {PUSH}"', f"echo '$({PUSH})'", f'echo "\\$({PUSH})"', f'echo "\\`{PUSH}\\`"',
+    f"echo '`{PUSH}`'", f'git commit -m "$(cat <<\'E\'\n{PUSH} "a\nE\n)"', 'X="$(git status)"; echo "$X"', 'echo "$(( $a > $b ? 1 : 2 ))"',
+    'echo "$((3 > 2))" "$((1 << 2))"', "X=$(( $a > $b ))", 'bash -c "echo $(git status)"', 'echo "a $(echo "b c") d" > C:/hami/f',
+    f'echo "$(echo \'{PUSH}\')"', f'echo "a \\\\$(echo b) {PUSH}"', 'echo "$(ls 2>/dev/null | wc -l)"'])
+def test_harmless_text_and_substitutions_inside_quotes_pass(command):
+    assert decide("Bash", command=command) is None
+
+
+@pytest.mark.parametrize("prefix", ["", "$x = ", "$null = ", "if (1) { "])
+def test_the_string_invoke_expression_runs_is_read(prefix):
+    for name in ("iex ", "Invoke-Expression ", "IEX -Command ", "iex -Command:", "iex -ErrorAction Stop ",
+                 "& Microsoft.PowerShell.Utility\\Invoke-Expression "):
+        for code in (f'"{PUSH}"', f"'{PUSH}'", f"'$y = {PUSH}'", f"'iex \"{PUSH}\"'", f"'cd x; {PUSH}'", f"'cmd /c \"{PUSH}\"'"):
+            denied_by("git-push-main", "PowerShell", prefix + name + code)
+        for code in ('"echo hi"', "'git status'", f"\"echo '{PUSH}'\"", f"'{TEST}'"):
+            assert decide("PowerShell", command=prefix + name + code) is None, prefix + name + code
+    denied_by("atc-test-background", "PowerShell", f"{prefix}iex 'Start-Job {{ {TEST} }}'")
+    denied_by("git-push-main", "PowerShell", f"{prefix}pwsh -Command \"iex '{PUSH}'\"")
+
+
+@pytest.mark.parametrize("command", [
+    f"printf %s a[0 >{OUT} b]=c", f"ls a[0 2>{OUT} b]=c", f"declare a[1 > {OUT} ]=3", f"b=1 command a[1 >{OUT} ]=3"])
+def test_a_redirection_in_an_argument_that_looks_like_a_subscript_is_read(command):
+    assert all(verdicts("Bash", command))
+    assert decide("Bash", command=f"a[1 > {OUT} ]=3") is None  # an assignment's subscript compares
+
+
+# The options that take a value, by the manual of each wrapper, and what stands between the options and the command.
+VALUED = {
+    "env": ("-u --unset -C --chdir -a --argv0 --env0-from -P -L -U", ""),
+    "sudo": ("-a --auth-type -c --login-class -C --close-from -D --chdir -g --group -h --host -p --prompt -R --chroot -r --role "
+             "-t --type -T --command-timeout -U --other-user -u --user -Eu -nu", ""),
+    "doas": ("-a -C -u -nu", ""), "nice": ("-n --adjustment", ""),
+    "ionice": ("-c --class -n --classdata -p --pid -P --pgid -u --uid -tc", ""),
+    "timeout": ("-k --kill-after -s --signal -vk", "60 "), "stdbuf": ("-i --input -o --output -e --error", ""),
+    "/usr/bin/time": ("-f --format -o --output -vo", ""), "exec": ("-a -ca", ""),
+    "chrt": ("-T --sched-runtime -P --sched-period -D --sched-deadline -U --clamp-min -X --clamp-max", "0 "), "chrt -o": ("-T", ""), "taskset": ("", "0x1 "),
+    "flock": ("-w --timeout --wait -E --conflict-exit-code --start --length --fd -nE", "/c/hami/lock "),
+    "xargs": ("-a --arg-file -d --delimiter -E -I -L -n --max-args -P --max-procs -s --max-chars --process-slot-var -J -R -S "
+              "-0n -rI", ""),
+}
+
+
+@pytest.mark.parametrize("wrapper", VALUED)
+def test_the_value_of_a_wrapper_option_is_not_the_command(wrapper):
+    options, operand = VALUED[wrapper]
+    for option in ["", *(f"{option} 5 " for option in options.split())]:
+        denied_by("git-push-main", "Bash", f"{wrapper} {option}{operand}{PUSH}")
+        assert all(verdicts("Bash", f"{wrapper} {option}{operand}rm {OUT}")), option
+        assert decide("Bash", command=f"{wrapper} {option}{operand}git status") is None, option
+
+
+@pytest.mark.parametrize("wrapper", ["env -i ", "env -i0 ", "sudo -E -n ", "sudo -i ", "stdbuf -oL ", "nice -5 ", "timeout -s9 60 ",
+                                     "timeout --signal=KILL 60 ", "xargs -i{} ", "xargs -eE ", "xargs -l5 ", "xargs -0 -t ", "xargs -n1 ",
+                                     "xargs --replace ", "/usr/bin/time -v ", "sudo -- ", "chrt -f 10 ", "flock -n /c/hami/lock "])
+def test_an_option_without_a_separate_value_takes_no_word(wrapper):
+    denied_by("git-push-main", "Bash", wrapper + PUSH)
+    assert all(verdicts("Bash", f"{wrapper}rm {OUT}"))
+
+
+@pytest.mark.parametrize("command", [
+    "$a = 'D:/outside/'; $a += 'x'; rm $a", "$a = 'D:/outside/x'; $a ??= 'C:/hami/x'; rm $a",
+    "$b = 'D:/outside/x'; $a, $b = 'C:/hami/x'; rm $b",
+    "$a = 'D:/outside/x'; $a.b = 'C:/hami/x'; rm $a", "$a = 'D:/outside/x'; $a[0] = 'C:/hami/x'; rm $a"])
+def test_only_a_plain_assignment_gives_a_variable_its_literal(command):
+    assert all(verdicts("PowerShell", command))
+
+
+def test_a_line_continuation_inside_double_quotes_joins_a_direct_argument():
+    denied_by("git-push-main", "Bash", 'git push origin "ma\\\nin"')
+
+
+def test_a_redirection_in_the_first_of_two_nested_subshells_is_read():
+    assert all(verdicts("Bash", f"((echo a > {OUT}); (echo b))"))

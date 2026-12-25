@@ -28,17 +28,23 @@ BASH_CD = {"cd", "pushd"}
 BASH_POP = {"popd"}
 BASH_FORGET = {"read", "unset", "mapfile", "readarray"}
 BASH_SOURCE = {"source", "."}
-# Wrappers that run the command after them: name -> options taking a value.
+# Wrappers that run the command after them: name -> options taking a value as a word of its own, by each one's manual.
 BASH_WRAPPERS = {
-    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
-    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"},
-    "doas": {"-u", "-C"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-a", "--argv0", "--env0-from",
+            "-P", "-L", "-U"},
+    "sudo": {"-a", "--auth-type", "-c", "--login-class", "-C", "--close-from", "-D", "--chdir", "-g", "--group", "-h",
+             "--host", "-p", "--prompt", "-R", "--chroot", "-r", "--role", "-t", "--type", "-T", "--command-timeout",
+             "-U", "--other-user", "-u", "--user"},
+    "doas": {"-a", "-C", "-u"},
     "nice": {"-n", "--adjustment"},
-    "ionice": {"-c", "-n", "-p", "-P", "-u"},
+    "ionice": {"-c", "-n", "-p", "-P", "-u", "--class", "--classdata", "--pid", "--pgid", "--uid"},
     "timeout": {"-s", "--signal", "-k", "--kill-after"},
-    "stdbuf": {"-i", "-o", "-e"},
-    "nohup": set(), "time": set(), "command": set(), "exec": set(), "builtin": set(), "setsid": set(),
-    "chrt": set(), "taskset": set(), "flock": {"-w", "-E"},
+    "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+    "nohup": set(), "time": {"-f", "--format", "-o", "--output"}, "command": set(), "exec": {"-a"}, "builtin": set(), "setsid": set(),
+    "chrt": {"-T", "--sched-runtime", "-P", "--sched-period", "-D", "--sched-deadline",
+             "-U", "--clamp-min", "-X", "--clamp-max"},
+    "taskset": set(),
+    "flock": {"-w", "--timeout", "--wait", "-E", "--conflict-exit-code", "--start", "--length", "--fd"},
 }
 # Short options taking a value, per verb, so bundles such as `cp -rt dir` and `curl -o/path` split correctly.
 BASH_SHORT_VALUED = {
@@ -93,7 +99,6 @@ DOTNET_STREAMS = ("streamwriter", "filestream")
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+?)\s*$", re.MULTILINE)
 BASH_VARIABLE = re.compile(g.EXPAND + r"(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 PWSH_VARIABLE = re.compile(g.EXPAND + r"(?:\{([^}]+)\}|((?:[A-Za-z_]\w*:)?[A-Za-z_]\w*))")
-PWSH_ASSIGNMENT = re.compile(r"^(?:\[[^\]\s]+\])*" + g.EXPAND + r"((?:[A-Za-z_]\w*:)?[A-Za-z_]\w*) ?([^\s\w]?)= ?")
 PWSH_OPERATORS = {f"-{c}{op}" for op in ("eq", "ne", "gt", "ge", "lt", "le", "like", "notlike", "match", "notmatch",
                                           "contains", "notcontains", "in", "notin", "replace", "split")
                   for c in ("", "c", "i")} | {
@@ -139,6 +144,11 @@ def marked(word: str) -> bool:
 
 def unquote(word: str) -> str:
     return word.replace(g.QUOTED, "")
+
+
+def code(word: str) -> str:
+    """A Bash word as code that is read again: a substitution stays one, so what it gives stays unresolved there."""
+    return g.plain(g.PLACEHOLDER.sub(g.EXPAND + "(...)", word))
 
 
 # The shell model
@@ -331,12 +341,16 @@ def option_values(words: list[str], names: set[str]) -> list[str]:
 
 
 def cmd_script(words: list[str]) -> str | None:
-    """The command line of `cmd [/switches] /c|/k <line>`, None when cmd reads its commands from stdin."""
+    """The command line of `cmd [/switches] /c|/k <line>`, None when cmd reads its commands from stdin. The quotes
+    around a whole line, which cmd drops, are left out."""
     for j, word in enumerate(words[1:], 1):
         lower = word.lower()
         if lower in ("/c", "//c", "/k", "//k", "/r", "//r"):
             rest = words[j + 1:]
-            return rest[0] if len(rest) == 1 else " ".join(f'"{w}"' if " " in w else w for w in rest)
+            line = rest[0] if len(rest) == 1 else " ".join(f'"{w}"' if " " in w else w for w in rest)
+            if line.startswith('""') or re.fullmatch(r'"[^"]*"', line):
+                line = "".join(line[1:].rsplit('"', 1))
+            return line
         if not word.startswith("/"):
             break
     return None
@@ -353,19 +367,21 @@ CMD_REDIRECTION = re.compile(r"\d?(?:>>|[<>])&?")
 CMD_TOKEN = re.compile(CMD_REDIRECTION.pattern + r"""|&&|\|\||[&|]|(?:[^\s"&|<>]|"[^"]*"?)+""")
 
 
-def cmd_writes(text: str) -> list[str]:
-    """Targets of a `cmd /c` command line: redirections and the writing verbs of each `&`/`|` segment."""
-    tokens = CMD_TOKEN.findall(text)
-    targets: list[str] = []
-    segment: list[str] = []
-    for token in [*tokens, "&"]:
+def cmd_segments(text: str) -> list[list[str]]:
+    """The commands of a `cmd /c` line, split at `&`, `&&`, `|` and `||`, their redirections marked."""
+    segments: list[list[str]] = [[]]
+    for token in CMD_TOKEN.findall(text):
         if token in ("&", "&&", "|", "||"):
-            targets += cmd_segment_writes(segment)
-            segment = []
+            segments.append([])
         else:
-            segment.append(token.replace('"', "") if not CMD_REDIRECTION.fullmatch(token) else
-                           token.replace(">", g.REDIR).replace("<", g.INPUT))
-    return targets
+            segments[-1].append(token.replace('"', "") if not CMD_REDIRECTION.fullmatch(token) else
+                                token.replace(">", g.REDIR).replace("<", g.INPUT))
+    return segments
+
+
+def cmd_writes(text: str) -> list[str]:
+    """Targets of a `cmd /c` command line: redirections and the writing verbs of each of its commands."""
+    return [target for segment in cmd_segments(text) for target in cmd_segment_writes(segment)]
 
 
 def cmd_segment_writes(words: list[str]) -> list[str]:
@@ -407,22 +423,38 @@ def copy_tool_writes(words: list[str]) -> list[str]:
 # Bash
 
 
+def skip_options(words: list[str], valued: set[str], glued: frozenset[str] = frozenset()) -> list[str]:
+    """Drop leading options, and the next word where a long option or the last letter of a bundle (`-Eu root`) takes it
+    as its value; the value of an option in `glued` is the rest of its own word."""
+    while words and words[0].startswith("-"):
+        word, words = words[0], words[1:]
+        taken = word in valued
+        for k, letter in enumerate(word[1:] if not word.startswith("--") else "", 2):
+            if "-" + letter in valued | glued:
+                taken = "-" + letter in valued and k == len(word)
+                break
+        if taken:
+            words = words[1:]
+        if word == "--":
+            break
+    return words
+
+
 def unwrap_bash(words: list[str]) -> list[str]:
-    """The command a chain of wrappers (env, sudo, nice, timeout, nohup, ...) runs."""
+    """The command a chain of wrappers (env, sudo, nice, timeout, nohup, ...) and leading assignments runs; the command
+    rules and the write targets both read it here."""
     while words:
         head = g.program(words[0])
-        if head in g.BASH_PREFIX or head in ("{", "!"):
+        if (head in g.BASH_PREFIX and head != "time") or g.ASSIGNMENT.match(words[0]):  # `time` takes options
             words = words[1:]
             continue
         if head not in BASH_WRAPPERS:
             return words
-        valued, rest = BASH_WRAPPERS[head], words[1:]
-        while rest and (rest[0].startswith("-") or (head == "env" and g.ASSIGNMENT.match(rest[0]))):
-            rest = rest[2:] if rest[0] in valued else rest[1:]
+        rest = skip_options(words[1:], BASH_WRAPPERS[head])
         if head == "timeout" and rest:
             rest = rest[1:]  # the duration
-        if head in ("chrt", "taskset", "flock") and rest:
-            rest = rest[1:]
+        if head in ("taskset", "flock") and rest or head == "chrt" and rest and re.fullmatch(r"\d+", rest[0]):
+            rest = rest[1:]  # the CPU mask or list, the lock file, the priority, which some policies leave out
         words = rest
     return words
 
@@ -441,7 +473,7 @@ def private_writes(words: list[str], parent: Shell, scope: tuple[int, ...]) -> l
     if g.private_command(unwrap_bash(words)) is None:
         return None
     words = innermost(words)
-    script = g.shell_script([g.plain(w) for w in words])
+    script = g.shell_script([code(w) for w in words])
     if script is not None:
         return nested_writes(script, parent, scope)
     return anchor(bash_command_writes(words), parent.cwds(scope))
@@ -593,12 +625,11 @@ def bash_command_writes(words: list[str]) -> list[str]:
 
 
 def xargs_command(words: list[str]) -> list[str]:
-    valued = {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "-e", "-i", "-l", "--arg-file", "--delimiter",
-              "--max-args", "--max-procs", "--max-chars", "--max-lines", "--replace", "--eof"}
-    rest = words[1:]
-    while rest and rest[0].startswith("-"):
-        rest = rest[2:] if rest[0] in valued else rest[1:]
-    return rest
+    """The command `xargs` runs. The value of `-e`, `-i`, `-l`, `--eof`, `--replace` and `--max-lines` is optional and
+    glued to them, so the word after one of these is the command."""
+    valued = {"-a", "--arg-file", "-d", "--delimiter", "-E", "-I", "-L", "-n", "--max-args", "-P", "--max-procs", "-s",
+              "--max-chars", "--process-slot-var", "-J", "-R", "-S"}
+    return skip_options(words[1:], valued, frozenset({"-e", "-i", "-l"}))
 
 
 def bash_assign(shell: Shell, scope: tuple[int, ...], words: list[str]) -> None:
@@ -638,13 +669,11 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
         if rest and all(g.ASSIGNMENT.match(w) for w in rest):
             bash_assign(shell, scope, rest)
             continue
-        while rest and g.ASSIGNMENT.match(rest[0]):
-            rest = rest[1:]
-        rest = unwrap_bash(rest)
+        rest = unwrap_bash(words)
         if not rest:
             continue
         resolved = [substitute(w, lookup) for w in rest]
-        plain = [g.plain(w) for w in resolved]
+        plain = [code(w) for w in resolved]
         verb = g.program(rest[0])
         if verb in ("for", "select") and len(rest) > 1:
             shell.set(scope, rest[1], None)
@@ -669,7 +698,7 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
             if any(marked(w) for w in resolved[1:]):
                 targets.append(unresolved("eval of a string the call does not spell out"))
             else:
-                targets += bash_writes(" ".join(plain[1:]), shell=shell, base=scope)
+                targets += bash_writes(g.eval_script(plain), shell=shell, base=scope)
             continue
         private = private_writes(resolved, shell, scope)
         if private is not None:
@@ -933,43 +962,11 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         script = g.shell_script([g.plain(expanded(w)) for w in words])
         return None if script is None else nested_writes(script, shell, scope)
 
-    for words, _background, group, blocks in g.pwsh_parse(text):
-        add(redirects(words))
-        words = g.operands(words)
-        if not words:
-            continue
-        if group is not None:
-            members.setdefault(group, []).extend(words)
-            if words[0].lower() == "join-path":
-                value = join_path(words[1:], resolve_word)
-                if value is not None:
-                    values[group] = value
-        joined = " ".join(words)
-        if PWSH_INDIRECT.search(joined) or g.program(unquote(words[0])) in ("get-variable", "gv"):
+    def run(words: list[str]) -> None:
+        """Read one command, itself or as the value of an assignment: what it writes and what it changes in the call."""
+        nonlocal targets
+        if g.program(unquote(words[0])) in ("get-variable", "gv"):
             shell.tainted = True
-        # -OutVariable and kin rebind the variable they name.
-        for kind, _parameter, items in pwsh_arguments(words):
-            if kind == "variable":
-                for item in items:
-                    shell.set(scope, strip_scope(unquote(item).lstrip("+")), None)
-        match = PWSH_ASSIGNMENT.match(joined)
-        if match:
-            start, length, value_words = match.end(), 0, []
-            for k, word in enumerate(words):
-                if length + len(word) >= start:
-                    value_words = ([word[start - length:]] if start - length < len(word) else []) + words[k + 1:]
-                    break
-                length += len(word) + 1
-            value_words = [w for w in value_words if w]
-            if value_words:
-                if len(value_words) > 1:  # one word is a value, not a call
-                    targets += started(value_words) or []
-                add(pwsh_command_writes(value_words) + dotnet_writes(value_words, members))
-            name = strip_scope(match.group(1))
-            # A `{...}` block may not run, or runs in a child scope: its assignments leave the name unknown.
-            known = not match.group(2) and not blocks
-            shell.set(scope, name, pwsh_value(value_words, resolve_word) if known else None)
-            continue
         while len(words) > 1 and words[0] in (".", "&"):  # dot-source and call operators
             words = words[1:]
         head = expanded(words[0])
@@ -979,12 +976,12 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         computed = g.PLACEHOLDER.fullmatch(head) or PWSH_VARIABLE.fullmatch(head)
         if computed and rest and unquote(rest[0]).lower() not in PWSH_OPERATORS:
             targets.append(unresolved("computed command name"))
-            continue
+            return
         verb = g.program(unquote(head))
         if verb in shell.aliases:
             if shell.aliases[verb] is None:
                 targets.append(unresolved(f"alias {verb}"))
-                continue
+                return
             verb = shell.aliases[verb] or verb
             words = [verb, *words[1:]]
         elif shell.unknown_alias and verb not in PWSH_ALL | PWSH_FIRST | PWSH_DEST:
@@ -1001,7 +998,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 shell.aliases[literal[0].lower()] = g.program(literal[1])
             else:
                 shell.unknown_alias = True
-            continue
+            return
         if verb in PWSH_SET_VARIABLE:
             name = next((items for kind, p, items in arguments if p.startswith("-n") and kind != "switch"),
                         positional[0] if positional else [])
@@ -1020,10 +1017,10 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 shell.change_directory(scope, home if not path else None)
             if verb in ("push-location", "pushd"):
                 shell.pushes += 1
-            continue
+            return
         if verb in PWSH_POP:
             shell.pop_location(scope)
-            continue
+            return
         if verb in PWSH_EVAL:
             code = next((items for kind, p, items in arguments if p.startswith("-c")),
                         positional[0] if positional else [])
@@ -1032,7 +1029,7 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
                 targets.append(unresolved("Invoke-Expression of a string the call does not spell out"))
             else:
                 targets += pwsh_writes(literal, home, shell=shell)
-            continue
+            return
         if verb == "start-process":
             file = next((items for kind, _, items in arguments if kind == "path"), positional[0] if positional else [])
             argument_list = next((items for kind, p, items in arguments if p.startswith("-arg")), [])
@@ -1049,13 +1046,50 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None)
         found = started(words)
         if found is not None:
             targets += found
-            continue
+            return
         loop = g.PLACEHOLDER.fullmatch(words[1]) if verb == "foreach" and len(words) > 1 else None
         head_words = members.get(int(loop.group(1)), []) if loop else []
         if head_words and PWSH_VARIABLE.fullmatch(head_words[0]):  # `foreach ($d in ...)` rebinds $d
             shell.set(scope, strip_scope(head_words[0][1:]), None)
         add(pwsh_command_writes([verb, *words[1:]] if verb != g.program(unquote(words[0])) else words)
             + dotnet_writes(words, members))
+
+    for words, _background, group, blocks in g.pwsh_parse(text):
+        add(redirects(words))
+        words = g.operands(words)
+        if not words:
+            continue
+        if group is not None:
+            members.setdefault(group, []).extend(words)
+            if words[0].lower() == "join-path":
+                value = join_path(words[1:], resolve_word)
+                if value is not None:
+                    values[group] = value
+        joined = " ".join(words)
+        if PWSH_INDIRECT.search(joined):
+            shell.tainted = True
+        # -OutVariable and kin rebind the variable they name.
+        for kind, _parameter, items in pwsh_arguments(words):
+            if kind == "variable":
+                for item in items:
+                    shell.set(scope, strip_scope(unquote(item).lstrip("+")), None)
+        assignment = g.pwsh_assignment(words)
+        if assignment is None:
+            run(words)
+            continue
+        names, plainly, value_words = assignment
+        called = g.pwsh_called(words)
+        if called:
+            run(called)
+        else:
+            add(dotnet_writes(value_words, members))
+        listed = g.PLACEHOLDER.match(words[0])  # `($a, $b) = ...`
+        for word in members.get(int(listed.group(1)), []) if listed else []:
+            names += [variable.group(1) or variable.group(2) for variable in PWSH_VARIABLE.finditer(word)]
+        # A `{...}` block may not run, or runs in a child scope: its assignments leave the name unknown.
+        value = pwsh_value(value_words, resolve_word) if plainly and not blocks else None
+        for name in names:
+            shell.set(scope, strip_scope(name), value)
     return targets
 
 
