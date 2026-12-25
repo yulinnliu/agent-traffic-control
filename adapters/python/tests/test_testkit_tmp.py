@@ -397,15 +397,14 @@ def test_the_registry_format(atc_tmp: Path, tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
-def test_a_four_column_registry_is_read_and_kept(atc_tmp: Path, tmp_path: Path) -> None:
+def test_a_line_of_another_width_is_no_scratch_and_stays_in_the_file(atc_tmp: Path, tmp_path: Path) -> None:
     old = f"project\tscratch\ttree\tcreated_utc\nalpha\t{atc_tmp / 'old'}\t{tmp_path}\t2026-11-06T01:02:03Z\n"
     (atc_tmp / "scratch-dirs.tsv").write_bytes(old.encode())
-    assert scratch.registered(atc_tmp) == [scratch.Row("alpha", str(atc_tmp / "old"), str(tmp_path),
-                                                       "2026-11-06T01:02:03Z")]
+    assert scratch.registered(atc_tmp) == []
     scratch.register(atc_tmp, atc_tmp / "new", tmp_path, task="ATC-0008")
     lines = (atc_tmp / "scratch-dirs.tsv").read_text(encoding="utf-8").splitlines()
     assert lines[0] == scratch.REGISTRY_HEADER and lines[1] == old.splitlines()[1]
-    assert [row.task for row in scratch.registered(atc_tmp)] == ["", "ATC-0008"]
+    assert [row.task for row in scratch.registered(atc_tmp)] == ["ATC-0008"]
 
 
 def test_a_scratch_gets_one_line(atc_tmp: Path, tmp_path: Path) -> None:

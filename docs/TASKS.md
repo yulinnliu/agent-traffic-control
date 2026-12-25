@@ -41,7 +41,7 @@ The section may carry prose after its lines; tools read only the prefix line and
 | `authority` | yes | the six booleans `edit`, `commit`, `push_topic`, `integrate_main`, `push_main`, `deploy`, and no other key |
 | `authority_basis` | when any of `push_topic`, `integrate_main`, `push_main`, `deploy` is `true` | the Owner's words granting it, quoted |
 | `keep` | no | what `atc task close` keeps permanently, a list of `worktree`, `scratches` and `reports` (§ Close-out) |
-| `decisions` | no | the Owner's rulings on the task, a list of text lines (an object is also accepted); `atc task update --decision` appends one |
+| `decisions` | no | the Owner's rulings on the task, a list of text lines; `atc task update --decision` appends one |
 
 Other keys (`repository_identity_status`, `writer`,
 `verification_requirements`, `execution_context`, `delivery`) are optional

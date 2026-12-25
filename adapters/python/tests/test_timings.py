@@ -97,9 +97,10 @@ NEW = {"project": "root", "atc_version": "0.9.0", "testkit_version": "0.16.0"}
 
 
 @pytest.mark.unit
-def test_the_report_groups_by_project_and_versions_and_names_old_records_by_their_task() -> None:
+def test_the_report_groups_by_project_and_versions_and_skips_a_record_without_a_project() -> None:
     records = [
         record(task="HQT-0001", seconds=4.0),
+        record(project="", seconds=4.0),
         record(**NEW, sha="b", passed=8, failed=1, skipped=1, selection="related"),
         record(**NEW, sha="c", command="verify", stage="checks", seconds=3.0),
         record(**NEW, sha="c", command="verify", stage="inputs", seconds=7.0, selection="full"),
@@ -110,29 +111,27 @@ def test_the_report_groups_by_project_and_versions_and_names_old_records_by_thei
         record(**NEW, sha="d", command="prepush", stage="reused", seconds=0.0, result="REUSED"),
         record(task="ZZ-0001", time="2026-11-16T00:00:00Z"),
     ]
-    rows = timings_report.summarize(records, lambda task: {"HQT": "hami-quant-trading"}.get(task.split("-")[0]))
-    unknown, hqt, root = rows
-    assert (hqt["project"], hqt["atc"], hqt["testkit"], hqt["runs"], hqt["tests"]) == (
-        "hami-quant-trading", "-", "-", 1, 0)
+    unnamed, root = timings_report.summarize(records)
+    assert (unnamed["project"], unnamed["atc"], unnamed["testkit"], unnamed["runs"], unnamed["tests"]) == (
+        "-", "-", "-", 1, 0)
     assert root["project"] == "root" and (root["atc"], root["testkit"]) == ("0.9.0", "0.16.0")
     assert (root["runs"], root["tests"], root["test_seconds"]) == (3, 30, 50.0)
     assert root["seconds_per_test"] == round(40.0 / 30, 3)
     assert (root["full_runs"], root["full_seconds"], root["reuse"], root["reused_runs"]) == (1, 40.0, 0.5, 1)
     assert [command["command"] for command in root["commands"]] == ["prepush", "test", "verify"]
-    assert unknown["project"] == "-"
-    assert timings_report.summarize(records, {}.get, since="2026-11-17")[-1]["project"] == "root"
-    assert [row["project"] for row in timings_report.summarize(records, {}.get, project="root")] == ["root"]
+    assert timings_report.summarize(records, since="2026-11-17")[-1]["project"] == "root"
+    assert [row["project"] for row in timings_report.summarize(records, project="root")] == ["root"]
 
 
 @pytest.mark.unit
 def test_the_report_prints_a_table_or_one_json_object(capsys: pytest.CaptureFixture[str]) -> None:
     records = [record(**NEW, passed=4, failed=0, skipped=0, selection="full")]
-    assert timings_report.report(records, {}.get) == 0
+    assert timings_report.report(records) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0].split() == list(timings_report.COLUMNS)
     assert lines[1].split() == ["root", "0.9.0", "0.16.0", "1", "4", "10.0", "2.5", "1", "10", "-", "0"]
     assert lines[2].split()[0] == "test"
-    assert timings_report.report(records, {}.get, as_json=True) == 0
+    assert timings_report.report(records, as_json=True) == 0
     assert json.loads(capsys.readouterr().out)["groups"][0]["seconds_per_test"] == 2.5
-    assert timings_report.report([], {}.get) == 0
+    assert timings_report.report([]) == 0
     assert capsys.readouterr().out == "no stage-time records\n"

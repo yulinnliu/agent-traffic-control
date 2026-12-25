@@ -28,7 +28,6 @@ REGISTRY_NAME = "scratch-dirs.tsv"
 LOCK_NAME = "scratch-dirs.lock"
 REGISTRY_HEADER = "project\tscratch\ttree\tcreated_utc\ttask\tsource\tcommit"
 HEADER_START = "project\tscratch\t"
-OLD_FIELDS = 4
 PRUNE_AGE = timedelta(days=7)
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 LOCK_SECONDS = 60.0
@@ -36,14 +35,14 @@ WINDOW_HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
 class Row(NamedTuple):
-    """A registry line; a line of the four-column format has an empty task, source and commit."""
+    """A registry line."""
     project: str
     scratch: str
     tree: str
     created_utc: str
-    task: str = ""
-    source: str = ""
-    commit: str = ""
+    task: str
+    source: str
+    commit: str
 
 
 def _is_reserved(name: str) -> bool:
@@ -202,7 +201,7 @@ def _registry_lines(root: Path) -> list[str]:
 
 def _parse(line: str) -> Row | None:
     fields = line.split("\t")
-    return Row(*fields) if len(fields) in (OLD_FIELDS, len(Row._fields)) else None
+    return Row(*fields) if len(fields) == len(Row._fields) else None
 
 
 def _write_registry(root: Path, lines: Iterable[str]) -> None:

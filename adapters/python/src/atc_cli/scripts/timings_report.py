@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 import json
 
@@ -60,24 +60,15 @@ class Group:
         }
 
 
-def project_of(record: dict, by_task: Callable[[str], str | None]) -> str:
-    """The record's project; a record written before it carried one, the project its first task's prefix names."""
-    named = record.get("project")
-    if isinstance(named, str) and named:
-        return named
-    task = str(record.get("task") or "").split(elapsed.TASK_SEPARATOR)[0]
-    return (by_task(task) if task else None) or UNKNOWN
-
-
-def summarize(records: Iterable[dict], by_task: Callable[[str], str | None], project: str | None = None,
-              since: str | None = None) -> list[dict]:
-    """One row per project, atc version and testkit version, each with one row per command under ``commands``."""
+def summarize(records: Iterable[dict], project: str | None = None, since: str | None = None) -> list[dict]:
+    """One row per project, atc version and testkit version, each with one row per command under ``commands``. A
+    record without a project is skipped; one whose project is empty counts under ``-``."""
     groups: dict[tuple[str, str, str], Group] = {}
     commands: dict[tuple[str, str, str, str], Group] = {}
     for record in records:
-        if since and str(record.get("time", "")) < since:
+        if not isinstance(record.get("project"), str) or (since and str(record.get("time", "")) < since):
             continue
-        key = (project_of(record, by_task), record.get("atc_version") or UNKNOWN,
+        key = (record["project"] or UNKNOWN, record.get("atc_version") or UNKNOWN,
                record.get("testkit_version") or UNKNOWN)
         if project and key[0] != project:
             continue
@@ -114,9 +105,9 @@ def render(rows: list[dict]) -> list[str]:
                       for index, (cell, width) in enumerate(zip(line, widths))).rstrip() for line in table]
 
 
-def report(records: Iterable[dict], by_task: Callable[[str], str | None], *, project: str | None = None,
-           since: str | None = None, as_json: bool = False) -> int:
-    rows = summarize(records, by_task, project, since)
+def report(records: Iterable[dict], *, project: str | None = None, since: str | None = None,
+           as_json: bool = False) -> int:
+    rows = summarize(records, project, since)
     if as_json:
         print(json.dumps({"groups": rows}, indent=2))
         return 0

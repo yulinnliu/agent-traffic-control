@@ -409,6 +409,8 @@ runs, and reruns the command after a `WinError 32`. Cutting a release is the
 maintainer's `docs/development/RELEASING.md`; building and publishing the
 docs site is `docs/development/DOCS_SITE.md`.
 
+Upgrading from 0.x: `MIGRATION.md`.
+
 On a host whose workspace directory is itself the ATC checkout, its
 `workspace.yaml` names it with `governance_checkout: .`. Without that line
 `atc sync` and `atc add` stop with `GOVERNANCE_CHECKOUT_UNSET`, and the

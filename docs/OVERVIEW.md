@@ -199,7 +199,7 @@ gone. `skill_harnesses` in `workspace.yaml` picks which of `.claude/`,
 | `adapters/python/` | The Python reference implementation of the tools |
 | `adapters/python/atc-testkit/` | The test kit behind `atc test`, which projects vendor as a wheel |
 | `.atc/tasks/` | This repository's task records |
-| `docs/` | How the tools work: `WORKFLOW.md` walks one task; `LAYOUT.md`, `TASKS.md`, `TESTKIT.md`, `ENFORCEMENT.md` and `ATC_HOME.md` are the references |
+| `docs/` | How the tools work: `WORKFLOW.md` walks one task; `LAYOUT.md`, `TASKS.md`, `TESTKIT.md`, `ENFORCEMENT.md` and `ATC_HOME.md` are the references; `MIGRATION.md` upgrades a workspace from 0.x |
 | `workspace.yaml.example` | The machine-local map from project name to repository, worktree and state roots |
 
 Contracts are files: Markdown rules, YAML policies, JSON Schemas, git

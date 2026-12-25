@@ -537,6 +537,14 @@ def test_tests_none_needs_a_decision_line(extra: dict, flagged: bool) -> None:
     assert any(p.startswith("tests-none-undecided: DEMO-0001.yaml:") for p in found) == flagged
 
 
+@pytest.mark.parametrize("decisions, valid", [(["Owner: yes"], True), ({"Owner": "yes"}, False), ([""], False)],
+                         ids=["list", "object", "empty line"])
+def test_decisions_are_a_list_of_text_lines(decisions: object, valid: bool) -> None:
+    found = task_records.record_problems("DEMO-0001.yaml", record("DEMO-0001", "claude+DEMO-0001", decisions=decisions),
+                                         "DEMO", task_records.validator())
+    assert (found == []) if valid else any("decisions" in p for p in found)
+
+
 # --project root and the prefix of a record --task
 
 

@@ -35,7 +35,7 @@
       "uniqueItems": true,
       "items": {"enum": ["worktree", "scratches", "reports"]}
     },
-    "decisions": {"anyOf": [{"type": "array", "items": {"type": "string", "minLength": 1}}, {"type": "object"}]}
+    "decisions": {"type": "array", "items": {"type": "string", "minLength": 1}}
   },
   "allOf": [
     {

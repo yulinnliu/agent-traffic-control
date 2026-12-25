@@ -1,0 +1,57 @@
+# Migrating from 0.x to 1.0.0
+
+1.0.0 drops the formats and spellings in the table below. The table starts
+at 0.19.0; from an older release, read the `## Breaking` sections in between
+first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
+
+## Upgrade
+
+1. In each project, under the installed 0.x: bring what the table marks with
+   **first** to its new form, on `main`.
+2. With no session running, the Owner installs 1.0.0 (`WORKFLOW.md` § Installing
+   a release).
+3. `atc guard`; when it reports an entry as missing or outdated,
+   `atc guard --install`.
+4. `atc sync`. Until then a project's task commands stop with
+   `RELEASE_MISMATCH`.
+5. Change old command spellings in the project's scripts and CI, then push.
+
+## Old and new
+
+An old command or option is a usage error, exit 2.
+
+| 0.19.0 | 1.0.0 |
+| --- | --- |
+| `atc test --list [ID]` | `atc scratch list [ID]`; its `--json` rows are under `scratches`, not `items` |
+| `atc test ID --clean` | `atc scratch clean ID`; it exits 3, not 1, when it deleted a scratch and was refused another |
+| `atc sync`, `push`, `add` and `guard --install` exit 1 or 2 when they stopped after a change | they exit 3; their 1 and 2 mean that nothing changed |
+| `atc test ID --json` without `--candidate` | a usage error; a run ignored it |
+| `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
+| `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks`, `--live-codex-hooks` |
+| `atc doctor` exits 1 on a NOTE | exits 1 on an ERROR alone |
+| `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, `PROJECT_PROBLEMS` |
+| `atc guard --json`: `legacy` | gone |
+| **first**: `atc-testkit` older than 0.22.0 | 0.22.0 or later (`TESTKIT.md` § Upgrading a project's testkit) |
+| **first**: `[tool.atc-testkit]` `lint_scope` | no key |
+| **first**: reports `atc-verification-report/1`, `/2` | `/3`; another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |
+| **first**: a digest of raw bytes in `dependency_inputs` | the SHA-256 of the bytes without carriage returns |
+| **first**: a task record's `decisions` as an object | a list of text lines |
+| **first**: an open task on a branch `worktree-<harness>+<ID>`, or with a lock other than `<harness>:<ID>` | integrated or closed; later it is `IDENTITY_MISMATCH` |
+| evidence `atc-verification-evidence/2` | `/3` alone |
+| `~/.atc/enforcement/pretooluse.json` | read by nothing; delete it |
+| lines without `project` in `~/.atc/run/timings.jsonl` | skipped |
+| four-column lines in `<tmp>/scratch-dirs.tsv` | no registered scratch |
+| `atc_testkit.stages.worker_memory` | `worker_memory_source`, whose first value it is |
+
+## Check
+
+`atc --version` prints `atc 1.0.0`, `atc doctor` prints `READY` and exits 0, and
+`atc sync --check` exits 0 with `current` for each project that is checked out.
+
+## Way back
+
+With no session running, the Owner installs v0.19.0 again and runs
+`atc sync --revision 7d03cc6e6b87239f7242d4deaa82cff569e88a99`, the commit of
+v0.19.0. Scripts and CI take the old spellings again; the rows marked **first**
+stay, since 0.19.0 accepts their new form. `atc doctor` of 0.19.0 reports
+`ATC_BELOW_MIN` while `main` asks for 1.0.0.

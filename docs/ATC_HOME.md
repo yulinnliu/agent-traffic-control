@@ -196,8 +196,6 @@ so `atc scratch clean ID` and `atc task close` remove it.
 - `source`, `commit`: the source repository or worktree and the full commit
   of a scratch `atc test ID --sha SHA` or `atc checkout` made; empty for
   other scratches.
-  A line of the four-column format reads with the three empty, and a change
-  to the file keeps it as it is.
 - `atc test ID` and `atc test ID --mutants FILE` add the line at the start of a run
   whenever the scratch has none, whether or not the directory already
   exists. An empty task of an existing line is filled; a line that names

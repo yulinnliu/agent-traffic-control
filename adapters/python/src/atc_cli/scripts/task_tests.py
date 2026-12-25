@@ -277,23 +277,11 @@ def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ:
                                "--tests", *tests], environ)
 
 
-def timings(root: Path, environ: dict[str, str], args: argparse.Namespace) -> int:
-    """`atc test --timings`: the host's stage-time records; a record without a project is named by its task's
-    prefix."""
+def timings(environ: dict[str, str], args: argparse.Namespace) -> int:
+    """`atc test --timings`: the host's stage-time records."""
     import timings_report
     from atc_testkit import elapsed, stages
-    ws = task_records.workspace(root, environ)
-    projects: dict[str, str | None] = {}
-
-    def by_task(task: str) -> str | None:
-        prefix = task.rsplit("-", 1)[0]
-        if prefix not in projects:
-            try:
-                projects[prefix] = task_records.project_of_task(ws, task).name
-            except Refusal:
-                projects[prefix] = None
-        return projects[prefix]
-    return timings_report.report(elapsed.records(stages.pool_directory(environ)), by_task, project=args.project,
+    return timings_report.report(elapsed.records(stages.pool_directory(environ)), project=args.project,
                                  since=args.since, as_json=args.json)
 
 
@@ -319,7 +307,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         if args.timings:
             if args.task or rest or args.sha or args.all:
                 parser.error("--timings takes no ID, tests, --sha or --all")
-            return timings(root, environ, args)
+            return timings(environ, args)
         if args.project or args.since:
             parser.error("--project and --since go with --timings")
         if args.task is None:

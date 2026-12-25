@@ -628,8 +628,8 @@ place.
   - `reuse`: the files reused out of those evidence split.
   - `reused-runs`: the runs a covering record replaced whole.
 
-  Under each row is one line per command. A record without `project` takes
-  the project of its task's prefix; versions it lacks show as `-`.
+  Under each row is one line per command. A record without `project` is
+  skipped; an empty project or version shows as `-`.
 - No evidence record or report carries a stage time.
 
 ## Pre-push gate
