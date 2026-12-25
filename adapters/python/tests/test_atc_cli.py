@@ -3,7 +3,9 @@ dispatch of `atc` and `atc-maintain`, and the missing-dependency message."""
 from __future__ import annotations
 
 import argparse
+import importlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -19,11 +21,29 @@ from atc_testkit import check, gate
 
 pytestmark = pytest.mark.integration
 
-SUBCOMMANDS = [
-    ("task",), ("task", "create"), ("task", "update"), ("task", "list"), ("task", "resume"), ("task", "close"),
-    ("test",), ("integrate",), ("push",), ("init",), ("add",), ("remove",), ("sync",), ("doctor",), ("guard",),
-    ("checkout",), ("hook",),
-]
+
+
+def command_tree() -> dict[tuple[str, ...], argparse.ArgumentParser]:
+    """Every command and subcommand of `atc` with its parser, from `COMMANDS`; `hook` parses its own arguments."""
+    atc_cli.scripts_on_path()
+    found: dict[tuple[str, ...], argparse.ArgumentParser] = {}
+
+    def walk(name: tuple[str, ...], parser: argparse.ArgumentParser) -> None:
+        found[name] = parser
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for choice, child in action.choices.items():
+                    walk((*name, choice), child)
+    for command, module in atc_cli.COMMANDS.items():
+        build = importlib.import_module(module).build_parser
+        walk((command,), build(command) if module == "bootstrap" else build())
+    return found
+
+
+PARSERS = command_tree()
+SUBCOMMANDS = [*PARSERS, (atc_cli.HOOK,)]
+# The commands that do something: those with no subcommand of their own.
+LEAVES = [name for name in SUBCOMMANDS if not any(other[:-1] == name for other in SUBCOMMANDS)]
 
 # A directory without workspace.yaml is not a canonical checkout, so the guard lets the command through.
 NOT_CANONICAL = Path(__file__).resolve().parent
@@ -111,6 +131,10 @@ def test_a_missing_dependency_names_the_reinstall_command(monkeypatch: pytest.Mo
     expected = f'uv sync --locked --directory "{Path(atc_cli.__file__).resolve().parents[2]}"'
     assert err.startswith("ERROR MISSING_DEPENDENCY atc doctor needs the module 'atc_missing_dependency_probe'")
     assert expected in err and "Traceback" not in err
+    assert call(["doctor", "--json"]) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert list(result.values())[:4] == ["atc doctor", "ERROR", 2, expected]
+    assert result["refusal"]["reason"] == "MISSING_DEPENDENCY"
 
 
 @pytest.fixture(autouse=True)
@@ -139,6 +163,10 @@ def test_outside_any_workspace_a_command_stops_and_init_doctor_and_help_act_on_t
     err = capsys.readouterr().err
     assert err.startswith(f"STOP WORKSPACE_NOT_FOUND: no workspace.yaml in {outside.resolve()} or any parent\n")
     assert "hint: " in err
+    assert call(["task", "list", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert list(result)[:4] == ["command", "verdict", "exit_code", "hint"]
+    assert list(result.values())[:3] == ["atc task list", "STOP", 1] and result["hint"].startswith("run atc inside")
     seen: list[Path] = []
     monkeypatch.setattr(doctor, "main", lambda rest, root: seen.append(root) or 0)
     assert call(["doctor"]) == 0 and seen == [outside.resolve()]
@@ -265,6 +293,11 @@ def test_a_canonical_checkout_off_main_refuses_every_command_but_doctor_and_help
         assert atc_cli._guard(command, [], canonical) == 2
     assert atc_cli._guard("doctor", [], canonical) is None
     assert atc_cli._guard("integrate", ["--help"], canonical) is None
+    capsys.readouterr()
+    assert atc_cli.main(["sync", "--json"], checkout=canonical) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert list(result.values())[:3] == ["atc sync", "ERROR", 2] and result["hint"].startswith("switch it back to main")
+    assert result["refusal"]["reason"] == "CHECKOUT_NOT_MAIN"
     git(canonical, "switch", "-q", "--detach")
     assert atc_cli._guard("sync", [], canonical) == 2
     assert "is on a detached HEAD" in capsys.readouterr().err
@@ -322,6 +355,9 @@ def test_an_unreadable_canonical_checkout_refuses(canonical: Path, capsys: pytes
     (canonical / ".git" / "HEAD").write_text("garbage\n", encoding="utf-8")
     assert atc_cli._guard("sync", [], canonical) == 2
     assert capsys.readouterr().err.startswith(f"ERROR CHECKOUT_UNREADABLE {canonical} ")
+    assert atc_cli.main(["sync", "--json"], checkout=canonical) == 2
+    result = json.loads(capsys.readouterr().out)
+    assert list(result.values())[:3] == ["atc sync", "ERROR", 2] and result["hint"].startswith("repair the checkout's")
     import doctor
     assert doctor.checkout_check(canonical).status == "ERROR"
 

@@ -128,15 +128,12 @@ def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
         return None
     current = checkout_guard.state(checkout)
     if current.unreadable:
-        print(f"ERROR CHECKOUT_UNREADABLE {checkout} holds workspace.yaml but its Git state cannot be read "
-              f"({current.unreadable})", file=sys.stderr)
-        print("hint: repair the checkout's Git state; atc cannot confirm it is on main", file=sys.stderr)
-        return 2
+        return refused(command, rest, "CHECKOUT_UNREADABLE",
+                       f"{checkout} holds workspace.yaml but its Git state cannot be read ({current.unreadable})",
+                       "repair the checkout's Git state; atc cannot confirm it is on main", 2)
     if current.off_main:
-        print(f"ERROR CHECKOUT_NOT_MAIN {checkout_guard.describe(checkout, current)}", file=sys.stderr)
-        print("hint: switch it back to main; topics live in task worktrees (root AGENTS.md § Changing this repo)",
-              file=sys.stderr)
-        return 2
+        return refused(command, rest, "CHECKOUT_NOT_MAIN", checkout_guard.describe(checkout, current),
+                       "switch it back to main; topics live in task worktrees (root AGENTS.md § Changing this repo)", 2)
     if current.dirty:
         print(f"WARNING CHECKOUT_DIRTY {checkout} has tracked modifications; atc and sessions read them", file=sys.stderr)
     return None
@@ -145,7 +142,6 @@ def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
 def _release_pin(command: str, rest: list[str], root: Path) -> int | None:
     """STOP when the installed release acts on a project pinned to another release (`release_pin`)."""
     scripts_on_path()
-    import cli_conventions
     import release_pin
     if not release_pin.guarded(command, rest):
         # An install from the package index reads its release in the content repository: only for a guarded call.
@@ -153,7 +149,7 @@ def _release_pin(command: str, rest: list[str], root: Path) -> int | None:
     environ = dict(os.environ)
     refusal = release_pin.check(command, rest, root, release_pin.installed(repo=lambda: release_pin.history(root)),
                                 os.getcwd(), environ)
-    return None if refusal is None else cli_conventions.refuse(refusal, wants_json(rest))
+    return None if refusal is None else refused(command, rest, refusal.token, refusal.detail, refusal.hint, refusal.code)
 
 
 def package_version() -> str:
@@ -237,19 +233,14 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
         root = resolve_root(explicit_root, dict(os.environ), Path.cwd())
     except WorkspaceNotFound as missing:
         if command not in ROOTLESS and not any(arg in ("-h", "--help") for arg in rest):
-            scripts_on_path()
-            import cli_conventions
-            return cli_conventions.refuse(cli_conventions.Refusal(
-                "WORKSPACE_NOT_FOUND", f"no workspace.yaml in {missing} or any parent",
-                "run atc inside a workspace directory, pass --root DIR or set ATC_ROOT; atc init creates one"),
-                wants_json(rest))
+            return refused(command, rest, "WORKSPACE_NOT_FOUND", f"no workspace.yaml in {missing} or any parent",
+                           "run atc inside a workspace directory, pass --root DIR or set ATC_ROOT; atc init creates one", 1)
         root = Path.cwd().resolve()
-    refused = _guard(command, rest, checkout or GUARDED_CHECKOUT or root)
-    if refused is not None:
-        return refused
-    refused = _release_pin(command, rest, root)
-    if refused is not None:
-        return refused
+    code = _guard(command, rest, checkout or GUARDED_CHECKOUT or root)
+    if code is None:
+        code = _release_pin(command, rest, root)
+    if code is not None:
+        return code
     program = sys.argv[0]
     sys.argv[0] = f"atc {command}"
     try:
@@ -258,12 +249,21 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
                              lambda: _dispatch(command, rest, root))
         return _dispatch(command, rest, root)
     except ModuleNotFoundError as error:
-        print(f"ERROR MISSING_DEPENDENCY atc {command} needs the module {error.name!r}, which this installation lacks",
-              file=sys.stderr)
-        print(f"hint: {reinstall_command()}", file=sys.stderr)
-        return 2
+        return refused(command, rest, "MISSING_DEPENDENCY",
+                       f"atc {command} needs the module {error.name!r}, which this installation lacks",
+                       reinstall_command(), 2)
     finally:
         sys.argv[0] = program
+
+
+def refused(command: str, rest: list[str], token: str, detail: str, hint: str | None, code: int) -> int:
+    """Print a refusal the dispatcher makes before the command runs, under `--json` in the envelope too."""
+    scripts_on_path()
+    import cli_conventions
+    refusal = cli_conventions.Refusal(token, detail, hint, code)
+    if not wants_json(rest):
+        return cli_conventions.refuse(refusal)
+    return enveloped(command_name("atc", command, rest, GROUPED), lambda: cli_conventions.refuse(refusal, True))
 
 
 def enveloped(name: str, run) -> int:

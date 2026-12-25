@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import re
 from pathlib import Path
@@ -11,9 +12,13 @@ import cli_conventions
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import pytest
 from test_atc_cli import (  # noqa: F401  (fixtures)
-    NOT_CANONICAL, SUBCOMMANDS, _a_workspace_above_nothing, ascii_stdout, call, parsers)
+    LEAVES, NOT_CANONICAL, PARSERS, SUBCOMMANDS, _a_workspace_above_nothing, ascii_stdout, call, parsers)
+
+from test_tooling import make_workspace, run_git
 
 pytestmark = pytest.mark.integration
+CONTRACT = Path(__file__).resolve().parents[3] / "shared" / "conformance" / "CLI.md"
+TASK = "DEMO-0001"
 
 METAVAR_WORDS = {"NAME", "ID", "SHA", "DIR", "FILE", "PATH", "TEXT", "URL", "OWNER", "REPO", "PROJECT", "COMMAND",
                  "N", "EVENT_ID", "TITLE", "TAG", "DATE"}
@@ -102,6 +107,168 @@ def test_atc_wraps_a_json_result_and_keeps_the_exit_code(monkeypatch: pytest.Mon
                                                    "hint": None, "tasks": []}
 
 
+def without_json() -> dict[tuple[str, ...], set[str]]:
+    """The commands CLI.md § Output lists as taking no `--json`, each with the options it takes it with."""
+    table = CONTRACT.read_text(encoding="utf-8").split("These commands take no `--json`:")[1].split("\n\n")[1]
+    found: dict[tuple[str, ...], set[str]] = {}
+    for row in table.splitlines()[2:]:
+        cell = row.split("|")[1]
+        command, _, excepted = cell.partition("except with")
+        [name] = re.findall(r"`atc ([^`]+)`", command)
+        found[tuple(name.split())] = set(re.findall(r"`(--[a-z]+)`", excepted))
+    return found
+
+
+def forms_of_test() -> dict[str, list[str]]:
+    """The arguments of each form of `atc test`: the plain run under "", the others under their option."""
+    [group] = PARSERS[("test",)]._mutually_exclusive_groups
+    forms = {"": [TASK]}
+    for action in group._group_actions:
+        [option] = action.option_strings
+        forms[option] = [TASK, option, *(["mutants.json"] if action.nargs != 0 else [])]
+    forms["--timings"], forms["--private"] = ["--timings"], ["--private"]
+    return forms
+
+
+def test_every_command_takes_json_or_is_listed_as_taking_none(capsys: pytest.CaptureFixture[str]) -> None:
+    listed = without_json()
+    assert set(listed) <= set(LEAVES), "a row names no command"
+    assert {name for name, excepted in listed.items() if excepted} == {("test",)}
+    for name in LEAVES:
+        takes = name in PARSERS and any("--json" in action.option_strings for action in PARSERS[name]._actions)
+        assert takes == (name not in listed or bool(listed[name])), " ".join(name)
+    forms = forms_of_test()
+    assert listed[("test",)] <= set(forms)
+    for form, arguments in forms.items():
+        if form in listed[("test",)]:
+            continue
+        tail = ["--", "x"] if form == "--private" else []
+        assert call(["test", *arguments, "--json", *tail]) == 2, form
+        captured = capsys.readouterr()
+        assert "--json goes with --candidate or --timings" in captured.err and captured.out == "", form
+
+
+# One call per command that takes `--json`, and per form of `atc test` that does: its arguments and its exit code.
+SHAPES = {
+    ("task", "create"): (["a title", "--project", "absent"], 2),
+    ("task", "update"): ([TASK, "--decision", "x"], 2),
+    ("task", "list"): (["--project", "demo"], 0),
+    ("task", "resume"): ([TASK], 2),
+    ("task", "report"): ([TASK], 2),
+    ("task", "close"): ([TASK], 2),
+    ("task", "cost"): (["--project", "demo"], 0),
+    ("policy", "render"): ([TASK], 2),
+    ("integrate",): ([TASK, "--check"], 1),
+    ("push",): (["root", "--check"], 1),
+    ("init",): (["--governance-source", "owner/repo"], 1),
+    ("add",): (["Bad_Name"], 2),
+    ("remove",): (["demo", "--check"], 0),
+    ("sync",): (["demo", "--check"], 1),
+    ("doctor",): ([], 1),
+    ("guard",): ([], 1),
+    ("checkout",): (["demo", "0" * 40], 1),
+    ("test", "--candidate"): ([TASK, "--candidate"], 2),
+    ("test", "--list"): (["--list"], 0),
+    ("test", "--timings"): (["--timings"], 0),
+}
+
+
+def test_every_json_result_starts_with_the_same_four_keys(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                          monkeypatch: pytest.MonkeyPatch, atc_tmp: Path,
+                                                          capsys: pytest.CaptureFixture[str]) -> None:
+    listed = without_json()
+    assert set(SHAPES) == ({name for name in LEAVES if name not in listed}
+                           | {(*name, form) for name, forms in listed.items() for form in forms})
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    with (project / "AGENTS.md").open("a", encoding="utf-8") as handle:
+        handle.write("\n## Task records\n\n- Task prefix: DEMO\n")
+    run_git(project, "commit", "-q", "-am", "declare the prefix")
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("ATC_ROOT", str(root))
+    monkeypatch.chdir(root)
+    wrong = {}
+    for command, (arguments, expected) in SHAPES.items():
+        words = [word for word in command if not word.startswith("-")]
+        capsys.readouterr()
+        code = call(["--root", str(root), *words, *arguments, "--json"])
+        captured = capsys.readouterr()
+        try:
+            result = json.loads(captured.out)
+        except ValueError:
+            wrong[command] = (code, captured.out, captured.err)
+            continue
+        if (list(result)[:4] != ["command", "verdict", "exit_code", "hint"] or result["exit_code"] != code
+                or result["command"] != "atc " + " ".join(words) or code != expected
+                or not isinstance(result["hint"], str | None)):
+            wrong[command] = (code, result, captured.err)
+    assert not wrong, "\n".join(f"{command}: {found}" for command, found in wrong.items())
+
+
+def test_init_prints_its_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                capsys: pytest.CaptureFixture[str]) -> None:
+    import bootstrap
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda name: "atc")
+    assert call(["--root", str(tmp_path), "init", "--governance-source", "owner/repo", "--json"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "command": "atc init", "verdict": "INITIALIZED", "exit_code": 0, "hint": None,
+        "workspace": str(tmp_path.resolve()), "governance_source": "owner/repo", "install": None}
+    assert captured.err.startswith("INITIALIZED workspace.yaml")
+    monkeypatch.setattr(bootstrap.shutil, "which", lambda name: None)
+    assert call(["--root", str(tmp_path), "init", "--governance-source", "owner/repo", "--force", "--json"]) == 0
+    source = tmp_path.resolve().as_uri()
+    assert json.loads(capsys.readouterr().out)["install"] == (
+        f'uv tool install --force "git+{source}@TAG#subdirectory=adapters/python"')
+
+
+@pytest.mark.parametrize(("reply", "code"), [("y\n", 0), ("n\n", 1), ("", 1)], ids=["yes", "no", "end of input"])
+def test_remove_asks_on_stderr_and_an_end_of_input_is_no(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], reply: str, code: int) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory)
+    path = root / "workspace.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("governance_checkout: .\n", "")
+                    + "skill_harnesses:\n  demo: [claude]\n", encoding="utf-8")
+    (root / "atc-manifest.yaml").unlink()  # a workspace directory that is no governance checkout
+    worktrees = root / "worktrees" / "demo"
+    worktrees.mkdir(parents=True)
+    before = path.read_bytes()
+    listing = {"project": "demo", "drops": ["projects.demo", "skill_harnesses.demo"],
+               "removes": [str(worktrees.resolve())],
+               "keeps": [str(project.resolve()), str((root / "state" / "demo-data").resolve())]}
+    assert call(["--root", str(root), "remove", "demo", "--check", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out) == {"command": "atc remove", "verdict": "CHECK", "exit_code": 0,
+                                                   "hint": None, **listing}
+    monkeypatch.setattr("sys.stdin", io.StringIO(reply))
+    assert call(["--root", str(root), "remove", "demo", "--json"]) == code
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert "remove demo? [y/N] " in captured.err and "  drop projects.demo from workspace.yaml" in captured.err
+    if code == 0:
+        assert result == {"command": "atc remove", "verdict": "REMOVED", "exit_code": 0, "hint": None, **listing}
+        assert not worktrees.exists() and path.read_bytes() != before
+    else:
+        assert (result["verdict"], result["refusal"]["reason"]) == ("STOP", "DECLINED") and "drops" not in result
+        assert worktrees.is_dir() and path.read_bytes() == before
+
+
+def test_a_candidate_run_the_testkit_refuses_prints_its_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                capsys: pytest.CaptureFixture[str]) -> None:
+    import git_integrate
+
+    def refuse(*_args, **_kwargs):
+        raise git_integrate.locations.Refusal("TMP_UNSUITABLE", "too long")
+    monkeypatch.setattr(git_integrate.locations, "enter", refuse)
+    assert call(["--root", str(tmp_path), "test", TASK, "--candidate", "--json"]) == 9
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert list(result.values())[:4] == ["atc test", "REFUSED", 9, None]
+    assert result["refusal"]["reason"] == "TMP_UNSUITABLE" and captured.err == "STOP TMP_UNSUITABLE: too long\n"
+
+
 @pytest.mark.parametrize(("name", "token"), [("Bad_Name", "PROJECT_NAME_INVALID"), ("root", "PROJECT_NAME_RESERVED")])
 def test_bootstrap_add_exits_2_on_an_invalid_name(name: str, token: str, tmp_path: Path,
                                                   capsys: pytest.CaptureFixture[str]) -> None:
@@ -116,10 +283,10 @@ def test_bootstrap_add_exits_2_on_an_invalid_name(name: str, token: str, tmp_pat
 def test_bootstrap_init_exits_2_on_an_invalid_governance_source_and_writes_nothing(
         source: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     import bootstrap
-    assert bootstrap.init(tmp_path, source, force=False, environ={}) == 2
+    assert bootstrap.init(tmp_path, source, force=False) == 2
     assert capsys.readouterr().err.startswith("ERROR GOVERNANCE_SOURCE_INVALID ")
     assert not (tmp_path / "workspace.yaml").exists()
-    assert bootstrap.init(tmp_path, "owner-1/repo.name_2", force=False, environ={}) == 0
+    assert bootstrap.init(tmp_path, "owner-1/repo.name_2", force=False) == 0
 
 
 def test_sync_names_an_unknown_project(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

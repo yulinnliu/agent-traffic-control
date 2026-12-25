@@ -845,8 +845,7 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT, cwd: str | N
                 print(f"WARNING {warning}", file=sys.stderr)
             return verify(target, as_json, steps)
         except locations.Refusal as refusal:
-            print(f"STOP {refusal.token}: {refusal.detail}", file=sys.stderr)
-            return refusal.code
+            return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code), as_json)
         except Refused as refusal:
             _print_refusal(refusal, {"command": "test"}, as_json)
             return refusal.code

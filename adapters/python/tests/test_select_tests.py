@@ -60,8 +60,9 @@ def test_the_declared_readers_are_the_pyproject_dependents_table(graph):
 
 def test_a_test_file_selects_itself_and_the_test_files_that_import_it(graph):
     assert chosen(graph, f"{ADAPTER}/tests/test_tooling.py") == [
-        "tests/test_bootstrap.py", "tests/test_manifest_content.py", "tests/test_select_tests.py",
-        "tests/test_shell_install.py", "tests/test_sync_commit.py", "tests/test_sync_prune.py", "tests/test_tooling.py"]
+        "tests/test_bootstrap.py", "tests/test_cli_conventions.py", "tests/test_manifest_content.py",
+        "tests/test_select_tests.py", "tests/test_shell_install.py", "tests/test_sync_commit.py",
+        "tests/test_sync_prune.py", "tests/test_tooling.py"]
     assert "tests/test_integrate_moving_main.py" in chosen(graph, f"{ADAPTER}/tests/test_git_integrate.py")
 
 

@@ -48,6 +48,12 @@ MAIN = "main"
 EVENTS: list[dict] | None = None
 # The `--json` result's `target`: the revision projects were rendered from, None until resolved.
 TARGET_EVENT: dict | None = None
+# What ended the run, the `--json` result's `refusal`: the first one printed, or the ERROR that came after it.
+REFUSAL: cli_conventions.Refusal | None = None
+# The `--json` result's `problems`: what the validation of `--check` found.
+PROBLEMS: list[str] = []
+# The checkouts of the last `run` with a stop or a collision, as its lines name them.
+STOPPED: list[str] = []
 POINTER_LINE = re.compile(rf"^{re.escape(validator.POINTER_MARKER)}.*$", re.MULTILINE)
 
 
@@ -498,7 +504,8 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
     file by its path relative to the checkout."""
     if EVENTS is not None:
         event = {"project": name, "path": str(project_path), "mode": mode, "summary": summary(plan),
-                 "items": [{"action": item.action, "path": str(item.path), "detail": item.detail}
+                 "items": [{"action": item.action, "path": str(item.path), "detail": item.detail,
+                            **({"hint": COLLISION_HINT} if item.action == "collision" else {})}
                            for item in plan if verbose or item.action != "skip"]}
         if commit is not None:
             event["commit"] = commit
@@ -523,6 +530,17 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
 
 def changes(plan: list[PlanItem]) -> bool:
     return any(item.action in ("create", "update", "prune", "collision") for item in plan)
+
+
+def refused(token: str, detail: str, hint: str | None, code: int = cli_conventions.STOP) -> int:
+    """Print a refusal on stderr and keep it for `--json`; an ERROR after a STOP replaces it, since it also sets the
+    exit code."""
+    global REFUSAL
+    refusal = cli_conventions.Refusal(token, detail, hint, code)
+    print("\n".join(refusal.lines()), file=sys.stderr)
+    if REFUSAL is None or (refusal.code == cli_conventions.ERROR and REFUSAL.code != cli_conventions.ERROR):
+        REFUSAL = refusal
+    return refusal.code
 
 
 class SyncStop(Exception):
@@ -804,10 +822,12 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
     Projects are rendered from ``target``, the checkout ``root`` as it stands by default, into the harness
     directories ``tools`` names for them (`skill_harnesses`; every one for a project it does not name), the
     opt-in skills ``adopt`` names included. The checkout's own adapters are reported only when they would
-    change; ``render_root`` writes them."""
+    change; ``render_root`` writes them. The SyncStop of a workspace root a sync commit cannot render from goes on
+    to the caller; STOPPED holds the checkouts that stopped or collide."""
     import testkit_contract
     tools = tools or {}
-    has_collision = has_pending = has_stop = False
+    STOPPED.clear()
+    has_pending = False
     if target is None:  # source mode: the checkout's own copies from its own tree
         target, checkout = checkout_target(root), True
         root_plan = root_adapter_plan(root)
@@ -820,21 +840,24 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             if checkout and root_changes:
                 raise SyncStop("ROOT_ADAPTER_DRIFT", "the ATC checkout's own adapters are not current")
             revision = root_commit_revision(root, target) if checkout else target.revision
-        except SyncStop as stop:
-            report_plan("root", root, root_plan, mode, verbose, stops=[(stop.code, stop.detail)])
-            return cli_conventions.STOP
+        except SyncStop:
+            if root_changes:
+                report_plan("root", root, root_plan, mode, verbose)
+            raise
         if not checkout:
             if root_changes or verbose:
                 report_plan("workspace", root, root_plan, mode, verbose)
-            has_collision |= root_collision
-            if not root_collision:
+            if root_collision:
+                STOPPED.append("workspace")
+            else:
                 apply_plan(root_plan, "sync")
         source = governance_source(root)
         tags = release_tags(target.repo or root, revision)
     else:
         if root_changes or render_root or not targets:
             report_plan("root", root, root_plan, "sync" if render_root else mode, verbose)
-        has_collision |= root_collision
+        if root_collision:
+            STOPPED.append("root")
         if render_root or mode == "check":
             has_pending |= root_changes
         if render_root and not root_collision:
@@ -868,9 +891,10 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         project_collision = any(item.action == "collision" for item in plan)
         if stops:
             report_plan(name, project_path, plan, mode, verbose, stops=stops)
-            has_stop = True
+            STOPPED.append(name)
             continue
-        has_collision |= project_collision
+        if project_collision:
+            STOPPED.append(name)
         has_pending |= any(item.action in ("create", "update", "prune") for item in plan)
         sha = None
         if commit and not project_collision:
@@ -878,18 +902,16 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
                 sha = sync_and_commit(project_path, plan, source, revision, tags)
             except SyncStop as stop:
                 report_plan(name, project_path, plan, mode, verbose, stops=[(stop.code, stop.detail)])
-                has_stop = True
+                STOPPED.append(name)
                 continue
         elif not commit and (not project_collision or mode == "check"):
             apply_plan(plan, mode)
         report_plan(name, project_path, plan, mode, verbose, commit=sha)
-    if has_collision or has_stop:
+    if STOPPED:
         return cli_conventions.STOP
     if mode == "check" and has_pending:
-        print("STOP DRIFT: the files above would change", file=sys.stderr)
-        print(f"hint: atc sync{''.join(' ' + name for name, _ in targets) if len(targets) == 1 else ''}",
-              file=sys.stderr)
-        return cli_conventions.STOP
+        return refused("DRIFT", "the files above would change",
+                       f"atc sync{''.join(' ' + name for name, _ in targets) if len(targets) == 1 else ''}")
     return cli_conventions.OK
 
 
@@ -934,7 +956,9 @@ def build_root_parser() -> argparse.ArgumentParser:
 
 
 def _with_events(as_json: bool, mode: str, body) -> int:
-    global EVENTS, TARGET_EVENT
+    global EVENTS, TARGET_EVENT, REFUSAL
+    REFUSAL = None
+    PROBLEMS.clear()
     if not as_json:
         return body()
     EVENTS = []
@@ -944,6 +968,10 @@ def _with_events(as_json: bool, mode: str, body) -> int:
         result = {"mode": mode, "checkouts": EVENTS}
         if TARGET_EVENT is not None:
             result["target"] = TARGET_EVENT
+        if mode == "check":
+            result["problems"] = list(PROBLEMS)
+        if REFUSAL is not None:
+            result["refusal"] = REFUSAL.as_dict()
         print(json.dumps(result, indent=2))
         return code
     finally:
@@ -992,15 +1020,15 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
             if EVENTS is not None:
                 TARGET_EVENT = {"revision": target.revision, "tag": target.tag, "named": target.named}
             code = run(mode, targets, root, commit=commit, verbose=verbose, target=target, tools=tools)
+            if STOPPED:
+                code = refused("CHECKOUTS_STOPPED", f"{', '.join(STOPPED)} stopped or collide",
+                               "the lines of each one name the fix")
             return after(target, code) if after else code
     except SyncStop as stop:
-        print(f"STOP {stop.code}: {stop.detail}", file=sys.stderr)
-        if STOP_HINTS.get(stop.code):
-            print(f"hint: {STOP_HINTS[stop.code]}", file=sys.stderr)
-        if EVENTS is not None:
+        if EVENTS is not None and TARGET_EVENT is None:
             TARGET_EVENT = {"revision": None, "tag": None, "named": revision is not None,
                             "stops": [{"reason": stop.code, "detail": stop.detail, "hint": STOP_HINTS.get(stop.code)}]}
-        return cli_conventions.STOP
+        return refused(stop.code, stop.detail, STOP_HINTS.get(stop.code))
 
 
 def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
@@ -1008,31 +1036,27 @@ def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
         projects = load_projects(root)
         unknown = [name for name in args.projects if name not in projects]
         if unknown:
-            print(f"ERROR PROJECT_UNKNOWN {', '.join(unknown)} not registered in workspace.yaml", file=sys.stderr)
-            print(f"hint: registered: {', '.join(sorted(projects)) or 'none'}; atc add NAME registers one",
-                  file=sys.stderr)
-            return cli_conventions.ERROR
+            return refused("PROJECT_UNKNOWN", f"{', '.join(unknown)} not registered in workspace.yaml",
+                           f"registered: {', '.join(sorted(projects)) or 'none'}; atc add NAME registers one",
+                           cli_conventions.ERROR)
         selected = [(name, projects[name]) for name in args.projects] if args.projects else projects.items()
         targets = [(name, (root / entry["repo"]).resolve()) for name, entry in selected]
 
         def problems(target: Target, code: int) -> int:
             if mode != "check":
                 return code
-            found = validator.project_problems(root, [name for name, _ in targets], target.tree, target.repo)
-            for problem in found:
+            PROBLEMS.extend(validator.project_problems(root, [name for name, _ in targets], target.tree, target.repo))
+            for problem in PROBLEMS:
                 print(f"PROBLEM {problem}")
-            if found:
-                print(f"STOP PROJECT_PROBLEMS: {len(found)} found", file=sys.stderr)
-                print("hint: each PROBLEM line names the file and the fix", file=sys.stderr)
-                code = max(code, cli_conventions.STOP)
+            if PROBLEMS:
+                code = max(code, refused("PROJECT_PROBLEMS", f"{len(PROBLEMS)} found",
+                                         "each PROBLEM line names the file and the fix"))
             return code
 
         return run_at_target(mode, targets, root, args.revision, commit=mode == "sync", verbose=args.verbose,
                              tools=validator.load_skill_harnesses(root / "workspace.yaml"), after=problems)
     except ValueError as exc:
-        print(f"ERROR SYNC {exc}", file=sys.stderr)
-        print("hint: fix workspace.yaml or the canonical skills it names", file=sys.stderr)
-        return cli_conventions.ERROR
+        return refused("SYNC", str(exc), "fix workspace.yaml or the canonical skills it names", cli_conventions.ERROR)
 
 
 if __name__ == "__main__":

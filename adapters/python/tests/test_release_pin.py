@@ -240,10 +240,27 @@ def test_the_dispatcher_stops_before_the_command_runs(ws: Ws, monkeypatch: pytes
     assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 1
     err = capsys.readouterr().err
     assert err.startswith("STOP RELEASE_MISMATCH: demo pins v0.5.0") and "hint: atc sync demo moves it to the installed release" in err
+    assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001", "--json"], checkout=NOT_CANONICAL) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert list(result.values())[:4] == ["atc integrate", "STOP", 1,
+                                         "atc sync demo moves it to the installed release"]
     assert ran == []
     ws.pin(ws.new)
     assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 0
     assert ran == [["DEMO-0001"]]
+
+
+def test_a_call_that_does_not_parse_reaches_the_commands_own_usage_error(
+        ws: Ws, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """Also where the project's pin differs; the parser of `atc integrate` raises in place of exiting."""
+    monkeypatch.setattr(release_pin, "direct_url", lambda: record(ws.new))
+    assert atc_cli.main(["--root", str(ws.root), "integrate", "--check"], checkout=NOT_CANONICAL) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ERROR USAGE ") and "RELEASE_MISMATCH" not in err
+    with pytest.raises(SystemExit) as stopped:
+        atc_cli.main(["--root", str(ws.root), "test", "DEMO-0001", "--no-such-option"], checkout=NOT_CANONICAL)
+    err = capsys.readouterr().err
+    assert stopped.value.code == 2 and err.startswith("usage: atc test") and "RELEASE_MISMATCH" not in err
 
 
 def test_doctor_reports_each_pin_against_the_installed_release(ws: Ws) -> None:

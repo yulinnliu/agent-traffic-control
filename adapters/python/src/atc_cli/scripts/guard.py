@@ -178,6 +178,9 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     return cli_conventions.OK
 
 
+YES_HINT = "pass --yes to write it"
+
+
 def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool, answer=input) -> int:
     for harness, state in entries(workspace, home, atc_home).items():
         if state != "current":
@@ -200,8 +203,8 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
     plan = {"inputs": result.get("inputs"), "against": against, "drops": dropped, "drops_write_roots": dropped_roots,
             "adds_write_roots": added_roots}
     if as_json and not yes:
-        print(json.dumps({"verdict": "PLANNED", **plan}, indent=2))
-        return _refuse("DECLINED", "nothing was written", "pass --yes to write it", False)
+        print(json.dumps({"verdict": "PLANNED", "hint": YES_HINT, **plan}, indent=2))
+        return _refuse("DECLINED", "nothing was written", YES_HINT, False)
     if not as_json:
         print("RESET plan for the PreToolUse table", *result["lines"], f"  {against}",
               *(f"  drop rule {rule}" for rule in dropped), *(f"  drop write root {r}" for r in dropped_roots),

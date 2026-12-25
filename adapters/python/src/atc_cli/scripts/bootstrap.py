@@ -13,11 +13,14 @@ Project-owned files are never rewritten.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import yaml
@@ -26,6 +29,7 @@ import cli_conventions
 import validate_workspace
 import sync_project
 import workspace_files
+from cli_conventions import Refusal
 
 ROOT = Path(__file__).resolve().parents[5]
 SCRIPTS = Path(__file__).resolve().parent
@@ -58,17 +62,20 @@ def is_governance_checkout(root: Path) -> bool:
     return content.holds_governance(root)
 
 
-def init(root: Path, governance_source: str | None, force: bool, environ: dict[str, str] | None = None) -> int:
-    environ = os.environ if environ is None else environ
+def init(root: Path, governance_source: str | None, force: bool, as_json: bool = False) -> int:
+    return _printed(as_json, lambda: _init(root, governance_source, force))
+
+
+def _init(root: Path, governance_source: str | None, force: bool) -> dict:
     target = root / "workspace.yaml"
     if target.exists() and not force:
-        return _stop("WORKSPACE_EXISTS", f"{target} exists", "pass --force to rewrite it")
+        raise _stop("WORKSPACE_EXISTS", f"{target} exists", "pass --force to rewrite it")
     source = governance_source or origin_slug(root)
     if not source:
-        return _error("GOVERNANCE_SOURCE_UNKNOWN", "cannot infer governance_source from the origin remote",
+        raise _error("GOVERNANCE_SOURCE_UNKNOWN", "cannot infer governance_source from the origin remote",
                       "pass --governance-source OWNER/REPO")
     if not GOVERNANCE_SOURCE.fullmatch(source):
-        return _error("GOVERNANCE_SOURCE_INVALID", f"{source!r} is not OWNER/REPO",
+        raise _error("GOVERNANCE_SOURCE_INVALID", f"{source!r} is not OWNER/REPO",
                       "pass a GitHub owner and repository name")
     # A workspace directory that is itself a checkout of the governance repository reads content from its own
     # Git objects (docs/LAYOUT.md § The manifest).
@@ -79,11 +86,12 @@ def init(root: Path, governance_source: str | None, force: bool, environ: dict[s
     for name in ("projects", "worktrees", "state"):
         (root / name).mkdir(exist_ok=True)
     print(f"INITIALIZED workspace.yaml (governance_source {source})")
+    install = None
     if not shutil.which("atc"):
         import release_pin
-        print(f"  put atc on PATH, from the Owner's terminal: "
-              f"{release_pin.install_command(root.resolve().as_uri(), latest_tag(root))}")
-    return 0
+        install = release_pin.install_command(root.resolve().as_uri(), latest_tag(root))
+        print(f"  put atc on PATH, from the Owner's terminal: {install}")
+    return {"verdict": "INITIALIZED", "workspace": str(root.resolve()), "governance_source": source, "install": install}
 
 
 def latest_tag(root: Path) -> str:
@@ -93,21 +101,43 @@ def latest_tag(root: Path) -> str:
     return tags[0][0] if tags else "TAG"
 
 
-def _stop(token: str, detail: str, hint: str | None = None) -> int:
-    """A refusal by the state found, before anything changed (shared/conformance/CLI.md § Exit codes)."""
-    return cli_conventions.refuse(cli_conventions.Refusal(token, detail, hint))
+class ProblemsFound(Refusal):
+    """The validation's refusal, with the text of each `PROBLEM` line for `--json`."""
+
+    def __init__(self, token: str, detail: str, hint: str, problems: list[str]) -> None:
+        super().__init__(token, detail, hint)
+        self.problems = problems
 
 
-def _error(token: str, detail: str, hint: str | None = None) -> int:
+def _stop(token: str, detail: str, hint: str | None = None) -> Refusal:
+    """A refusal by the state found (shared/conformance/CLI.md § Exit codes)."""
+    return Refusal(token, detail, hint)
+
+
+def _error(token: str, detail: str, hint: str | None = None) -> Refusal:
     """Invalid input or a failed step (shared/conformance/CLI.md § Exit codes)."""
-    return cli_conventions.refuse(cli_conventions.Refusal(token, detail, hint, cli_conventions.ERROR))
+    return Refusal(token, detail, hint, cli_conventions.ERROR)
+
+
+def _printed(as_json: bool, body: Callable[[], dict]) -> int:
+    """Run one command: its human lines on stdout, or on stderr under ``as_json``, where stdout takes the result
+    ``body`` returns or the refusal it raises."""
+    try:
+        with contextlib.redirect_stdout(sys.stderr) if as_json else contextlib.nullcontext():
+            result = body()
+    except Refusal as refusal:
+        found = {"problems": refusal.problems} if isinstance(refusal, ProblemsFound) else {}
+        return cli_conventions.refuse(refusal, as_json, **found)
+    if as_json:
+        print(json.dumps(result, indent=2))
+    return cli_conventions.OK
 
 
 def registration(root: Path, name: str) -> tuple[dict, str | None]:
     """The map entry of ``name`` and the map's text with it added, or None when it is registered already."""
     path = root / "workspace.yaml"
     if not path.is_file():
-        raise SystemExit(_stop("WORKSPACE_MISSING", f"{path} is missing", "atc init"))
+        raise _stop("WORKSPACE_MISSING", f"{path} is missing", "atc init")
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     projects = data.get("projects") or {}
     entry = {"repo": f"projects/{name}", "worktrees": f"worktrees/{name}", "state": f"state/{name}-data"}
@@ -124,7 +154,7 @@ def registration(root: Path, name: str) -> tuple[dict, str | None]:
     return entry, text
 
 
-def hook_refusal(root: Path, text: str) -> cli_conventions.Refusal | None:
+def hook_refusal(root: Path, text: str) -> Refusal | None:
     """The failure of the PreToolUse table composed from the map ``text`` before it is written, if any
     (docs/ENFORCEMENT.md § PreToolUse hook, Table)."""
     import generate_enforcement as ge
@@ -134,7 +164,7 @@ def hook_refusal(root: Path, text: str) -> cli_conventions.Refusal | None:
     if "failure" not in result:
         return None
     failure = result["failure"]
-    return cli_conventions.Refusal(failure["token"], "with this project the hook table does not compose: "
+    return Refusal(failure["token"], "with this project the hook table does not compose: "
                                                      f"{failure['detail']}",
                                    "fix the project's policies on its main, then run atc add again; "
                                    "workspace.yaml is unchanged")
@@ -158,67 +188,73 @@ def _origin(project: Path) -> str | None:
     return found.stdout.strip() if found.returncode == 0 else None
 
 
-def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool = False) -> int:
+def add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool = False, as_json: bool = False) -> int:
+    return _printed(as_json, lambda: _add(root, name, url, skills, verbose))
+
+
+def _add(root: Path, name: str, url: str | None, skills: list[str], verbose: bool) -> dict:
     if not NAME.match(name):
-        return _error("PROJECT_NAME_INVALID", name, "use a lowercase hyphenated name")
+        raise _error("PROJECT_NAME_INVALID", name, "use a lowercase hyphenated name")
     reserved = workspace_files.reserved_root_problem(name, f"worktrees/{name}")
     if reserved:
-        return _error("PROJECT_NAME_RESERVED", f"{name}: {reserved}", "choose another name")
+        raise _error("PROJECT_NAME_RESERVED", f"{name}: {reserved}", "choose another name")
     if url and not URL.match(url):
-        return _error("URL_INVALID", f"--url {url} is not a URL",
+        raise _error("URL_INVALID", f"--url {url} is not a URL",
                       f"place an existing checkout at projects/{name} and run it without --url")
     try:  # the content repository first: a workspace that cannot sync gets no clone and no registration
         sync_project.content_repository(root)
     except sync_project.SyncStop as stop:
-        return _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
+        raise _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
     project = root / "projects" / name
     if url:
         if not project.exists():
             cloned = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
             if cloned.returncode != 0:
-                return _error("CLONE_FAILED", f"git clone {url}: {cloned.stderr.strip()}", "check the URL and access")
+                raise _error("CLONE_FAILED", f"git clone {url}: {cloned.stderr.strip()}", "check the URL and access")
         elif not (project / ".git").exists() or _origin(project) != url:
-            return _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
+            raise _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
     if not (project / ".git").exists():
-        return _stop("PROJECT_NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
+        raise _stop("PROJECT_NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
                      "clone it there, or pass --url")
     _, text = registration(root, name)
     if text is not None:
         refusal = hook_refusal(root, text)
         if refusal is not None:
-            return cli_conventions.refuse(refusal)
+            raise refusal
     try:
         with sync_project.exported_target(root, None) as target:
             return _add_from(root, name, project, skills, target, text, verbose)
     except sync_project.SyncStop as stop:
-        return _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
+        raise _stop(stop.code, stop.detail, sync_project.STOP_HINTS.get(stop.code))
     except ValueError as exc:
-        return _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
+        raise _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
                       "and the canonical skills valid; workspace.yaml is unchanged; then run the same atc add again")
 
 
-def _add_from(root: Path, name: str, project: Path, skills: list[str], target, text: str | None, verbose: bool) -> int:
+def _add_from(root: Path, name: str, project: Path, skills: list[str], target, text: str | None, verbose: bool) -> dict:
     """Commit and validate ``project`` from the sync ``target``, then register it; ``text`` is the map with it,
     None when it is registered already."""
     for skill in skills:
         if not (validate_workspace.skills_dir(target.tree) / skill / "SKILL.md").is_file():
-            return _error("SKILL_UNKNOWN", skill, "name a skill under shared/skills/")
+            raise _error("SKILL_UNKNOWN", skill, "name a skill under shared/skills/")
     unchanged = f"workspace.yaml is unchanged and projects/{name} is kept"
     again = (f"fix what the lines above name; commit and git push any change you make in projects/{name}, then run the "
              "same atc add again")
     tools = validate_workspace.load_skill_harnesses(root / "workspace.yaml", text)
     if sync_project.run("sync", [(name, project)], root, commit=True, verbose=verbose, target=target, tools=tools,
                         adopt=skills):
-        return _stop("NOT_ADDED", f"{name}: sync stopped; {unchanged}", again)
+        raise _stop("NOT_ADDED", f"{name}: sync stopped; {unchanged}", again)
     problems = validate_workspace.project_problems(root, [name], target.tree, target.repo, map_text=text)
     if problems:
         print(*(f"PROBLEM {p}" for p in problems), sep="\n")
-        return _stop("PROJECT_PROBLEMS", f"{len(problems)} found in {name}; {unchanged}", again)
+        raise ProblemsFound("PROJECT_PROBLEMS", f"{len(problems)} found in {name}; {unchanged}", again, problems)
     entry = register(root, name)
     for key in ("worktrees", "state"):
         (root / entry[key]).mkdir(parents=True, exist_ok=True)
     print(f"ADDED {name} projects/{name}")
-    return cli_conventions.OK
+    return {"verdict": "ADDED", "project": name,
+            **{field: str((root / entry[key]).resolve())
+               for field, key in (("path", "repo"), ("worktrees", "worktrees"), ("state", "state"))}}
 
 
 def _block_end(lines: list[str], start: int) -> int:
@@ -254,43 +290,52 @@ def without_entry(text: str, section: str, name: str) -> str:
     return "\n".join(lines)
 
 
-def remove(root: Path, name: str, check: bool, answer=input) -> int:
+def remove(root: Path, name: str, check: bool, answer=input, as_json: bool = False) -> int:
+    """Under ``as_json`` the list and the question go to stderr; the answer is read as without it."""
+    return _printed(as_json, lambda: _remove(root, name, check, answer))
+
+
+def _remove(root: Path, name: str, check: bool, answer) -> dict:
     path = root / "workspace.yaml"
     if not path.is_file():
-        return _stop("WORKSPACE_MISSING", f"{path} is missing", "atc init")
+        raise _stop("WORKSPACE_MISSING", f"{path} is missing", "atc init")
     projects = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("projects") or {}
     if name not in projects:
-        return _error("PROJECT_UNKNOWN", f"{name} is not registered in workspace.yaml",
+        raise _error("PROJECT_UNKNOWN", f"{name} is not registered in workspace.yaml",
                       f"registered: {', '.join(sorted(projects)) or 'none'}")
     entry = projects[name]
     worktrees = root / entry.get("worktrees", f"worktrees/{name}")
     held = sorted(child.name for child in worktrees.iterdir()) if worktrees.is_dir() else []
     if held:
-        return _stop("WORKTREES_PRESENT", f"{worktrees.relative_to(root).as_posix()}/ holds {', '.join(held)}",
+        raise _stop("WORKTREES_PRESENT", f"{worktrees.relative_to(root).as_posix()}/ holds {', '.join(held)}",
                      f"close each task first: atc task close ID (atc task list --project {name} -v)")
     text = path.read_text(encoding="utf-8")
     harnesses = validate_workspace.SKILL_HARNESSES
     changed = without_entry(without_entry(text, "projects", name), harnesses, name)
+    selected = without_entry(text, harnesses, name) != text
+    result = {"project": name, "drops": [f"projects.{name}", *([f"{harnesses}.{name}"] if selected else [])],
+              "removes": [str(worktrees.resolve())] if worktrees.is_dir() else [],
+              "keeps": [str((root / entry[key]).resolve()) for key in ("repo", "state") if entry.get(key)]}
     lines = [f"  drop projects.{name} from workspace.yaml",
-             *([f"  drop {harnesses}.{name}"] if without_entry(text, harnesses, name) != text else []),
+             *([f"  drop {harnesses}.{name}"] if selected else []),
              *([f"  remove the empty {worktrees.relative_to(root).as_posix()}/"] if worktrees.is_dir() else []),
              *(f"  keep {entry[key]}" for key in ("repo", "state") if entry.get(key)),
              "  keep the project's ATC-managed files and .atc/tasks"]
     if check:
         print(f"CHECK remove {name}", *lines, sep="\n")
-        return cli_conventions.OK
+        return {"verdict": "CHECK", **result}
     print(*lines, sep="\n")
     try:
         reply = answer(f"remove {name}? [y/N] ")
     except EOFError:
         reply = ""
     if reply.strip().lower() not in ("y", "yes"):
-        return _stop("DECLINED", f"{name} was not removed", f"run atc remove {name} again and answer y")
+        raise _stop("DECLINED", f"{name} was not removed", f"run atc remove {name} again and answer y")
     path.write_text(changed, encoding="utf-8", newline="\n")
     if worktrees.is_dir():
         worktrees.rmdir()
     print(f"REMOVED {name}")
-    return cli_conventions.OK
+    return {"verdict": "REMOVED", **result}
 
 
 def build_parser(command: str) -> argparse.ArgumentParser:
@@ -302,6 +347,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--governance-source", metavar="OWNER/REPO",
                             help="the repository governance is read from (default: this checkout's origin)")
         parser.add_argument("--force", action="store_true", help="overwrite an existing workspace.yaml")
+        cli_conventions.add_json(parser)
         return parser
     if command == "add":
         parser = argparse.ArgumentParser(prog="atc add", allow_abbrev=False, **cli_conventions.form(
@@ -313,6 +359,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         parser.add_argument("--url", metavar="URL", help="git URL to clone into projects/NAME")
         parser.add_argument("--skills", default="", metavar="NAME,...", help="comma-separated opt-in skills to install")
         cli_conventions.add_verbose(parser)
+        cli_conventions.add_json(parser)
         return parser
     parser = argparse.ArgumentParser(prog="atc remove", allow_abbrev=False, **cli_conventions.form(
         "Unregister a project after a y/N question: drop its workspace.yaml entry and skill_harnesses setting and "
@@ -321,6 +368,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         exit="0 removed, or under --check listed; 1 STOP (worktrees present, declined); 2 ERROR", see=see))
     parser.add_argument("name", metavar="NAME", help="the registered project")
     parser.add_argument("--check", action="store_true", help="list what the run would change; change nothing")
+    cli_conventions.add_json(parser)
     return parser
 
 
@@ -332,10 +380,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         return cli_conventions.ERROR
     args = build_parser(command).parse_args(argv[1:])
     if command == "init":
-        return init(root, args.governance_source, args.force)
+        return init(root, args.governance_source, args.force, as_json=args.json)
     if command == "add":
-        return add(root, args.name, args.url, [s for s in args.skills.split(",") if s], args.verbose)
-    return remove(root, args.name, args.check)
+        return add(root, args.name, args.url, [s for s in args.skills.split(",") if s], args.verbose, args.json)
+    return remove(root, args.name, args.check, as_json=args.json)
 
 
 if __name__ == "__main__":

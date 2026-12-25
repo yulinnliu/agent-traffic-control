@@ -247,7 +247,7 @@ def test_bootstrap_add_installs_opt_in_skills_in_the_selected_tool_dirs_only(tmp
     from test_tooling import VERIFICATION_SECTION, release_workspace
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
+    bootstrap.init(root, "owner/repo", force=True)
     path = root / "workspace.yaml"
     path.write_text(path.read_text(encoding="utf-8").replace("projects: {}\n", "projects: {}\nskill_harnesses:\n  third: [codex]\n"),
                     encoding="utf-8")

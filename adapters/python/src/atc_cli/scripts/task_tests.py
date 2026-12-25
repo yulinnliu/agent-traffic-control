@@ -345,6 +345,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
+    if args.json and not (args.candidate or args.timings or args.list):
+        parser.error("--json goes with --candidate or --timings")
     if args.private:
         if args.task or not rest:
             parser.error("--private takes no ID and a command after --")

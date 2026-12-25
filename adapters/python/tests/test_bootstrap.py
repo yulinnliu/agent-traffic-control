@@ -47,7 +47,7 @@ def released(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     run_git(root, "rm", "-q", "--cached", "--ignore-unmatch", "workspace.yaml")
     write(root / ".git/info/exclude", "/workspace.yaml\n/worktrees/\n/state/\n")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
+    bootstrap.init(root, "owner/repo", force=True)
     release_workspace(root)
     return root
 
@@ -66,7 +66,7 @@ def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_init_writes_map_and_directories(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = tmp_path / "root"
     root.mkdir()
-    assert bootstrap.init(root, "owner/repo", force=False, environ={}) == 0
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     data = yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8"))
     assert data == {"version": 1, "governance_source": "owner/repo", "workspace_root": root.as_posix(), "projects": {}}
     for name in ("projects", "worktrees", "state"):
@@ -83,7 +83,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     root = tmp_path / "root"
     root.mkdir()
     source = root.resolve().as_uri()
-    assert bootstrap.init(root, "owner/repo", force=False, environ={}) == 0
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
         f'uv tool install --force "git+{source}@TAG#subdirectory=adapters/python"')
@@ -93,7 +93,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     run_git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "x")
     run_git(root, "tag", "v0.9.0")
     run_git(root, "tag", "v0.10.0")
-    assert bootstrap.init(root, "owner/repo", force=True, environ={}) == 0
+    assert bootstrap.init(root, "owner/repo", force=True) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
         f'uv tool install --force "git+{source}@v0.10.0#subdirectory=adapters/python"')
@@ -102,17 +102,38 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
 def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
-    assert bootstrap.init(root, "owner/repo", force=False, environ={}) == 0
-    assert bootstrap.init(root, "owner/other", force=False, environ={}) == 1
-    assert bootstrap.init(root, "owner/other", force=True, environ={}) == 0
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
+    assert bootstrap.init(root, "owner/other", force=False) == 1
+    assert bootstrap.init(root, "owner/other", force=True) == 0
     assert "owner/other" in (root / "workspace.yaml").read_text(encoding="utf-8")
 
 
 def test_init_without_remote_needs_explicit_source(tmp_path: Path) -> None:
     root = tmp_path / "root"
     root.mkdir()
-    assert bootstrap.init(root, None, force=False, environ={}) == 2
+    assert bootstrap.init(root, None, force=False) == 2
     assert not (root / "workspace.yaml").exists()
+
+
+@pytest.mark.integration
+def test_add_prints_its_result_or_its_problems_as_one_object(released: Path, capsys: pytest.CaptureFixture[str],
+                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    project = new_project(released / "projects" / "second")
+    with monkeypatch.context() as patched:
+        patched.setattr(validator, "project_problems", lambda *_args, **_kwargs: ["one", "two"])
+        capsys.readouterr()
+        assert bootstrap.main(["add", "second", "--json"], root=released) != 0
+        captured = capsys.readouterr()
+        result = json.loads(captured.out)
+        assert result["refusal"]["reason"] == "PROJECT_PROBLEMS" and result["problems"] == ["one", "two"]
+        assert "PROBLEM one\nPROBLEM two\n" in captured.err and "project" not in result
+    assert bootstrap.main(["add", "second", "--json"], root=released) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == {
+        "verdict": "ADDED", "project": "second", "path": str(project.resolve()),
+        "worktrees": str((released / "worktrees" / "second").resolve()),
+        "state": str((released / "state" / "second-data").resolve())}
+    assert captured.err.endswith("ADDED second projects/second\n")
 
 
 def test_add_registers_onboards_and_validates(released: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -246,7 +267,7 @@ def test_an_uncommitted_project_is_reported_in_one_line_and_never_by_the_add_of_
 def test_add_rejects_non_repository_and_bad_names(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
+    bootstrap.init(root, "owner/repo", force=True)
     (root / "projects" / "plain").mkdir(parents=True)
     assert bootstrap.add(root, "plain", None, []) == 1
     assert bootstrap.add(root, "Bad_Name", None, []) == 2
@@ -257,7 +278,7 @@ def test_add_rejects_non_repository_and_bad_names(tmp_path: Path, tmp_path_facto
 def test_add_refuses_the_reserved_root_name_before_writing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
+    bootstrap.init(root, "owner/repo", force=True)
     project = root / "projects" / "root"
     project.mkdir(parents=True)
     run_git(project, "init", "-q", "-b", "main")
@@ -371,7 +392,7 @@ def test_add_refuses_a_project_whose_main_breaks_the_hook_table(tmp_path: Path, 
     § PreToolUse hook): a policy on its main that does not load leaves workspace.yaml as it was."""
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True, environ={})
+    bootstrap.init(root, "owner/repo", force=True)
     project = root / "projects" / "broken"
     project.mkdir(parents=True)
     run_git(project, "init", "-q", "-b", "main")

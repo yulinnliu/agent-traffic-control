@@ -297,7 +297,11 @@ def test_json_names_the_target(tmp_path: Path, tmp_path_factory: pytest.TempPath
     assert result["target"] == {"revision": git_out(root, "rev-parse", f"{RELEASE}^{{commit}}"), "tag": RELEASE, "named": False}
     run_git(root, "tag", "-d", RELEASE)
     assert sync_project.main(["demo", "--check", "--json"], root=root) == 1
-    assert json.loads(capsys.readouterr().out)["target"]["stops"][0]["reason"] == "NO_RELEASE_TAG"
+    result = json.loads(capsys.readouterr().out)
+    assert result["target"]["stops"][0]["reason"] == "NO_RELEASE_TAG"
+    assert result["refusal"] == {"verdict": "STOP", "reason": "NO_RELEASE_TAG",
+                                 "detail": result["target"]["stops"][0]["detail"],
+                                 "hint": sync_project.STOP_HINTS["NO_RELEASE_TAG"]}
 
 
 @pytest.mark.parametrize("argv", [["--revision", "not-a-sha"], ["--root", "--revision", "0" * 40],
@@ -366,9 +370,103 @@ def test_atc_checkout_precondition_stops_every_project(tmp_path: Path, tmp_path_
     else:
         (root / ".agents/skills/demo-skill/SKILL.md").unlink()
     assert sync_project.main([], root=root) == 1
-    assert f"STOP {expected}:" in capsys.readouterr().out
+    err = capsys.readouterr().err
+    assert err.startswith(f"STOP {expected}: ") and f"hint: {sync_project.STOP_HINTS[expected]}" in err
+    assert sync_project.main(["--json"], root=root) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["refusal"]["reason"], result["refusal"]["hint"]) == (expected, sync_project.STOP_HINTS[expected])
+    assert [event["project"] for event in result["checkouts"]] == (["root"] if case == "adapter" else [])
+    assert result["target"]["tag"] == RELEASE and all("stops" not in event for event in result["checkouts"])
     assert not (project / ".atc/atc.lock").exists()
     assert case != "adapter" or not (root / ".agents/skills/demo-skill/SKILL.md").exists()
+
+
+def test_add_names_the_stop_of_the_workspace_root(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    import bootstrap
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    path = root / "workspace.yaml"
+    write(path, path.read_text(encoding="utf-8").split("projects:")[0] + "projects: {}\n")
+    write(root / "CLAUDE.md", "Read AGENTS.md first.\n")
+    assert bootstrap.add(root, "demo", None, []) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("STOP ROOT_DIRTY: ") and "NOT_ADDED" not in err
+    assert not (project / ".atc").exists()
+
+
+def test_check_keeps_the_drift_as_the_refusal_beside_project_problems(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _project = committed_workspace(tmp_path, tmp_path_factory)
+    monkeypatch.setattr(sync_project.validator, "project_problems", lambda *_args, **_kwargs: ["demo: a problem"])
+    assert sync_project.main(["demo", "--check", "--json"], root=root) == 1
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert (result["refusal"]["reason"], result["refusal"]["hint"]) == ("DRIFT", "atc sync demo")
+    assert result["problems"] == ["demo: a problem"]
+    assert "STOP DRIFT: " in captured.err and "STOP PROJECT_PROBLEMS: 1 found" in captured.err
+    assert sync_project.main(["demo", "--json"], root=root) == 0
+    assert "problems" not in json.loads(capsys.readouterr().out)
+    assert sync_project.main(["demo", "--check", "--json"], root=root) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["refusal"]["reason"], result["problems"]) == ("PROJECT_PROBLEMS", ["demo: a problem"])
+
+
+@pytest.mark.parametrize("case", ["collision", "stop"])
+def test_a_stopped_or_colliding_project_ends_the_run_with_its_name(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str], case: str) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    if case == "collision":
+        write(project / ".claude/skills/demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: mine\n---\n")
+        run_git(project, "add", "-A")
+        run_git(project, *COMMIT, "own skill")
+    else:
+        write(project / "notes.txt", "mine\n")
+    assert sync_project.main(["demo"], root=root) == 1
+    assert capsys.readouterr().err == ("STOP CHECKOUTS_STOPPED: demo stopped or collide\n"
+                                       "hint: the lines of each one name the fix\n")
+    assert sync_project.main(["demo", "--json"], root=root) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["refusal"] == {"verdict": "STOP", "reason": "CHECKOUTS_STOPPED", "detail": "demo stopped or collide",
+                                 "hint": "the lines of each one name the fix"}
+    [event] = result["checkouts"]
+    if case == "collision":
+        [item] = [item for item in event["items"] if item["action"] == "collision"]
+        assert item["hint"] == sync_project.COLLISION_HINT and "stops" not in event
+        assert all("hint" not in item for item in event["items"] if item["action"] != "collision")
+    else:
+        [stop] = event["stops"]
+        assert (stop["reason"], stop["hint"]) == ("CHECKOUT_DIRTY", sync_project.STOP_HINTS["CHECKOUT_DIRTY"])
+
+
+def test_a_collision_in_the_workspaces_own_adapters_names_the_workspace(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
+    host, _project = host_workspace(tmp_path, tmp_path_factory)
+    write(host / ".agents/skills/demo-skill/SKILL.md", "---\nname: demo-skill\ndescription: mine\n---\n")
+    assert sync_project.main(["demo", "--check"], root=host) == 1
+    assert "STOP CHECKOUTS_STOPPED: root stopped or collide\n" in capsys.readouterr().err
+    assert sync_project.main(["demo"], root=host) == 1
+    captured = capsys.readouterr()
+    assert "STOP CHECKOUTS_STOPPED: workspace stopped or collide" in captured.err
+    assert captured.out.startswith("workspace ")
+
+
+def host_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """A workspace directory beside its content repository, whose release also delivers the workspace's own skills:
+    the directory and its project demo."""
+    checkout, project = committed_workspace(tmp_path, tmp_path_factory)
+    with (checkout / "atc-manifest.yaml").open("a", encoding="utf-8") as handle:
+        handle.write('workspace:\n  - {id: own-skills, source: shared/skills/, target: "{harness}/skills/", '
+                     "mode: skill-render}\n")
+    commit_root(checkout, "workspace-items")
+    run_git(checkout, "tag", "-f", RELEASE)
+    host = tmp_path / "host"
+    (host / "projects").mkdir(parents=True)
+    project.rename(host / "projects" / "demo")
+    write(host / "workspace.yaml", f"version: 1\nworkspace_root: {host.as_posix()}\n"
+          "governance_checkout: ../workspace\nprojects:\n  demo:\n    repo: projects/demo\n"
+          "    worktrees: worktrees/demo\n    state: state/demo-data\n")
+    return host, host / "projects" / "demo"
 
 
 def test_ignored_synced_files_stop_before_writing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
@@ -600,7 +698,9 @@ def test_root_adapter_collision_stops_every_project(tmp_path: Path, tmp_path_fac
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "unowned adapter")
     assert sync_project.main(["demo"], root=root) == 1
-    assert "STOP ROOT_ADAPTER_DRIFT:" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert captured.err.startswith("STOP ROOT_ADAPTER_DRIFT: ") and "CHECKOUTS_STOPPED" not in captured.err
+    assert "root !1" in captured.out
     assert not (project / ".atc/atc.lock").exists()
 
 

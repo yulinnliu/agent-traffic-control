@@ -220,7 +220,7 @@ def test_the_root_adapter_check_renders_from_mains_git_objects_not_the_working_t
     check = doctor.root_adapter_check(root, None)
     assert check.status == "ERROR" and "differ from the tip of main" in check.detail
     assert sync_project.main(["demo"], root=root) == 1
-    assert "STOP ROOT_ADAPTER_DRIFT:" in capsys.readouterr().out
+    assert "STOP ROOT_ADAPTER_DRIFT:" in capsys.readouterr().err
     run_git(root, "add", "-A")
     run_git(root, *COMMIT, "skill and its copies")
     assert doctor.root_adapter_check(root, None).status == "READY"

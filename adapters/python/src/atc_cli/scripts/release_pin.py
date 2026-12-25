@@ -165,11 +165,12 @@ PARSERS = {"task": "task_command", "test": "task_tests", "policy": "policy_rende
 def parsed(command: str, head: list[str]):
     """``head`` as the command's own parser reads it, so an ID is taken only from its ID position; None when it does
     not parse, which the command then reports."""
+    from integration_stop import Refused  # what the parser of `atc integrate` raises in place of SystemExit
     module = __import__(PARSERS[command])
     try:
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            return module.build_parser().parse_known_args(head)[0]
-    except SystemExit:
+            return module.build_parser().parse_args(head)
+    except (SystemExit, Refused):
         return None
 
 

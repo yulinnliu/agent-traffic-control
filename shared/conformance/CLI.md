@@ -142,9 +142,17 @@ stdout:
   `items`).
 
 Human lines stay on stderr, and `--json` never changes the exit code. A usage
-error is always text. `atc test` takes `--json` only with `--list`,
-`--candidate` and `--timings`; otherwise it leaves its evidence record and log
-for machines, and `--private` and `--mutants` pass their output through.
+error is always text. A command that asks a question asks it on stderr under
+`--json` and reads the answer from stdin; `atc guard --reset --json` asks none,
+and writes only with `--yes`. A command that goes on past a refused item says on
+that item why it was refused.
+
+These commands take no `--json`:
+
+| Command | Why |
+| --- | --- |
+| `atc hook` | it speaks the protocol of the harness that calls it |
+| `atc test`, except with `--candidate`, `--list` or `--timings` | a run leaves its evidence record and its log for machines; `--private` passes its command's output through |
 
 ## Flags and names
 
