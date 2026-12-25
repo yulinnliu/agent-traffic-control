@@ -1,0 +1,21 @@
+task_id: ATC-0150
+title: The upgrade to 1.0.0 works from docs/MIGRATION.md alone, and three atc messages name the right step
+repository: yulinnliu/agent-traffic-control
+base_sha: a6b570383aae61b9dc43c0fb547570c89b457885
+scope: '- An upgrade rehearsal followed `docs/MIGRATION.md` alone: it does not take a workspace up, and the way back works. Its report has the observed output and a proposed wording for each finding (B1, B2, S1 to S6, A1, A2, A4). This task settles those; the proposed wordings are a start, each checked against the code before it is written. - 1. `docs/MIGRATION.md` § Upgrade: bring the workspace checkout''s `main` to the release, with its tag, before the install (B1). State what a host whose workspace is not the ATC checkout needs, read from the code. - 2. The lock row: 0.19.0 refuses to close a task whose lock has another reason; name the unlock and lock commands that come first (B2). - 3. The six slowing findings: how to find each row marked **first** and which of them § Check does not report (S1); which testkit to vendor under 0.x (S2); the link to the `/3` report''s description (S3); what to do when 1.0.0 was installed before the first rows were done (S4); what the user sees after the
+  way back, and the push (S5); the two inexact table rows (S6). The document stays short: a table row or one line where that is enough. - 4. `atc task close` (`close_out.py`), with and without `--abandon`: when the record''s branch has no worktree but a worktree of the repository is locked for the task, as after a branch renamed by hand, it reports `CLOSED` and `left: none` with exit 0. It refuses instead, names that worktree and the next step, and deletes nothing (A1). - 5. `ATC_NOT_ON_MAIN` (`doctor.py`) and `RELEASE_NOT_ON_MAIN` (`sync_project.py`): when `main` is an ancestor of the installed release, the remedy is to bring `main` to that release, not to install an older one. The other case keeps its remedy (A2). - 6. `atc guard --install` (`guard.py`): a `main` that is only behind `origin/main` is reported as behind, with the step that brings it up, not as diverged (A4). Where a token for that state exists, use it. The specifications that name these tokens follow (`docs/ENFORCEMENT.md`,
+  `docs/LAYOUT.md`, `shared/conformance/`). - Items 4 to 6: each is reproduced first by a test that fails on the base. - Out of scope: the hook and its files (another task edits them), version numbers, release notes, any other finding. A new one is reported, not fixed. - No design document: the choices are settled here. If one turns out to need the Owner, the writer reports it before implementing that item.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: cc9511a974510e0597c37076c5710abad3a80ab5
+branch: claude+ATC-0150
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-25: 「開 task 修」, after hearing the rehearsal''s result: two blocking and six slowing gaps in the upgrade document and three wrong messages of atc, fixed together before 1.0.0.'
+- 'Coordinator 2026-12-25, a finding of the writer folded in as part of item 5: guard.py skew_hint and doctor.py apply_skew say "the installed atc is older than main" also when main is the older one; each names the state that holds and its remedy. The ATC_SKEW_UNKNOWN case with governance_checkout stays out of scope.'
