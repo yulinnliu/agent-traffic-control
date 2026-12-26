@@ -1,0 +1,23 @@
+task_id: ATC-0152
+title: The upgrade to 1.0.0 names its push, its quoting and its way out, and three atc messages lead there
+repository: yulinnliu/agent-traffic-control
+base_sha: f64a09468d98871d554434c92a62d5b33d1b65e6
+scope: '- The second upgrade rehearsal took a workspace from 0.19.0 to 1.0.0, back, and up again by `docs/MIGRATION.md` alone, with nothing blocking. It left the gaps below; this task closes them before the release. - `docs/MIGRATION.md`: - 1. § Upgrade step 5 and § Way back say "push" without the command. A bare `atc push` only lists what it would push and exits 0, so they name `atc push <project> ...`, or the form that takes every project, as the installed release accepts it (0.19.0 for the way back, 1.0.0 for step 5). - 2. The `decisions` row: a line that holds a colon and a space needs quotes, since YAML reads it as an object otherwise; `atc test --candidate`, `atc integrate`, `atc sync` and `atc doctor` of the rehearsed releases let it through, and only `atc sync --check` reports it. - 3. Where `atc sync` refuses a project with `TESTKIT_CONTRACT_FAILED`: its task commands keep stopping with `RELEASE_MISMATCH`, and running `atc sync` again cannot help; § Way back is the way out. This
+  stands where the reader meets the refusal, step 4. - 4. § Old and new JSON fields: the `scratch list` row names the field 0.19.0 prints (`items[]`, from `atc test --list --json`); the `scratch clean` and `add` rows say that 0.19.0 printed no JSON, or go. Each is checked against the code of tag `v0.19.0`. - 5. Step 1 says "on `main`", while an open task''s record, branch and lock are changed in that task''s worktree and on its branch. It says which is where. - `atc`: - 6. The hint of `TESTKIT_CONTRACT_FAILED` in `atc sync` and `atc add` names `docs/TESTKIT.md` § Adoption for every problem. For a testkit older than the oldest accepted, it leads to § Upgrading a project''s testkit, as the `atc doctor` line for the same project does; for any other problem, § Adoption stays. - 7. The hint of `RELEASE_MISMATCH` says that `atc sync <project>` moves the pin, also for a project whose sync is refused. It says what to do when sync refuses, without claiming a success it cannot know. - 8. `atc doctor`
+  reports a project''s task record that breaks the schema, which today only `atc sync --check` does. - Out of scope: version numbers, release notes, any other finding; report it, do not fix it. - No design step: one review, of the final commit.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: f64a09468d98871d554434c92a62d5b33d1b65e6
+branch: claude+ATC-0152
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-26: 「開 task 修」, on the coordinator''s list of the seven findings of the second upgrade rehearsal, and of the sentence on open tasks'' own branches, to be fixed in one task before the release.'
+- 'Coordinator 2026-12-26: `atc doctor` reports such a record as a WARN, not an ERROR, since no command is stopped by it and `atc sync --check` stays the check that fails.'
+- 'Coordinator 2026-12-26: `standard`, since no refusal or deletion changes, only hints, one warning and a document.'
+- 'Coordinator 2026-12-26: the WARN of atc doctor stays, on a corrected reason. The earlier line says that no command is stopped by such a record, and the scope says that atc integrate lets it through; both hold only for a range that changes more than task records. A records-only integration and atc task update refuse it, each naming the record, and only in that project, whose other tasks still integrate; so doctor warns and does not report the workspace as not ready.'
