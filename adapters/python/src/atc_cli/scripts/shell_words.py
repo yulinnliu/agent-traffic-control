@@ -11,8 +11,10 @@ from __future__ import annotations
 import base64
 import binascii
 import ntpath
+import os
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 BASH_CD = {"cd", "pushd"}
 BASH_PREFIX = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "builtin", "command"}
@@ -27,13 +29,15 @@ BASH_DECLARE = {"export", "declare", "typeset", "local", "readonly"}
 
 # Lexer marks: EXPAND stands for a `$` that expands, QUOTED opens a PowerShell quoted string, GROUP
 # brackets the number of a substitution or group, REDIR is an unquoted `>` or Bash `<>`, INPUT any other unquoted Bash
-# `<`, COMMA an unquoted PowerShell `,`.
+# `<`, COMMA an unquoted PowerShell `,`. NAMED brackets the text a substitution stands for when only its kind is known.
 EXPAND = "\0"
 QUOTED = "\1"
 GROUP = "\2"
 REDIR = "\3"
 COMMA = "\4"
 INPUT = "\5"
+NAMED = "\6"
+NAMED_TEXT = re.compile(NAMED + f"([^{NAMED}]*)" + NAMED)
 PLACEHOLDER = re.compile(GROUP + r"(\d+)" + GROUP)
 
 
@@ -43,8 +47,39 @@ def placeholder(number: int) -> str:
 
 def plain(word: str) -> str:
     """A marked word as the user wrote it, a group shown as `(...)`."""
-    word = PLACEHOLDER.sub("(...)", word.replace(QUOTED, ""))
+    word = NAMED_TEXT.sub("$(...)", PLACEHOLDER.sub("(...)", word.replace(QUOTED, "")))
     return word.replace(EXPAND, "$").replace(REDIR, ">").replace(INPUT, "<").replace(COMMA, ",")
+
+
+class Split(str):
+    """A Bash word the shell works on after reading it: ``splits`` for an expansion outside quotes, which may give several
+    words, ``matches`` for a glob, a brace or a backslash outside quotes, which make it another word than its text,
+    ``home`` for a `~` at its start outside quotes, which is the home directory."""
+
+    splits = False
+    matches = False
+    home = False
+
+
+class Command(NamedTuple):
+    """A simple command: its words, whether a lone `&` runs it in the background, and what stands around it."""
+
+    words: list[str]
+    background: bool
+    # The operator that ends the command before it in its scope, and the one that ends it: "", ";", "&&", "||", "|",
+    # "|&" or "&". A new line reads ";", but after an operator nothing.
+    before: str
+    after: str
+    scope: tuple[int, ...] = ()  # Bash: the numbers of the subshells and substitutions holding it, outermost first
+    group: int | None = None  # PowerShell: the number of the `(...)` group holding it
+    blocks: tuple[int, ...] = ()  # PowerShell: the numbers of the `{...}` blocks holding it, outermost first
+
+
+class Parsed(NamedTuple):
+    commands: list[Command]
+    backgrounds: bool  # a lone `&` ends a command, a group or a block somewhere in the text
+    substitutions: dict[int, int]  # Bash: the placeholder number of each scope that is a substitution
+    functions: tuple[int, ...] = ()  # Bash: the index of the command that starts the body of each `name() ...`
 
 
 def cd_reason(tool: str, target: str) -> str:
@@ -122,32 +157,33 @@ def closing(text: str, start: int, known: dict[int, int]) -> int:
     return known[start]
 
 
-def bash_commands(text: str) -> list[tuple[int, list[str]]]:
-    """Split Bash source into simple commands, each with its subshell depth."""
-    return [(len(scope), words) for scope, words, _ in bash_parse(text)]
-
-
 def bash_simple_commands(text: str) -> list[tuple[int, list[str], bool]]:
     """Split Bash source into simple commands: subshell depth, words, and whether a single `&` backgrounds it."""
-    return [(len(scope), words, background) for scope, words, background in bash_parse(text)]
+    return [(len(command.scope), command.words, command.background) for command in bash_parse(text).commands]
 
 
-def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
-    """Bash simple commands: the numbers of the subshells and substitutions holding each, words, backgrounded.
+def bash_parse(text: str) -> Parsed:
+    """Bash simple commands.
 
     A command's scope tuple names each enclosing `(...)`, `$(...)` or backtick pair, outermost first, so two
     sibling subshells have different scopes.
     """
-    commands: list[tuple[tuple[int, ...], list[str], bool]] = []
+    commands: list[Command] = []
+    substitutions: dict[int, int] = {}
+    backgrounds = False
+    functions: list[int] = []
+    preceding = [""]  # the last operator, at the top level and per entry of `scope`
     words: list[str] = []
     word: list[str] = []
     in_word = False
     quoted = False  # the open word holds a quoted or escaped character
+    splits = matches = home = False  # what makes the open word a Split
     dquote = False  # inside double quotes, where `$(...)` and backticks still run commands
     backticks: list[int] = []  # the depth of `stack` inside each open backtick
     heredocs: list[str] = []
-    # One entry per open `(`: None for a subshell, else the substituting command's words, word and dquote.
-    stack: list[tuple[list[str], list[str], bool] | None] = []
+    # One entry per open `(`: None for a subshell, else the substituting command's words, word, dquote, splits, matches
+    # and home.
+    stack: list[tuple[list[str], list[str], bool, bool, bool, bool] | None] = []
     scope: list[int] = []
     # Where a `<` or `>` stops being an operator of an arithmetic expression, at the top level and per entry of `scope`: the
     # end of the text inside `((...))` and its parentheses, the closing bracket inside `${...}`, `$[...]` or `name[...]=`.
@@ -159,22 +195,29 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
     i, n = 0, len(text)
 
     def end_word() -> None:
-        nonlocal in_word, quoted
+        nonlocal in_word, quoted, splits, matches, home
         if in_word:
-            words.append("".join(word))
+            text_of = "".join(word)
+            if splits or matches or home:
+                text_of = Split(text_of)
+                text_of.splits, text_of.matches, text_of.home = splits, matches, home
+            words.append(text_of)
             word.clear()
             in_word = False
-        quoted = False
+        quoted = splits = matches = home = False
 
     def descriptor() -> bool:
         """Whether the open word is the file descriptor of the redirection that follows it."""
         return not quoted and DESCRIPTOR.fullmatch("".join(word)) is not None
 
-    def end_command(background: bool = False) -> None:
+    def end_command(operator: str = "", background: bool = False) -> None:
         end_word()
         if words:
-            commands.append((tuple(scope), words.copy(), background))
+            operator = ";" if operator == "\n" else operator
+            commands.append(Command(words.copy(), background, preceding[-1], operator, tuple(scope)))
             words.clear()
+        if operator != "\n":
+            preceding[-1] = operator
 
     def assignable() -> bool:
         """Whether the open word stands where Bash reads `name[...]=` as an assignment, its subscript whole."""
@@ -186,27 +229,30 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
         scopes += 1
         scope.append(scopes)
         shifts.append(shifts_until)
+        preceding.append("")
 
     def open_substitution() -> None:
-        nonlocal in_word, quoted, dquote
-        stack.append((words.copy(), word.copy(), dquote))
+        nonlocal in_word, quoted, dquote, splits, matches, home
+        stack.append((words.copy(), word.copy(), dquote, splits or not dquote, matches, home))
         words.clear()
         word.clear()
-        in_word = quoted = dquote = False
+        in_word = quoted = dquote = splits = matches = home = False
         open_scope()
 
     def close_group() -> None:
-        nonlocal in_word, dquote, groups
+        nonlocal in_word, dquote, groups, splits, matches, home
         end_command()
-        if scope:
-            scope.pop()
+        closed = scope.pop() if scope else 0
+        if closed:
             shifts.pop()
+            preceding.pop()
         saved = stack.pop() if stack else None
         while backticks and backticks[-1] > len(stack):
             backticks.pop()
         if saved is not None:
-            words[:], word[:], dquote = saved
+            words[:], word[:], dquote, splits, matches, home = saved
             groups += 1
+            substitutions[closed] = groups
             word.append(placeholder(groups))
             in_word = True
 
@@ -239,7 +285,7 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             i += 1
             continue
         if c == "\n":
-            end_command()
+            end_command("\n")
             i += 1
             for delimiter in heredocs:
                 while i < n:
@@ -265,7 +311,9 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             # A backslash before an ordinary character stays literal so a
             # Windows path survives; before a space, quote or operator it escapes.
             nxt = text[i + 1]
-            word.append(nxt if nxt in " \t'\"\\;&|()<>$`" else c + nxt)
+            kept = nxt not in " \t'\"\\;&|()<>$`"
+            matches = matches or kept
+            word.append(c + nxt if kept else nxt)
             in_word = quoted = True
             i += 2
             continue
@@ -294,7 +342,10 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             if not arithmetic and 0 <= parenthesis == i - 1:
                 end = closing(text, i, brackets)
                 arithmetic = end > 0 and text.startswith(")", end + 1)
+            defines = bool(words or in_word) and not "".join(word).endswith("=") and text[i + 1:].lstrip().startswith(")")
             end_command()
+            if defines:
+                functions.append(len(commands))
             stack.append(None)
             open_scope(n if arithmetic else 0)
             parenthesis = i
@@ -315,22 +366,82 @@ def bash_parse(text: str) -> list[tuple[tuple[int, ...], list[str], bool]]:
             i = redirection.end()
             continue
         if c in ";&|":
-            # A lone `&` backgrounds the command before it; `&&` and `|&` do not.
-            lone = c == "&" and text[i + 1:i + 2] != "&" and (i == 0 or text[i - 1] not in "&|")
-            end_command(background=lone)
-            i += 1
+            # A lone `&` backgrounds what stands before it; `&&` and `|&` do not.
+            operator = next(op for op in ("&&", "||", "|&", c) if text.startswith(op, i))
+            lone = operator == "&" and (i == 0 or text[i - 1] not in "&|")
+            backgrounds = backgrounds or lone
+            end_command(operator, background=lone)
+            i += len(operator)
             continue
         if c in " \t\r" and not i < shifts[-1] < n:  # a space inside `${...}`, `$[...]` or a subscript ends no word
             end_word()
             i += 1
             continue
+        splits = splits or c == "$"
+        home = home or c == "~" and not in_word
+        matches = matches or c in "*?[" or c == "{" and text[i - 1:i] != "$"
         word.append(EXPAND if c == "$" else c)
         in_word = True
         i += 1
     while stack:  # an unclosed group still ends its command's words
         close_group()
     end_command()
-    return commands
+    return Parsed(commands, backgrounds, substitutions, tuple(functions))
+
+
+def whole(word: str, value: str) -> bool:
+    """Whether the shell takes ``word``, whose variables give ``value``, as that one word."""
+    return not isinstance(word, Split) or not word.matches and not (word.splits and re.search(r"[\s*?\[]", value))
+
+
+# Names a plain assignment may not give: they change where a later `cd` goes or how its word splits.
+MOVES_CD = {"cdpath", "ifs", "home", "psdefaultparametervalues", "whatifpreference"}
+PWSH_PLAIN_NAME = re.compile(r"(?:(?:script|global|local|private|env):)?(\w+)", re.IGNORECASE)
+PWSH_STATIC = re.compile(r"\[[\w.]+\]::\w+ ?= ?")  # `[Console]::OutputEncoding = ...`
+
+
+def plain_assignment(words: list[str], pwsh: bool = False) -> bool:
+    """Whether a command only gives variables a value, running nothing for it and writing nothing."""
+    if any(mark in word for word in words for mark in (GROUP, REDIR, INPUT, "`", EXPAND + "(")):
+        return False
+    if not pwsh:
+        return all((match := ASSIGNMENT.match(word)) and match.group(1).lower() not in MOVES_CD for word in words)
+    names, _, value = pwsh_assignment(words) or ([], False, [])
+    if value and not pwsh_called(words) and PWSH_STATIC.match(" ".join(words)):
+        return True
+    return bool(names and value) and all((match := PWSH_PLAIN_NAME.fullmatch(name)) and match.group(1).lower() not in MOVES_CD
+                                         for name in names) and (not pwsh_called(words) or
+                                                                 len(value) == 1 and value[0].isdecimal())
+
+
+def certain_change(command: Command, earlier: bool, backgrounds: bool, pwsh: bool = False) -> bool:
+    """Whether the location change ``command`` is certain to move the call when its directory exists.
+
+    ``earlier``: only plain assignments and other certain changes stand before it. ``backgrounds`` is the text's own: a
+    `&` at the end of a list runs the whole list in the background, the change included.
+    """
+    if not earlier or command.scope or command.group is not None or command.blocks:
+        return False
+    if command.before not in ("", ";") or command.after not in (("", ";") if backgrounds else ("", ";", "&&", "||")):
+        return False
+    verb, *rest = command.words
+    if rest[:1] and (rest[0].lower() in ("-path", "-literalpath") if pwsh else rest[0] in ("-L", "-P")):
+        rest = rest[1:]
+    if (verb.lower() not in PWSH_CD if pwsh else verb not in BASH_CD or bool(os.environ.get("CDPATH"))) or len(rest) != 1:
+        return False
+    operand = rest[0].replace(QUOTED, "")
+    if operand.startswith("~") and not (operand[1:2] in ("", "/", "\\") and (pwsh or getattr(rest[0], "home", False))):
+        return False
+    return not re.search(rf"^[-+@]|[{REDIR}{INPUT}{COMMA}*?\[]", operand) and not getattr(rest[0], "matches", False)
+
+
+def entered(target: str, pwsh: bool) -> bool:
+    """Whether a location change goes where ``target`` reads: no `..` behind a name, which needs that name to exist, and
+    no path from the root of a drive or a mount the text does not name."""
+    parts = re.split(r"[\\/]+", target)
+    climbs = [k for k, part in enumerate(parts) if part == ".."]
+    rooted = re.match(r"[\\/]", target) and (pwsh or not re.match(r"/[A-Za-z](/|$)", target))
+    return bool(target) and climbs == list(range(len(climbs))) and not rooted
 
 
 def expand(word: str, variables: dict[str, str], fold: bool = False) -> str:
@@ -357,14 +468,18 @@ def bash_assign(variables: dict[str, str], words: list[str]) -> None:
             variables[name] = variables[name] + value if append else value
 
 
-def bash_targets(text: str) -> list[str]:
-    """Directories a top-level Bash `cd`/`pushd` moves to."""
+def bash_targets(text: str) -> list[tuple[str, bool]]:
+    """Directories a top-level Bash `cd`/`pushd` moves to, each with whether it is certain to when they exist."""
     targets = []
     variables: dict[str, str] = {}
-    for depth, words in bash_commands(text):
-        if depth:
+    parsed = bash_parse(text)
+    earlier = True
+    for command in parsed.commands:
+        certain = certain_change(command, earlier, parsed.backgrounds)
+        earlier = certain or earlier and plain_assignment(command.words)
+        if command.scope:
             continue
-        words = operands(words)
+        words = operands(command.words)
         rest = words
         while rest and rest[0] in BASH_PREFIX:
             rest = rest[1:]
@@ -380,34 +495,34 @@ def bash_targets(text: str) -> list[str]:
             continue
         args = [w for w in words[1:] if not (w.startswith("-") and w != "-")]
         if args and args[0] != "-":
-            targets.append(expand(args[0], variables))
+            target = expand(args[0], variables)
+            earlier = certain = certain and whole(args[0], target) and entered(target, pwsh=False)
+            targets.append((target, certain))
     return targets
-
-
-def pwsh_commands(text: str) -> list[list[str]]:
-    """Split PowerShell source into commands; any `cd` persists, so nesting is ignored."""
-    return [words for words, _ in pwsh_simple_commands(text)]
 
 
 def pwsh_simple_commands(text: str) -> list[tuple[list[str], bool]]:
     """Split PowerShell source into commands, each with whether a trailing `&` runs it as a background job."""
-    return [(words, background) for words, background, _, _ in pwsh_parse(text)]
+    return [(command.words, command.background) for command in pwsh_parse(text).commands]
 
 
-def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
-    """PowerShell commands, inner ones first: words, backgrounded, the number of the `(...)` group holding it,
-    and how many `{...}` blocks hold it.
+def pwsh_parse(text: str) -> Parsed:
+    """PowerShell commands, those of a `(...)` group before the one holding it.
 
     A `(...)`, `$(...)` or `@(...)` group stands in its command's word as `placeholder(<number>)`; an
     unquoted `>` is REDIR.
     """
-    commands: list[tuple[list[str], bool, int | None, int]] = []
+    commands: list[Command] = []
+    backgrounds = False
+    preceding = ""  # the last operator of the open group or block
+    ended = False  # a `}` is the last thing read, so a `&` behind it runs its statement as a job
     words: list[str] = []
     word: list[str] = []
     in_word = False
-    stack: list[tuple[list[str], list[str], bool, int]] = []
+    stack: list[tuple[list[str], list[str], str, int]] = []
     groups = 0
-    blocks = 0
+    blocks: list[int] = []
+    opened = 0
     i, n = 0, len(text)
 
     def end_word() -> None:
@@ -417,22 +532,28 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
             word.clear()
             in_word = False
 
-    def end_command(background: bool = False) -> None:
+    def end_command(operator: str = "", background: bool = False) -> None:
+        nonlocal preceding
         end_word()
         if words:
-            commands.append((words.copy(), background, stack[-1][3] if stack else None, blocks))
+            operator = ";" if operator == "\n" else operator
+            commands.append(Command(words.copy(), background, preceding, operator, (), stack[-1][3] if stack else None,
+                                    tuple(blocks)))
             words.clear()
+        if operator != "\n":
+            preceding = operator
 
     def close_group() -> None:
-        nonlocal in_word
+        nonlocal in_word, preceding
         end_command()
-        saved_words, saved_word, _, number = stack.pop()
+        saved_words, saved_word, preceding, number = stack.pop()
         words[:], word[:] = saved_words, saved_word
         word.append(placeholder(number))
         in_word = True
 
     while i < n:
         c = text[i]
+        after_block, ended = ended, ended and c in " \t\r"
         if c == "@" and text[i + 1:i + 2] in ("'", '"') and text[i + 2:i + 3] in ("\n", "\r"):
             close = "\n" + text[i + 1] + "@"
             end = text.find(close, i)
@@ -492,10 +613,11 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
                 word.pop()
                 in_word = bool(word)
             groups += 1
-            stack.append((words.copy(), word.copy(), in_word, groups))
+            stack.append((words.copy(), word.copy(), preceding, groups))
             words.clear()
             word.clear()
             in_word = False
+            preceding = ""
             i += 1
             continue
         if c == ")" and stack:
@@ -510,11 +632,22 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
             i += 1
             continue
         if c in ";|&(){}\n":
-            # `&` after a command's words starts it as a job; before them it is the call operator.
+            # `&` after a command's words or a block starts it as a job; before a command, also one whose output an
+            # assignment takes, it is the call operator.
             end_word()
-            end_command(background=c == "&" and bool(words) and text[i + 1:i + 2] != "&")
-            blocks = blocks + 1 if c == "{" else max(blocks - 1, 0) if c == "}" else blocks
-            i += 1
+            operator = next(op for op in ("&&", "||", c) if text.startswith(op, i))
+            job = operator == "&" and bool(words)
+            backgrounds = backgrounds or operator == "&" and after_block or (
+                job and (pwsh_assignment(words) or ([], False, words))[2] != [])
+            calls = operator == "&" and not job and not after_block
+            end_command("\n" if calls else "" if c in "(){}" else operator, background=job)
+            if c == "{":
+                opened += 1
+                blocks.append(opened)
+            elif c == "}":
+                blocks = blocks[:-1]
+                ended = True
+            i += len(operator)
             continue
         if c in " \t\r":
             end_word()
@@ -526,7 +659,7 @@ def pwsh_parse(text: str) -> list[tuple[list[str], bool, int | None, int]]:
     while stack:  # an unclosed group still ends its command's words
         close_group()
     end_command()
-    return commands
+    return Parsed(commands, backgrounds, {})
 
 
 def pwsh_masked(word: str) -> str:
@@ -581,12 +714,23 @@ def pwsh_assign(variables: dict[str, str], words: list[str]) -> None:
             variables.pop(name.lower(), None)
 
 
-def pwsh_targets(text: str) -> list[str]:
-    """Directories a PowerShell location change moves to."""
+def pwsh_targets(text: str) -> list[tuple[str, bool]]:
+    """Directories a PowerShell location change moves to, each with whether it is certain to when they exist."""
     targets = []
     variables: dict[str, str] = {}
-    for words in pwsh_commands(text):
-        words = operands(words)
+    parsed = pwsh_parse(text)
+    earlier = True
+
+    def add(path: str) -> None:
+        nonlocal earlier
+        target = expand(path, variables, fold=True)
+        earlier = certain and entered(target, pwsh=True)
+        targets.append((target, earlier))
+
+    for command in parsed.commands:
+        certain = certain_change(command, earlier, parsed.backgrounds, pwsh=True)
+        earlier = certain or earlier and plain_assignment(command.words, pwsh=True)
+        words = operands(command.words)
         pwsh_assign(variables, words)
         words = pwsh_called(words)
         if not words:
@@ -601,16 +745,38 @@ def pwsh_targets(text: str) -> list[str]:
             if name in PWSH_PATH_PARAMS:
                 path = arg[len(name) + 1:] if sep else next(args, None)
                 if path:
-                    targets.append(expand(path, variables, fold=True))
+                    add(path)
                 break
             if lower in PWSH_VALUE_PARAMS:
                 next(args, None)
                 continue
             if arg.startswith("-"):
                 continue
-            targets.append(expand(arg, variables, fold=True))
+            add(arg)
             break
     return targets
+
+
+PWSH_JOBS = {"start-job", "sajb", "start-threadjob"}
+
+
+def detached(words: list[str]) -> bool:
+    """Whether a PowerShell command starts a program without waiting for it."""
+    words = [word.replace(QUOTED, "") for word in words]
+    return program(words[0]) == "start-process" and not any(word.lower() == "-wait" for word in words)
+
+
+def held_open(word: str) -> bool:
+    """Whether a normalised word holds a variable or a command's output, so that it may be any one word."""
+    return "$" in word or GROUP in word
+
+
+def may_be_atc(argv: list[str]) -> list[str]:
+    """`argv` as `atc` when Python runs, or for the words that are `held_open` may run, a module of MODULE_COMMANDS."""
+    if program(argv[0]) == "python" and len(argv) > 2 and (argv[1] == "-m" or held_open(argv[1])) and (
+            argv[2] in MODULE_COMMANDS or held_open(argv[2])):
+        return ["atc", *argv[3:]]
+    return argv
 
 
 SHELLS_BASH = {"bash", "sh", "zsh", "dash"}

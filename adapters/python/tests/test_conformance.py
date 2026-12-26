@@ -59,7 +59,7 @@ def test_conformance_case(command: list[str], case: Path, tmp_path: Path) -> Non
     out_dir.mkdir()
     subs = {"input": input_dir.as_posix(), "out": out_dir.as_posix(), "root": ROOT.as_posix()}
     args = [a.format(**subs) for a in json.loads((case / "args.json").read_text(encoding="utf-8"))]
-    env = {k: v for k, v in os.environ.items() if k != "ATC_ROOT"}
+    env = {k: v for k, v in os.environ.items() if k not in ("ATC_ROOT", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR")}
     env["PYTHONIOENCODING"] = "utf-8"
     run = subprocess.run(
         [sys.executable, *command, *args],

@@ -22,8 +22,10 @@ first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
    git merge --ff-only v1.0.0
    ```
 
-3. `atc guard`; when it reports an entry as missing or outdated,
-   `atc guard --install`.
+3. `atc guard`; when it reports an entry as missing or outdated, or warns that a
+   `cd` stays, `atc guard --install`. It sets
+   `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` for Claude Code, with which a `cd`
+   is good for one call: each call writes the path it needs.
 4. `atc sync`. Until then a project's task commands stop with
    `RELEASE_MISMATCH`. When `atc sync` refuses a project with
    `TESTKIT_CONTRACT_FAILED`, a row marked **first** is still open there. Its

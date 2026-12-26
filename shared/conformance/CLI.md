@@ -219,6 +219,7 @@ read it, and any version may change it. Among them:
 | `integrate`, `test --candidate` | `resolved`, `preflight.evidence`, `push`, `authority`, `records_only`, `reason`, the candidate's parents and message, the paths of records, the recovery fields | how the verdict came about |
 | `sync` | `target.named`, `target.stops`, `checkouts[].summary`, `checkouts[].items[].detail`, `checkouts[].items[].hint` | text, or a repeat of `refusal` |
 | `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `retained`, `inputs`, `against` | the table's sources |
+| `guard`, `guard --install` | `working_directory`, `environment` | the working directory setting of Claude Code's file |
 | `scratch list` | `scratches[].source` | the checkout a tree was copied from |
 
 ## Flags and names

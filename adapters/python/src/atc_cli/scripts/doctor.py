@@ -287,6 +287,9 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     else:
         checks.append(Check("pretooluse table", "ERROR", f"{table['reason']}: {table['detail']}"))
     checks += [Check("pretooluse retained", "WARN", line) for line in hook_report.warnings(found)]
+    stays = hook_report.directory_warning(found)
+    if stays:
+        checks.append(Check("pretooluse working directory", "WARN", stays))
     return checks
 
 

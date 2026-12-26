@@ -813,6 +813,63 @@ def test_install_prints_the_baseline_and_the_settings_files(workspace, home, cap
                                   "codex": str(home / ".codex" / "hooks.json")}
 
 
+SETTING = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"
+
+
+def claude_env(home: Path) -> dict | None:
+    return json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8")).get("env")
+
+
+def test_install_adds_the_working_directory_setting_once(workspace, home, capsys):
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir()
+    claude.write_text(json.dumps({"env": {"OTHER": "x"}}), encoding="utf-8")
+    assert install(workspace, home) == 0
+    assert claude_env(home) == {"OTHER": "x", SETTING: "1"}
+    assert f"  env {SETTING}=1 {claude}\n" in capsys.readouterr().out
+    assert "env" not in json.loads((home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
+    before = claude.read_bytes()
+    assert install(workspace, home, "--json") == 0
+    assert json.loads(capsys.readouterr().out)["environment"] == {"path": str(claude), "added": {}}
+    assert claude.read_bytes() == before
+
+
+def test_install_keeps_a_setting_the_file_already_has(workspace, home, capsys):
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir()
+    claude.write_text(json.dumps({"env": {SETTING: "0"}}), encoding="utf-8")
+    assert install(workspace, home) == 0
+    assert claude_env(home) == {SETTING: "0"} and "  env " not in capsys.readouterr().out
+
+
+def test_an_env_that_is_no_object_is_not_overwritten(workspace, home, capsys):
+    claude = home / ".claude" / "settings.json"
+    claude.parent.mkdir()
+    claude.write_text('{"env": []}', encoding="utf-8")
+    assert install(workspace, home) == 3
+    assert "env is not a JSON object" in capsys.readouterr().err
+    assert claude.read_text(encoding="utf-8") == '{"env": []}'
+
+
+@pytest.mark.parametrize("value, state", [("1", "reset"), (" On ", "reset"), (1, "reset"), ("0", "carried"), (None, "unset")])
+def test_guard_and_doctor_report_the_working_directory_setting(workspace, home, capsys, value, state):
+    assert install(workspace, home) == 0
+    claude = home / ".claude" / "settings.json"
+    settings = json.loads(claude.read_text(encoding="utf-8"))
+    settings["env"] = {} if value is None else {SETTING: value}
+    claude.write_text(json.dumps(settings), encoding="utf-8")
+    capsys.readouterr()
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    assert ("WARN a cd in a main session stays for its later calls" in capsys.readouterr().out) is (state == "unset")
+    assert guard.main(["--json"], root=workspace.parent, home=home) == 0
+    assert json.loads(capsys.readouterr().out)["working_directory"] == state
+    lines = {c.name: c for c in doctor.hook_checks(workspace, home)}
+    assert "pretooluse retained" not in lines and ("pretooluse working directory" in lines) is (state == "unset")
+    if state == "unset":
+        line = lines["pretooluse working directory"]
+        assert line.status == "WARN" and "atc guard --install" in line.detail and SETTING in line.detail
+
+
 def test_g42_install_composes_before_writing(workspace, home):
     commit(workspace.parent / "projects" / "p", {"policies/hard-deny.yaml": "version: [\n"})
     assert install(workspace, home) == 1

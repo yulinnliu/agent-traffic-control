@@ -1,0 +1,9 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "cd /c/ws/worktrees/repo/claude+t && git status"
+  },
+  "cwd": "C:\\ws\\repo",
+  "agent_id": "a1b2c3",
+  "agent_type": "general-purpose"
+}

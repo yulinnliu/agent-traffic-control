@@ -282,7 +282,8 @@ at the end of this section. The write targets of a shell call
   (`cp -rt dir`, `cp -t/dir`, `curl -sSo/file`). Git, in both shells: the
   directory of `git clone`, `git init` and `git worktree add`, and the
   `-C`, `--work-tree` or `--git-dir` directory of any subcommand that is not
-  read-only (`status`, `log`, `diff`, `show`, `rev-parse` and the like). The
+  read-only (`status`, `log`, `diff`, `show`, `rev-parse` and the like, and the
+  listing forms of the table below). The
   wrappers `env`, `sudo`, `doas`, `nice`,
   `ionice`, `timeout`, `stdbuf`, `nohup`, `time`, `command`, `exec`,
   `builtin`, `setsid`, `chrt`, `taskset` and `flock` are looked through; `xargs`
@@ -302,8 +303,9 @@ at the end of this section. The write targets of a shell call
   module-qualified name (`Microsoft.PowerShell.Management\Set-Content`) and
   the dot-source and call operators count as the cmdlet; an alias the call
   defines from literals with `Set-Alias`/`New-Alias` counts as its command,
-  and any other alias definition, or a command name held in a group or a
-  variable (`& ('Set-' + 'Content')`), is refused;
+  and any other alias definition, or a command name held in a group or in a
+  variable whose value the call does not tell (`& ('Set-' + 'Content')`), is
+  refused;
 - .NET writes: `[IO.File]` and `[IO.Directory]` methods by the arguments
   they write (`Copy` its destination, `Move` both, `WriteAll*`, `AppendAll*`,
   `Create*`, `Open*`, `Delete` the first), `[IO.StreamWriter]::new`,
@@ -322,43 +324,188 @@ at the end of this section. The write targets of a shell call
   state: Bash `eval`, `bash -c`/`sh -c`, PowerShell `Invoke-Expression`/`iex`,
   `pwsh`/`powershell` `-Command` (and its prefixes and `/` spelling, and the
   positional command of Windows PowerShell), `-EncodedCommand`, and
-  `Start-Process` of a shell with its `-ArgumentList`. Code the text does not
-  spell out (a shell reading stdin, `bash <<<`, `| bash`, `iex $s`, an
+  `Start-Process` of a shell or `cmd` with its `-ArgumentList`, also as one
+  string. A relative target of a `cmd` string is unresolved under
+  `-WorkingDirectory`, `-Verb` or splatted parameters, and when the string
+  changes directory or drive. The string itself is refused when it holds `%`, `^`,
+  `!`, `@`, a parenthesis or a line break, when a command in it starts with `;`,
+  `,` or `=` or is `if`, `for`, `call`, `start`, `set`, `ren`, `subst`, `forfiles`
+  or another shell, and when a built-in command has its argument glued to it
+  (`del/q`). Code the text does not spell out (a shell reading stdin, `bash <<<`, `| bash`, `iex $s`, an
   encoded command that does not decode) is refused.
+
+These Git subcommands only read in the forms below, and only without `-c`,
+`--config-env` and `--exec-path`, in a call that names no `GIT_*` variable, reads
+no file into its shell (`source`) and writes to no environment variable it does
+not name:
+
+| Subcommand | Operands | Options |
+| --- | --- | --- |
+| `branch` | none; patterns behind one of the first group | first group: `--list` `-l` `--show-current` `--contains` `--no-contains` `--merged` `--no-merged` `--points-at`; also `-a` `--all` `-r` `--remotes` `-v` `-vv` `--verbose` `--format` `--sort` `--color` `--no-color` `--column` `--no-column` `-i` `--ignore-case` `--abbrev` `--no-abbrev` |
+| `tag` | none; patterns behind one of the first group | first group: `-l` `--list` `--contains` `--no-contains` `--merged` `--no-merged` `--points-at`; also `-n[N]` `--format` `--sort` `--color` `--column` `--no-column` `-i` `--ignore-case` |
+| `config` | after `get` or `list`; behind `--get` `--get-all` `--get-regexp` `--list` `-l`; else exactly one key | those; also `--local` `--global` `--system` `--worktree` `--show-origin` `--show-scope` `--show-names` `--name-only` `-z` `--null` `--type=T` `--bool` `--int` `--path` `--includes` `--default=V`; after `get` also `--all` `--regexp` |
+| `symbolic-ref` | exactly one | `-q` `--quiet` `--short` `--no-recurse` `--recurse` |
+| `remote` | none | `-v` `--verbose` |
+| `remote get-url` | any without `::` | `--push` `--all` |
+| `remote show` | any without `::` | `-n` |
+| `worktree list` | none | `--porcelain` `-z` `-v` `--verbose` |
+| `ls-remote` | any without `::` | `-h` `--heads` `-b` `--branches` `-t` `--tags` `--refs` `-q` `--quiet` `--exit-code` `--get-url` `--sort` `--symref` |
+| `stash list`, `stash show`, `range-diff`, `cherry`, `diff-tree`, `diff-index`, `diff-files` | any | any that is not `--o` and does not start with `--ou` |
+
+An option outside its row, an abbreviated one included, makes the subcommand one
+that writes. So does an argument that starts with an unresolved part, which may
+be an option, and any word after `git` that may be more than one: in Bash an
+expansion outside quotes that is unresolved or holds white space or a glob, a
+glob, a brace, `"$@"` and `"${a[@]}"`; in PowerShell `@name`, a comma list, a
+variable given one or given a command's output, and a value holding a double
+quote; and the arguments `xargs` and `find -exec` add. In Bash so does an argument
+other than a quoted `-C` value that holds a variable which is not sure (below).
 
 A target substitutes the variables assigned earlier in the same call from a
 string, another variable or `Join-Path` of those; environment variables
 (`$NAME` in Bash, `$env:NAME` in PowerShell, `%NAME%`); `$HOME`, `$PWD`,
 `$TMPDIR` (the Windows temporary directory, as Git Bash sets it) and a
 `Join-Path` group. A PowerShell backtick at a line's end continues the
-command on the next line. Bash variables follow subshell scope; a nested shell does
-not see the calling shell's assignments. A variable becomes unknown when the
-call rebinds it any other way: a scope-qualified or compound assignment, an
-assignment inside a `{...}` block, a `for`/`foreach`/`read`/`mapfile`/`printf
--v` variable, `Set-Variable`/`New-Variable`/`Clear-Variable`/`Remove-Variable`,
-or `-OutVariable`, `-PipelineVariable`, `-ErrorVariable`, `Tee-Object
--Variable` and their kin. An indirect rebinding (`[ref]`, `Get-Variable`,
-`.PSVariable`, `$ExecutionContext`, `SetEnvironmentVariable`, a write to the
-`env:` or `variable:` drive, `declare -n`, `source`) makes every variable
-unknown for the rest of the call.
+command on the next line. Bash variables follow subshell scope; a nested shell
+does not see the calling shell's assignments. A variable becomes unknown when
+the call rebinds it any other way: a scope-qualified or compound assignment, a
+`for`/`foreach`/`read`/`mapfile`/`printf -v` variable,
+`Set-Variable`/`New-Variable`/`Clear-Variable`/`Remove-Variable`, or
+`-OutVariable`, `-PipelineVariable`, `-ErrorVariable`, `Tee-Object -Variable`
+and their kin. An indirect rebinding (`[ref]`, `Get-Variable`, `.PSVariable`,
+`$ExecutionContext`, a write to the `variable:` drive, `${name} = ...`,
+`declare -n`, `source`) makes every variable unknown for the rest of the call.
+`Remove-Item env:NAME` makes that environment variable unknown; any other
+write to the `env:` drive and `SetEnvironmentVariable` make all of them
+unknown, in nested shells too.
 
-A relative target is checked against every directory the call may be in:
-`cd`, `pushd`, `Set-Location`, `sl`, `chdir` and `Push-Location` to a
-literal path add a directory; a change the text does not tell (`cd -`, a
-variable, an unmatched `popd`, `source`) makes later relative targets
-unresolved.
+In PowerShell a value assigned in a `{...}` block holds to the end of that
+block. A name that a block or one inside it rebinds is unknown after its end
+and, when the block may run again, at its start; a parameter of a function or `param` is unknown in its
+body, and so is a value a block assigns as a part of a `&&` chain. A name assigned
+inside `(...)` is unknown in the whole call.
 
-A target that still holds anything else (a variable assigned from a command,
-a member such as `$f.FullName`, a command substitution or `(...)` group,
-splatted parameters, pipeline input to a writing cmdlet) is refused, since
-the hook cannot tell where it lands. `$null`, `NUL`, `/dev/null` and `\\.\`
-devices write nothing; `\\?\` paths are checked without the prefix; a
-`FileSystem::` provider path is checked as its file path, `Temp:` as the
-temporary directory, and the `Env:`, `Variable:`, `Function:`, `Alias:`,
-`Cert:`, `WSMan:` and registry drives, and any provider but `FileSystem::`,
-hold no files, so a target that starts with one literally is no write
-target, whatever follows it (`Remove-Item "env:$($_.Name)"`). Any other
-multi-letter drive is refused.
+A Bash `for NAME in ...` and a PowerShell `foreach ($x in ...)` whose values are
+literals, known variables or, in PowerShell, an integer range are read once
+per value. A Bash value with a glob, a brace or an unquoted expansion that may
+split is not such a value. After the loop its variable is unknown. A call reads at most
+4096 commands again this way; past that the loop variable is unknown.
+
+In Bash the values of such a loop and of a substitution below stand in a command
+only when plain statements settle all that the command depends on. Otherwise
+the command is read without them, so a target that needs one is refused, and
+one that does not is read by its variables' last assignments. They stand when
+
+- every variable of the command is **sure**: its last assignment is a plain
+  statement, whose own variables are sure;
+- every `cd` before the command names its directory with sure variables, and no
+  loop that changes directory holds the command or ended before it;
+- no variable or value outside quotes holds white space or a glob.
+
+The code of a nested shell, also behind a wrapper or `atc test --private --`, gets
+such values of its own only when the calling shell expands nothing in the words
+that start it (no variable, known or not, no command's output, no expression),
+its location is settled, and it starts plainly: with no option but those that
+leave the directory and the profile's choice alone (`-c`, `-l`, `-NoProfile`,
+`-ExecutionPolicy` and the like), not behind `env -u`, not after an assignment of
+a variable the shell reads itself, and in `Start-Process` without
+`-WorkingDirectory` or another parameter that changes what it starts.
+
+A plain statement stands at the top level of the call, of a subshell or of a
+loop's body, with `;` or a new line before it, and with `;`, a new line, `&&` or
+`||` after it. What `if`, `case` or `{ ...; }` holds, what stands behind `&&` or
+`||`, a part of a pipeline and a background job are none; nor is, in a call where
+a lone `&` runs anything in the background, a statement with `&&` or `||` after
+it. A loop makes each name its body gives not sure, at its start and again at
+its end. Assignments before a shell (`D=x bash -c ...`) make those names unknown
+in its code.
+
+**No value** comes from a loop, a substitution or a program held in a variable,
+no Git subcommand of the table counts as reading, no location change is
+certain, and in PowerShell a value assigned in a block is unknown, in a call
+that changes what its commands mean or when they run:
+
+- in Bash with a function or `coproc`; with a builtin that is not plain (`eval`,
+  `source`, `alias`, `trap`, `let`, `getopts`, `enable`, `shopt`, `hash`, `readonly`,
+  `bind` and the like, and `set` or `wait` but in their plain forms); with `declare`
+  or its kin and an option other than `-g`, `-x` and `-p`; with a wrapper that
+  enters another directory or environment (`env -C`, `sudo -D`); with a command
+  name that holds a backslash; with an assignment of a variable the shell itself
+  sets or reads (`CDPATH`, `HOME`, `IFS`, `PWD`, `REPLY`, `BASH*` and the like), or
+  `CDPATH` in the environment; with an assignment in `((...))` or an expansion
+  (`${D:=x}`), an assigned subscript or a variable name the call computes;
+- in PowerShell with a function, a class, a `trap`, a `data` section, a block stored
+  in a variable or a dot-sourced command; with a name of a cmdlet's form
+  (`Verb-Noun`), or an alias of one, that is not among the plain ones
+  (`write_targets.py`, `PWSH_PLAIN_VERBS` and `PWSH_PLAIN`), such as `Set-Alias`,
+  `Import-Module` or `Enter-PSSession`; with a variable given an `-Option`, any type
+  or attribute before it but `[string]`, or by a parameter such as
+  `-SessionVariable`, or an assignment of one PowerShell sets or keeps itself
+  (`$home`, `$pwd`, `$_`, `$args`, `$matches` and the like); with the `function:` or
+  `alias:` drive or .NET's current directory; or with `Invoke-Expression` or an
+  indirect rebinding inside a block.
+
+A relative target is checked against every directory the call may be in: `cd`,
+`pushd`, `Set-Location`, `sl`, `chdir` and `Push-Location` to a literal path,
+and PowerShell's `cd..`, `cd\` and `cd~`, add a directory; a change the text
+does not tell (`cd -`, a variable, a PowerShell drive alone (`D:`) but in a call
+on that drive only, an unmatched `popd`, `source`) makes later relative targets
+unresolved. A change that is certain to happen replaces the directories instead.
+It is certain when
+
+- nothing stands before it, in this shell or the one that calls it, but plain
+  assignments and other certain changes. An assignment of `CDPATH`, `IFS`,
+  `HOME`, `$PSDefaultParameterValues` or `$WhatIfPreference` is not plain, and `CDPATH` in the
+  session's environment makes every Bash change uncertain;
+- it stands at the top level, behind no wrapper and in no evaluated string,
+  with `;`, a new line or the end after it, or with `&&` or `||` in a call where
+  no lone `&` runs anything in the background;
+- it has one operand and no redirection. The operand holds no glob and no `..`
+  but at its start, and does not start at the root of an unnamed drive;
+- it names a directory that exists and that no link leads to.
+
+After such a change, a loop that may run again and changes directory itself
+brings the replaced directories back.
+
+In PowerShell every block has the call's one location. From the start of a block
+that may run again and changes it, or that a loop's condition or another group
+may move, to the end of the call, a value given in a block or by a loop is
+known only when it is a path with its drive (`C:\x`, `\\x\y`), and a nested shell
+gets no value from a loop or a substitution. Every block may run again but
+those of `if`, `try` and `&` and that of a `foreach` read once per value, whose
+readings follow each change.
+
+A relative .NET path is also checked against the call's first directory, where
+.NET resolves it.
+
+In Bash a substitution that holds one command gives a value in two cases.
+`$(cygpath <-w, -m, -u, -a or -l> <absolute path>)` is that path.
+`$(git rev-parse HEAD)`, with `-C`, `--short`, `--verify`, `-q`, `~N` or `^N` or
+with an object ID for `HEAD`, and `$(date +FORMAT)` with only `%Y %m %d %H %M %S
+%s %j`, letters, digits, `_`, `.` and `-`, are a name of unknown text: a target
+may hold it inside a longer file name, and is checked with a name there and
+with nothing.
+
+A PowerShell variable assigned from `uv python find` names the program `python`,
+and one from `(Get-Command NAME).Source` or `.Path` the command `NAME`; `& $x` is
+then read as that command. A PowerShell command whose name a variable gives is
+compared with the command rules under that name, with its known variables
+substituted, in each directory the call may be in; an argument the call does not
+tell counts as whatever a rule names. Where a program path or a loop gives the
+name, an argument that may be several words is refused.
+
+A target that still holds anything else (a variable assigned from another
+command, a member such as `$f.FullName`, any other command substitution or
+`(...)` group, splatted parameters, pipeline input to a writing cmdlet) is
+refused, since the hook cannot tell where it lands.
+
+`$null`, `NUL`, `/dev/null` and `\\.\` devices write nothing; `\\?\` paths are
+checked without the prefix; a `FileSystem::` provider path is checked as its
+file path, `Temp:` as the temporary directory, and the `Env:`, `Variable:`,
+`Function:`, `Alias:`, `Cert:`, `WSMan:` and registry drives, and any provider
+but `FileSystem::`, hold no files, so a target that starts with one literally
+is no write target, whatever follows it (`Remove-Item "env:$($_.Name)"`). Any
+other multi-letter drive is refused.
 
 Known limits, which the hook allows:
 
@@ -393,13 +540,30 @@ Known limits, which the hook allows:
 - A Bash heredoc ends at the first line equal to its delimiter, also where a
   backslash at the end of the line before joins the two.
 - A location change inside a string `eval` or `iex` runs is no worktree cd.
+- A directory that another program removes between the hook's check and the
+  call's `cd` leaves the call where it was.
+- A function that rebinds a caller's variable between the assignment and the
+  target, a branch or a second round of a loop that leaves the variable another
+  value, and a value that splits outside quotes, where no loop value and no
+  substitution stands in the command. So also a second round of a loop that
+  starts in another directory.
+- An expansion without a known value inside the single quotes of a nested shell's
+  text (`bash -c "touch '$X'/a"`, `'${X:-b}'`, `'$(cat f)'`), which the hook reads as
+  that text's own, where the text takes no value from a loop or a substitution.
+- A command that runs its own code, or its relative targets, in another
+  directory or in a way of its own: `Start-Job -WorkingDirectory`,
+  `find -execdir`, `mapfile -C`, `$PSDefaultParameterValues`.
+- A program or a function of the profile that changes the shell's directory, its
+  commands or its variables under a name of its own.
+- A `cd` inside a `cmd /c` line, or `-WorkingDirectory` beside a list of
+  arguments, does not move the line's relative targets.
+- A PowerShell command on the line of a `param(...)` block, behind it.
 - .NET APIs outside the fixed list (`Net.WebClient.DownloadFile`,
   `Microsoft.VisualBasic.FileIO.FileSystem`, `Add-Type` code), a .NET type
   or member that is not literal (`$t::`, `([IO.File])::`, `::$m`,
   `.Invoke`), and `[IO.Directory]::SetCurrentDirectory` or
   `[Environment]::CurrentDirectory` before a relative .NET path.
-- Deliberate evasion: variables rebound through `${a}`, `$variable:a` or
-  `Set-Item variable:`; script blocks built or run from a string
+- Deliberate evasion: variables rebound through `$variable:a`; script blocks built or run from a string
   (`[scriptblock]::Create` followed by `&`, `.Invoke`, `InvokeScript`,
   `[PowerShell]::Create().AddScript`); aliases from `Set-Item alias:` or
   `Import-Alias`; `$PSDefaultParameterValues`; `Start-Process` of a native
@@ -409,8 +573,21 @@ Known limits, which the hook allows:
   `parallel`, `watch`, `command -p`).
 
 **Worktree cd.** In Claude Code, a top-level Bash `cd`/`pushd`, or any
-PowerShell location change, into a worktrees root is refused. Codex starts
-each command in the session's `cwd`.
+PowerShell location change, into a worktrees root is refused when it stays
+with the session: later calls would start in the worktree and keep it busy.
+A relative target is held against every directory the call may be in
+(**Paths**). The change passes in
+
+- a subagent's or teammate's call (the payload has `agent_id`), which Claude
+  Code never carries over;
+- a session whose directory is already in that worktree;
+- a session with `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR` set to `1`, `true`,
+  `yes` or `on` in its environment, where Claude Code returns to the session's
+  directory after every call.
+
+A call that passes is also compared with the command rules as if it ran in
+the worktree, its commands named by a variable included. Codex starts each
+command in the session's `cwd`.
 
 **Failure.** The payload is read as UTF-8 bytes, whatever the console code
 page; one that is not UTF-8, not JSON or not an object prints a deny naming
@@ -456,6 +633,11 @@ engine with:
 | Claude Code | `Bash\|PowerShell\|Edit\|Write\|NotebookEdit\|Read\|Grep\|Glob` | `atc hook --harness claude --workspace "<map>" --home "<home>" --atc-home "<atc-home>"` |
 | Codex | `Bash\|apply_patch` | `atc hook --harness codex --workspace "<map>" --home "<home>" --atc-home "<atc-home>"` |
 
+In Claude Code's file it also adds `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`
+under `env`, unless `env` already names it: a `cd` of a session then lasts for
+one call (**Worktree cd**). An entry without that setting is current; `atc
+guard` and `atc doctor` warn that it is missing.
+
 The files are in `~/.claude` and `~/.codex`, or in the folder
 `CLAUDE_CONFIG_DIR` or `CODEX_HOME` names in the Owner's terminal, and every
 call that writes to them is refused. After either variable changes, the Owner
@@ -494,8 +676,8 @@ with the two settings files as protected paths and deletes the cache.
 `--reset`, `atc hook --workspace`, `atc init --force` and `uv tool
 install`/`upgrade`/`uninstall`, so they run from the Owner's terminal, which
 no hook sees. `atc guard` without an option reports the entries, the
-baseline, whether the table composes and what is retained, and writes
-nothing; `atc doctor` prints the same lines.
+baseline, whether the table composes, what is retained and a missing working
+directory setting, and writes nothing; `atc doctor` prints the same lines.
 
 **Matching uv.** uv's options before the subcommand are dropped, with the
 value of those that take one, so `uv --quiet tool install x` matches

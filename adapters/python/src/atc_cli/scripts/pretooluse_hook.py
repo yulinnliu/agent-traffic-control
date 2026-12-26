@@ -6,8 +6,8 @@ map and each repository's `main` and caches (`hook_state`); with --table, that f
 deny decision or nothing. Command rules match every simple command of a Bash or PowerShell call after
 normalisation; file rules, the write roots and the hook's own files bind the paths a call writes, and a write
 target the call's text does not resolve is refused; file rules denying `read` bind the path a Read, Grep or Glob
-call names; a top-level `cd` into a worktrees root is refused (Claude Code only). The payload is read as UTF-8
-bytes. An error of the hook itself denies the call.
+call names; a `cd` into a worktrees root that stays with the session is refused (Claude Code only). The payload is
+read as UTF-8 bytes. An error of the hook itself denies the call.
 Standard library only: docs/ENFORCEMENT.md § PreToolUse hook.
 """
 
@@ -20,6 +20,7 @@ import re
 import shlex
 import sys
 import time
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 STARTED = time.monotonic()
@@ -42,11 +43,13 @@ FILE_TOOLS = {"Edit", "Write", "NotebookEdit"}
 READ_TOOLS = {"Read", "Grep", "Glob"}
 WRITE_MODES = {"edit", "write"}
 READ_MODES = {"read"}
+# With it Claude Code returns the main session to its own directory after every shell call.
+MAINTAIN = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"
 GLOB_MAGIC = re.compile(r"[*?\[{]")
 
 GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path", "--super-prefix"}
-PWSH_JOBS = {"start-job", "sajb", "start-threadjob"}
 PUSH_VALUE = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
+NOWHERE = os.path.join(Path.home().anchor, "a directory the call does not tell")  # it is no repository
 PUSH_EVERYTHING = {"--all", "--mirror", "--branches"}
 
 
@@ -179,6 +182,19 @@ def current_branch(directory: str) -> str | None:
     return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else ""
 
 
+def may_hit(rule: dict, argv: list[str], directory: str, background: bool) -> bool:
+    """`command_rule_hit` with each word `shell_words.held_open` standing for whatever the rule names."""
+    prefix = rule["argv_prefix"]
+    argv = g.skip_atc_globals(g.may_be_atc(argv))
+    if not any(map(g.held_open, argv)):
+        return command_rule_hit(rule, argv, directory, background)
+    filled = [name if g.held_open(word) else word for word, name in zip(argv, [g.program(prefix[0]), *prefix[1:]])]
+    rest = argv[len(prefix):]
+    if any(map(g.held_open, rest)):
+        rule = {key: value for key, value in rule.items() if key not in ("with_args", "push_targets")}
+    return command_rule_hit(rule, filled + rest, directory, background)
+
+
 def pushes_to(args: list[str], branches: list[str], directory: str) -> bool:
     """Whether `git push <args>` run in `directory` may update one of `branches`."""
     operands: list[str] = []
@@ -242,13 +258,8 @@ def pwsh_calls(text: str) -> list[tuple[list[str], bool]]:
     """(words, backgrounded) per command of PowerShell source, an assigned one without what it is assigned to."""
     commands = [(called, background) for words, background in g.pwsh_simple_commands(text)
                 if (called := g.pwsh_called(words))]
-    job = any(g.program(words[0].replace(g.QUOTED, "")) in PWSH_JOBS for words, _ in commands)
-    found = []
-    for words, background in commands:
-        detached = g.program(words[0].replace(g.QUOTED, "")) == "start-process" and not any(
-            word.replace(g.QUOTED, "").lower() == "-wait" for word in words)
-        found.append((words, background or job or detached))
-    return found
+    job = any(g.program(words[0].replace(g.QUOTED, "")) in g.PWSH_JOBS for words, _ in commands)
+    return [(words, background or job or g.detached(words)) for words, background in commands]
 
 
 def simple_commands(tool: str, text: str, harness: str) -> list[tuple[list[str], bool]]:
@@ -257,13 +268,22 @@ def simple_commands(tool: str, text: str, harness: str) -> list[tuple[list[str],
         pwsh_calls(text) if tool == "PowerShell" or harness == "codex" else [])
 
 
+def rule_hit(table: dict, words: list[str], cwd: str, background: bool, hit: Callable[..., bool] = command_rule_hit
+             ) -> str | None:
+    """Why a command rule refuses the simple command ``words`` run in ``cwd``, or None."""
+    for argv, directory, inner in normalise(words, cwd):
+        for rule in table["commands"]:
+            if hit(rule, argv, directory, inner or background):
+                return (f"Refused: `{' '.join(g.plain(word) for word in argv)}` matches hard-deny rule `{rule['id']}` "
+                        f"({rule.get('source', 'policy')}). {rule.get('reason', '')}".rstrip())
+    return None
+
+
 def command_denial(table: dict, tool: str, text: str, harness: str, cwd: str, background: bool) -> str | None:
     for words, backgrounded in simple_commands(tool, text, harness):
-        for argv, directory, inner in normalise(words, cwd):
-            for rule in table["commands"]:
-                if command_rule_hit(rule, argv, directory, inner or backgrounded or background):
-                    return (f"Refused: `{' '.join(g.plain(word) for word in argv)}` matches hard-deny rule `{rule['id']}` "
-                            f"({rule.get('source', 'policy')}). {rule.get('reason', '')}".rstrip())
+        reason = rule_hit(table, words, cwd, backgrounded or background)
+        if reason:
+            return reason
     return None
 
 
@@ -373,11 +393,50 @@ def read_denial(table: dict, targets: list[str], cwd: str) -> str | None:
     return None
 
 
-def cd_denial(table: dict, tool: str, text: str, cwd: str) -> str | None:
-    targets = g.bash_targets(text) if tool == "Bash" else g.pwsh_targets(text)
-    for target in targets:
-        path = g.native(target, cwd)
-        if any(g.within(path, root) for root in table["worktrees"]):
+def returns(value: str) -> bool:
+    """Whether a value of `MAINTAIN` makes Claude Code return to the session's directory after every call."""
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+def carries_over(payload: dict, environ: Mapping[str, str]) -> bool:
+    """Whether a location change of this call stays for the session's later calls."""
+    agent = payload.get("agent_id")
+    if isinstance(agent, str) and agent:
+        return False
+    return not returns(environ.get(MAINTAIN, ""))
+
+
+def worktree_targets(table: dict, tool: str, text: str, cwd: str) -> list[tuple[str, str, str]]:
+    """Each location change into a worktrees root: as written, as an absolute path, and that root. A relative one is
+    held against every directory the call may be in."""
+    found = []
+    directories, settled = [g.native(cwd, cwd)], True
+    for target, certain in g.bash_targets(text) if tool == "Bash" else g.pwsh_targets(text):
+        paths = list(dict.fromkeys(g.native(target, directory) for directory in directories))
+        settled = settled and certain and all(map(w.steady, paths))
+        found += [(target, path, root) for path in paths for root in table["worktrees"] if g.within(path, root)]
+        directories = paths if settled else list(dict.fromkeys([*directories, *paths]))[:w.MAX_DIRECTORIES]
+    return found
+
+
+def tree_of(path: str, root: str) -> str | None:
+    """The worktree under ``root`` that holds ``path``: the first directory below the root with a `.git` entry."""
+    path = w.long_form(os.path.realpath(path))
+    if not g.within(path, root):
+        return None
+    tree = root.rstrip("\\")
+    for part in path[len(tree) + 1:].split("\\"):
+        tree = f"{tree}\\{part}"
+        if os.path.exists(f"{tree}\\.git"):
+            return tree
+    return None
+
+
+def cd_denial(tool: str, targets: list[tuple[str, str, str]], cwd: str) -> str | None:
+    """Why a location change that stays with the session is refused: it enters a worktree the session is not in."""
+    for target, path, root in targets:
+        tree = tree_of(path, root) if "$" not in target else None
+        if tree is None or tree != tree_of(cwd, root):
             return g.cd_reason(tool, target)
     return None
 
@@ -401,18 +460,30 @@ def decide(payload: dict, table: dict, harness: str) -> str | None:
     if isinstance(text, list):  # an argv list keeps each word's boundary through POSIX quoting
         text = shlex.join(str(word) for word in text)
     background = bool(tool_input.get("run_in_background"))
-    reason = command_denial(table, tool, text, harness, cwd, background)
-    if reason:
-        return reason
-    if harness == "claude":
-        reason = cd_denial(table, tool, text, cwd)
+    changes = worktree_targets(table, tool, text, cwd) if harness == "claude" else []
+    stays = cd_denial(tool, changes, cwd) if carries_over(payload, os.environ) else None
+    directories = [cwd]  # where the call's commands may run, for the rules that read a repository's branch
+    if stays is None:
+        directories += [place for _, path, _ in changes for place in (path, os.path.realpath(path))]
+    directories = list(dict.fromkeys(directories))
+    for directory in directories:
+        reason = command_denial(table, tool, text, harness, directory, background)
         if reason:
             return reason
+    if stays:
+        return stays
     targets: list[str] = []
+    named: list[w.Named] = []
     if tool == "Bash" or harness == "codex":
-        targets += w.bash_writes(text, cwd)
+        targets += w.bash_writes(text, cwd, named=named)
     if tool == "PowerShell" or harness == "codex":
-        targets += w.pwsh_writes(text, str(Path.home()), cwd)
+        targets += w.pwsh_writes(text, str(Path.home()), cwd, named=named)
+    for command in named:
+        places = [NOWHERE if place is None else place for place in command.directories]
+        for directory in dict.fromkeys(directories + places):
+            reason = rule_hit(table, command.words, directory, command.background or background, may_hit)
+            if reason:
+                return reason
     return write_denial(table, targets, cwd)
 
 

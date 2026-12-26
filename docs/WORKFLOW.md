@@ -400,10 +400,12 @@ delivers are a WARN. Each project is compared with the revision `atc sync`
 renders, the installed release, so a workspace synced to it is READY while
 `main` is ahead. An ERROR line makes the verdict `NOT_READY` (exit 1); without
 one it is `READY` (exit 0). `atc guard --install` writes the baseline of the
-PreToolUse hook's table and the hook entry `atc hook`, which runs the engine
+PreToolUse hook's table, the hook entry `atc hook`, which runs the engine
 of whatever `atc` is installed and composes its table from `main`, so a later
-install, a policy change on `main` or `atc add` needs no new entry
-(`ENFORCEMENT.md` § PreToolUse hook). A rollback is the same command with an
+install, a policy change on `main` or `atc add` needs no new entry, and in
+Claude Code's settings `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which
+a `cd` lasts for one call (`ENFORCEMENT.md` § PreToolUse hook). `atc guard` warns
+while that setting is missing. A rollback is the same command with an
 earlier tag; it does not loosen the hook's table, which only
 `atc guard --reset` does. On Windows, uv
 cannot replace `atc.exe` while it runs: the Owner installs when no session

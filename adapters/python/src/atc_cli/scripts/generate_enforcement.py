@@ -467,9 +467,16 @@ def _settings(path: Path) -> dict:
     return doc
 
 
-def install_hook(path: Path, group: dict) -> None:
-    """Replace every PreToolUse entry running the engine with `group`; keep the rest."""
+def install_hook(path: Path, group: dict, env: dict[str, str] | None = None) -> dict[str, str]:
+    """Replace every PreToolUse entry running the engine with `group`, add each name of `env` the file's `env`
+    lacks, keep the rest; the names added, with their values."""
     doc = _settings(path)
+    present = doc.get("env", {})
+    if not isinstance(present, dict):
+        raise ValueError("env is not a JSON object")
+    added = {name: value for name, value in (env or {}).items() if name not in present}
+    if added:
+        doc["env"] = {**present, **added}
     hooks = doc.setdefault("hooks", {})
     kept = []
     for entry in hooks.get("PreToolUse") or []:
@@ -479,6 +486,7 @@ def install_hook(path: Path, group: dict) -> None:
     hooks["PreToolUse"] = [*kept, group]
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    return added
 
 
 def hooks_current(path: Path, group: dict) -> bool:

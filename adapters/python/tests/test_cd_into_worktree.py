@@ -1,6 +1,9 @@
 """The engine refuses a top-level directory change into a worktrees root (the cd rule of docs/ENFORCEMENT.md § PreToolUse hook)."""
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 import pytest
 
 import pretooluse_hook as hook
@@ -17,9 +20,19 @@ TABLE = {"version": 1, "commands": [], "filesystem": [], "worktrees": [ROOT.lowe
          "write_roots": [ROOT], "protected": []}
 
 
-def check(tool: str, command: str, cwd: str = ROOT, harness: str = "claude") -> str | None:
-    payload = {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd}
-    return hook.decide(payload, TABLE, harness)
+BOTH = pytest.mark.parametrize("tool, change", [("Bash", "cd"), ("PowerShell", "Set-Location")])
+
+
+@pytest.fixture(autouse=True)
+def no_setting(monkeypatch):
+    for name in (hook.MAINTAIN, "CDPATH"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def check(tool: str, command: str, cwd: str = ROOT, harness: str = "claude", table: dict | None = None,
+          **payload) -> str | None:
+    payload = {"tool_name": tool, "tool_input": {"command": command}, "cwd": cwd, **payload}
+    return hook.decide(payload, table or TABLE, harness)
 
 
 @pytest.mark.parametrize("command", [
@@ -167,3 +180,106 @@ def test_the_refusals_name_the_alternatives():
     for alternative in ("git -C <path>", "absolute", "( cd <path> && ... )", "`PYTHONPATH`"):
         assert alternative in bash
     assert "`PYTHONPATH` to its `packages/*/src`" in check("PowerShell", f'Set-Location "{WIN}"')
+
+
+# A location change that does not stay with the session
+
+
+@BOTH
+def test_a_subagents_location_change_is_allowed(tool, change):
+    command = f'{change} "{FWD}"'
+    assert check(tool, command, agent_id="a1", agent_type="general") is None
+    for payload in ({"agent_type": "general"}, {"agent_id": ""}, {"agent_id": None}, {"agent_id": 1}):
+        assert check(tool, command, **payload) is not None
+
+
+@BOTH
+def test_a_background_location_change_is_refused(tool, change):
+    assert check(tool, f'{change} "{FWD}"',
+                 tool_input={"command": f'{change} "{FWD}"', "run_in_background": True}) is not None
+
+
+@BOTH
+@pytest.mark.parametrize("value, passes", [("1", True), ("true", True), (" ON ", True), ("yes", True), (None, False),
+                                           ("", False), ("0", False), ("off", False)])
+def test_the_setting_allows_a_location_change(monkeypatch, tool, change, value, passes):
+    if value is not None:
+        monkeypatch.setenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", value)
+    assert (check(tool, f'{change} "{FWD}"') is None) is passes
+
+
+@pytest.fixture
+def trees(tmp_path, monkeypatch) -> tuple[Path, dict]:
+    """A worktrees root with the worktrees `x/one` and `x/one-more`, the first on a topic branch and the second on
+    `main`, under a checkout on a topic branch, and a table for it."""
+    if os.name != "nt":
+        pytest.skip("the hook reads the directories of a call as Windows paths")
+    monkeypatch.setenv("TEMP", "C:\\tmpok")
+    base = tmp_path.resolve() / "ws"
+    one = base / "worktrees" / "x" / "one"
+    for tree, branch in ((base, "topic"), (one, "topic"), (one.with_name("one-more"), "main")):
+        (tree / ".git").mkdir(parents=True)
+        (tree / ".git" / "HEAD").write_text(f"ref: refs/heads/{branch}\n", encoding="utf-8")
+        (tree / "sub").mkdir()
+    (base / "worktrees" / "scratch" / "sub").mkdir(parents=True)
+    push = {"id": "git-push-main", "argv_prefix": ["git", "push"], "push_targets": ["main"]}
+    guard = {"id": "atc-integrate", "argv_prefix": ["atc", "integrate"]}
+    return base, {**TABLE, "commands": [push, guard], "worktrees": [str(base / "worktrees").lower()],
+                  "write_roots": [str(base).lower()]}
+
+
+@BOTH
+def test_a_session_in_the_worktree_may_change_inside_it(trees, tool, change):
+    base, table = trees
+    one = base / "worktrees" / "x" / "one"
+    for target in ("sub", "..", one.as_posix(), (one / "sub").as_posix()):
+        assert check(tool, f'{change} "{target}"', str(one if target != ".." else one / "sub"), table=table) is None
+    for target in ("../one-more", "..", "../..", (one.parent / "one-more" / "sub").as_posix(), "../missing"):
+        assert check(tool, f'{change} "{target}"', str(one), table=table) is not None
+    assert check(tool, f'{change} "{one.as_posix()}"', str(one.parent), table=table) is not None
+
+
+@BOTH
+def test_a_relative_target_follows_the_calls_own_change(trees, tool, change):
+    base, table = trees
+    (base / "out" / "sub").mkdir(parents=True)
+    out, inside = (base / "out").as_posix(), base / "worktrees" / "scratch"
+    uncertain = "x" if tool == "Bash" else "-PassThru"
+    assert check(tool, f'{change} "{out}"; {change} sub', str(inside), table=table) is None
+    assert check(tool, f'{change} "{out}" | true; {change} sub', str(inside), table=table) is not None
+    assert check(tool, f'{change} "{out}" {uncertain}; {change} sub', str(inside), table=table) is not None
+    assert check(tool, f'{change} "{base.as_posix()}"; {change} worktrees', str(base / "out"), table=table) is not None
+    assert check(tool, f'{change} "{base.as_posix()}"; {change} out', str(base / "out"), table=table) is None
+
+
+@BOTH
+@pytest.mark.parametrize("setting", [False, True])
+def test_an_allowed_location_change_hides_no_write(monkeypatch, trees, tool, change, setting):
+    base, table = trees
+    if setting:
+        monkeypatch.setenv(hook.MAINTAIN, "1")
+    who = {} if setting else {"agent_id": "a1"}
+    topic, main = (f'{change} "{(base / "worktrees" / "x" / name).as_posix()}"; ' for name in ("one", "one-more"))
+    write = "echo x > {}"
+
+    def denied(command: str) -> str | None:
+        return check(tool, command, str(base), table=table, **who)
+
+    assert denied(topic + write.format("sub/n.txt")) is None and denied(topic + write.format("../../../n.txt")) is None
+    assert "outside the directories" in denied(topic + write.format("../../../../n.txt"))
+    assert "`atc-integrate`" in denied(topic + "atc integrate X-1")
+    assert denied(topic + "git push") is None
+    assert "`git-push-main`" in denied(main + "git push")
+    if tool == "PowerShell":
+        assert denied(topic + "$g=(Get-Command git).Source; & $g push") is None
+        assert "`git-push-main`" in denied(main + "$g=(Get-Command git).Source; & $g push")
+
+
+def test_a_command_behind_a_variable_is_judged_in_each_directory_the_call_may_be_in(trees):
+    base, table = trees
+    (base / "main" / ".git").mkdir(parents=True)
+    (base / "main" / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    push = "$g=(Get-Command git).Source; & $g push"
+    assert check("PowerShell", push, str(base), table=table) is None
+    for change in (f"Set-Location '{base / 'main'}'; ", "Set-Location $x; "):
+        assert "`git-push-main`" in check("PowerShell", change + push, str(base), table=table)

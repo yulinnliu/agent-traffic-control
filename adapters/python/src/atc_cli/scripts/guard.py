@@ -17,8 +17,9 @@ from pathlib import Path
 import cli_conventions
 import generate_enforcement as ge
 import hook_state
-from hook_report import (_table_of, compose, entries, groups, report,
-                         settings_files, stop_of, warnings)
+from hook_report import (_table_of, compose, directory_warning, entries,
+                         groups, report, settings_files, stop_of, warnings)
+from pretooluse_hook import MAINTAIN
 
 ROOT = Path(__file__).resolve().parents[5]
 
@@ -29,8 +30,9 @@ def build_parser() -> argparse.ArgumentParser:
         "The hook composes its table from the workspace map and each repository's main and caches it; a\n"
         "composition only tightens the baseline. --install (once per host) writes the baseline and the hook\n"
         "entries of ~/.claude/settings.json and ~/.codex/hooks.json (in the folder CLAUDE_CONFIG_DIR or\n"
-        "CODEX_HOME names, when set); --reset replaces the baseline with the current inputs after listing what\n"
-        "it drops: the one way to loosen the table. Both are the Owner's.",
+        "CODEX_HOME names, when set), and in Claude Code's file the setting with which a cd lasts for one\n"
+        f"call, {MAINTAIN}=1. --reset replaces the baseline with the\n"
+        "current inputs after listing what it drops: the one way to loosen the table. Both are the Owner's.",
         exit="0 current, installed or reset; 1 STOP (an entry, the baseline, a table that does not compose, "
              "a refused or declined reset); 2 ERROR; 3 PARTIAL, a settings file not written after the baseline",
         see="docs/ENFORCEMENT.md § PreToolUse hook"))
@@ -116,7 +118,7 @@ def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path
         print(json.dumps({"verdict": "CURRENT", **found}, indent=2))
     else:
         print("CURRENT guard")
-        for line in warnings(found):
+        for line in [*warnings(found), *filter(None, [directory_warning(found)])]:
             print(f"  WARN {line}")
     return cli_conventions.OK
 
@@ -174,22 +176,27 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     finally:
         lock.release()
     installed = {}
+    environment: dict = {}
     wanted = groups(workspace, home, atc_home)
     for harness, path in settings_files(home).items():
         try:
-            ge.install_hook(path, wanted[harness])
+            added = ge.install_hook(path, wanted[harness], {MAINTAIN: "1"} if harness == "claude" else None)
         except (OSError, ValueError) as exc:
             return cli_conventions.refuse(cli_conventions.after_change(cli_conventions.Refusal(
                 "INSTALL_FAILED", f"{path}: {exc}", "fix the settings file, then run it again",
                 cli_conventions.ERROR), ["baseline", *installed]), as_json)
         installed[harness] = str(path)
+        if harness == "claude":
+            environment = {"path": str(path), "added": added}
     if as_json:
         print(json.dumps({"verdict": "INSTALLED", "baseline_path": str(paths["baseline"]), "settings": installed,
-                          "inputs": result.get("inputs")}, indent=2))
+                          "environment": environment, "inputs": result.get("inputs")}, indent=2))
     else:
         print(f"INSTALLED guard (baseline and {len(installed)} hook entries; Codex asks to trust the hook once in "
               "/hooks)")
         print(*(f"  {harness} {path}" for harness, path in installed.items()), sep="\n")
+        for name, value in environment["added"].items():
+            print(f"  env {name}={value} {environment['path']}")
         print(*result["lines"], sep="\n")
     return cli_conventions.OK
 

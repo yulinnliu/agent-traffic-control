@@ -12,6 +12,7 @@ from pathlib import Path
 import cli_conventions
 import generate_enforcement as ge
 import hook_state
+from pretooluse_hook import MAINTAIN, returns
 
 INSTALL_HINT = "the Owner runs atc guard --install from their own terminal"
 RESET_HINT = "the Owner runs atc guard --reset from their own terminal"
@@ -40,6 +41,18 @@ def entries(workspace: Path, home: Path, atc_home: Path) -> dict[str, str]:
     return {h: ge.entry_state(path, wanted[h]) for h, path in settings_files(home).items()}
 
 
+def working_directory(settings: Path) -> str:
+    """What Claude Code's settings say of a main session's `cd`: `reset` after each call, `carried` (the entry has
+    another value) or `unset`."""
+    try:
+        present = ge._settings(settings).get("env")
+    except ValueError:
+        present = None
+    if not isinstance(present, dict) or MAINTAIN not in present:
+        return "unset"
+    return "reset" if returns(str(present[MAINTAIN])) else "carried"
+
+
 def compose(workspace: Path, home: Path, atc_home: Path) -> dict:
     """The composing child's result, its failure under `failure`."""
     try:
@@ -62,7 +75,8 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
     """What `atc guard` and `atc doctor` report; composes in memory and writes nothing."""
     paths = hook_state.state_paths(atc_home, workspace)
     found: dict = {"entries": entries(workspace, home, atc_home),
-                   "settings": {harness: str(path) for harness, path in settings_files(home).items()}}
+                   "settings": {harness: str(path) for harness, path in settings_files(home).items()},
+                   "working_directory": working_directory(settings_files(home)["claude"])}
     try:
         baseline = hook_state.read_baseline(paths["baseline"])
         found["baseline"] = {"status": "READY", "written_by": baseline.get("written_by"), "at": baseline.get("at")}
@@ -95,6 +109,13 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
         return cli_conventions.Refusal(found["table"]["reason"], found["table"]["detail"],
                                        "fix the input it names; every session is blocked until then")
     return None
+
+
+def directory_warning(found: dict) -> str | None:
+    if found["working_directory"] != "unset":
+        return None
+    return ("a cd in a main session stays for its later calls, so one into a worktree is refused; the Owner runs "
+            f"atc guard --install to set {MAINTAIN}=1")
 
 
 def warnings(found: dict) -> list[str]:

@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -49,6 +51,7 @@ def table(**overrides) -> dict:
 @pytest.fixture(autouse=True)
 def temp_env(monkeypatch):
     monkeypatch.setenv("TEMP", "C:\\tmpok")
+    monkeypatch.delenv(hook.MAINTAIN, raising=False)
 
 
 def decide(tool: str, harness: str = "claude", cwd: str = CWD, rules: dict | None = None, **tool_input) -> str | None:
@@ -378,15 +381,15 @@ def test_a_write_to_a_drive_that_holds_no_files_is_allowed_whatever_follows(comm
     ("Bash", 'rm -rf "$UNKNOWN_DIR"', "$UNKNOWN_DIR"),
     ("Bash", 'x=$(mktemp); echo hi > "$x"', "$x"),
     ("Bash", "echo hi > $(mktemp)", "(...)"),
-    ("Bash", 'for f in a b; do rm "$f"; done', "$f"),
-    ("Bash", 'f=/c/hami/x; for f in /c/out; do rm -rf "$f"; done', "$f"),
+    ("Bash", 'for f in $(ls); do rm "$f"; done', "$f"),
+    ("Bash", 'f=/c/hami/x; for f in $(ls); do rm -rf "$f"; done', "$f"),
     ("Bash", 'TEMP=$(mktemp -d); rm -rf "$TEMP"', "$TEMP"),
     ("Bash", "read d; mkdir $d", "$d"),
     ("PowerShell", "git diff > $o", "$o"),
     ("PowerShell", "$o = Get-Location; Set-Content $o x", "$o"),
     ("PowerShell", "$o = \"$env:TEMP\\x\" + $suffix; Remove-Item $o", "$o"),
-    ("PowerShell", "foreach ($d in 'C:\\x') { Remove-Item $d }", "$d"),
-    ("PowerShell", "$d = 'C:\\hami\\x'; foreach ($d in 'C:\\out') { Remove-Item $d }", "$d"),
+    ("PowerShell", "foreach ($d in Get-ChildItem) { Remove-Item $d }", "$d"),
+    ("PowerShell", "$d = 'C:\\hami\\x'; foreach ($d in Get-ChildItem) { Remove-Item $d }", "$d"),
     ("PowerShell", "Get-ChildItem C:\\out | Remove-Item", "$_"),
     ("PowerShell", "Get-ChildItem | ForEach-Object { Remove-Item $_.FullName }", "$_.FullName"),
     ("PowerShell", "$f = Get-Item x; Remove-Item $f.FullName", "$f.FullName"),
@@ -1470,3 +1473,291 @@ def test_a_line_continuation_inside_double_quotes_joins_a_direct_argument():
 
 def test_a_redirection_in_the_first_of_two_nested_subshells_is_read():
     assert all(verdicts("Bash", f"((echo a > {OUT}); (echo b))"))
+
+
+# Write targets the text of the call spells out: loops, blocks, substitutions, named programs, removed variables.
+# <D> is C:\tmpok\d and <B> the same directory as Git Bash writes it.
+
+
+def loosened(tool: str, command: str) -> str | None:
+    return decide(tool, command=command.replace("<D>", "C:\\tmpok\\d").replace("<B>", "/c/tmpok/d"))
+
+
+UNKNOWN, OUTSIDE = "cannot resolve", "outside the directories"
+DATES = ["%Y/%m", "%-D", "%_D", "%Ex", "%10D", "%F %T", "%", "%q"]
+GIT_WRITES = [
+    "branch x", "branch -d x", "branch -a -d x", "branch -u origin/main", "branch --edit-description", "branch --list $x",
+    "branch -v x", "tag x", "tag -d x", "tag -n x", "config a b", "config --unset a", "config --edit", "config --type int a",
+    "config set a b", "config --get a --unset", "symbolic-ref HEAD refs/heads/x", "symbolic-ref -d HEAD", "symbolic-ref",
+    "remote add a b", "remote prune origin", "remote -v update", "remote show origin -x", "remote show ext::x",
+    "worktree add x", "worktree prune", "worktree list x", "stash", "stash drop", "stash show --output=/c/Users/x",
+    "range-diff --output=/c/Users/x a b c", "diff-tree --out=/c/Users/x a", "ls-remote --upload-pack=x y",
+    "ls-remote --upload-pa=x y", 'ls-remote "ext::sh -c x"', "ls-remote --o=x y", "ls-remote $x", "fetch",
+    "-c core.sshCommand=x ls-remote o", "--config-env=a=b ls-remote o", "--exec-path=/c/x ls-remote o",
+]
+GIT_READS = [
+    "branch", "branch --show-current", 'branch --list "x*"', "branch -a", "branch -vv --sort=x", "branch --contains HEAD",
+    "tag", 'tag -l "v*"', "tag --points-at HEAD", "tag -n3", "config core.hooksPath", "config --get a", "config list",
+    "config get --all a", "symbolic-ref --short HEAD", "remote", "remote -v", "remote get-url origin", "remote show -n o",
+    "worktree list --porcelain", "ls-remote --heads origin main", "stash list", "stash show -p", "range-diff a b c",
+    "cherry -v main", "diff-tree -r a b", "diff-index HEAD", "diff-files",
+]
+
+
+@pytest.mark.parametrize("tool, reason, command", [
+    # a removed environment variable
+    *[("PowerShell", UNKNOWN, f"$env:FOO='<D>'; {remove}; npm ci > \"$env:FOO\\n.txt\"") for remove in (
+        "Remove-Item env:FOO", "Remove-Item Env:\\FOO", "ri env:foo", "Remove-Item env:F*", "Clear-Item env:FOO",
+        "Get-ChildItem env: | % { Remove-Item \"env:$($_.Name)\" }",
+        "[Environment]::SetEnvironmentVariable('FOO','C:\\Users\\q')")],
+    *[("PowerShell", UNKNOWN, f"$env:A='C:\\Users\\q'; $env:B='<D>'; {change}; npm ci > \"$env:B\\n.txt\"") for change in (
+        "Remove-Item env:B; Rename-Item env:A B", "Copy-Item env:A env:B", "Move-Item env:A env:B",
+        "Set-Content env:B $env:A", "New-Item env:B -Value $env:A -Force", "Set-Item env:B $env:A")],
+    ("PowerShell", UNKNOWN, "Remove-Item env:TEMP; bash -c 'touch \"$TEMP/x\"'"),
+    ("PowerShell", UNKNOWN, "Remove-Item env:T*; bash -c 'touch \"$TEMP/x\"'"),
+    ("PowerShell", UNKNOWN, "$t='<D>'; Remove-Item variable:t; npm ci > \"$t\\n.txt\""),
+    # loops over values
+    ("Bash", OUTSIDE, 'for f in a ../../../../b; do rm "<B>/$f"; done'),
+    ("Bash", UNKNOWN, 'S="/c/tmpok/a b"; for f in $S/a; do rm "$f"; done'),
+    ("Bash", UNKNOWN, 'IFS=/; S="<B>"; for f in $S; do rm "<B>/$f"; done'),
+    ("Bash", UNKNOWN, 'for f in *.py; do rm "<B>/$f"; done'),
+    ("Bash", UNKNOWN, 'for f in {a,b}; do rm "<B>/$f"; done'),
+    ("Bash", UNKNOWN, 'for f in a b; do D="<B>/$f"; done; rm "$D"'),
+    ("Bash", UNKNOWN, 'for f in a b; do :; done; rm "<B>/$f"'),
+    ("Bash", OUTSIDE, 'W="<B>"; for f in a b; do ls > "$W/x"; W=/c/Users; done'),
+    ("Bash", UNKNOWN, 'for f in a b; do D="<B>/$f"; while c; do rm "$D/x"; D=/c/Users; done; done'),
+    ("Bash", UNKNOWN, 'for f in a b; do D="<B>/$f"; until c; do rm "$D/x"; read D; done; done'),
+    ("Bash", UNKNOWN, 'for f in a b; do D="<B>/$f"; while c; do rm "$D/x"; . ./env.sh; done; done'),
+    ("Bash", UNKNOWN, 'for f in a b; do :; done > "/c/Users/$f"'),
+    ("Bash", UNKNOWN, "for f in a b; do " + "rm $f; " * 3000 + "done"),
+    ("PowerShell", UNKNOWN, "foreach ($i in 1..4000) { " + "Remove-Item \"<D>\\$i\"; " * 2 + "}"),
+    ("PowerShell", UNKNOWN, "foreach ($i in 1..999999) { Remove-Item \"<D>\\$i\" }"),
+    ("PowerShell", OUTSIDE, "foreach ($s in 'a','C:\\Users\\b') { Remove-Item $s }"),
+    ("PowerShell", OUTSIDE, "$d='<D>'; foreach ($d in 'C:\\out') { Remove-Item $d }"),
+    ("Bash", OUTSIDE, 'f=<B>; for f in /c/out; do rm -rf "$f"; done'),
+    ("PowerShell", UNKNOWN, "foreach ($s in $x) { Remove-Item \"<D>\\$s\" }"),
+    ("PowerShell", UNKNOWN, "foreach ($s in 1..$n) { Remove-Item \"<D>\\$s\" }"),
+    ("PowerShell", UNKNOWN, "foreach ($s in 'a' + '\\..\\..\\q') { Remove-Item \"<D>\\$s\" }"),
+    ("PowerShell", UNKNOWN, "foreach ($s in 'a'.Replace('a','..\\..\\q')) { Remove-Item \"<D>\\$s\" }"),
+    ("PowerShell", UNKNOWN, "foreach ($s in 'a','b') { $p=\"<D>\\$s\" }; Remove-Item $p"),
+    ("PowerShell", "`git-push-main`", "foreach ($g in 'git') { & $g push origin main }"),
+    ("PowerShell", OUTSIDE, "foreach ($c in 'Remove-Item') { & $c C:\\Users\\q }"),
+    # assignments inside a block
+    ("PowerShell", UNKNOWN, "if ($x) { $o='<D>\\a' }; npm ci > $o"),
+    *[("PowerShell", UNKNOWN, f"try {{ $o='<D>\\a'; while ($c) {{ npm ci > $o; {change} }} }} catch {{}}") for change in (
+        "$o='C:\\Users\\q'", "$O='C:\\Users\\q'", "Set-Variable o 'C:\\Users\\q'", "iex '$o=\"C:\\Users\\q\"'",
+        "Get-Item C:\\Users -OutVariable o", ". .\\x.ps1", "foreach($O in $z) { }")],
+    ("PowerShell", UNKNOWN, "function f($o) { npm ci > $o }; f C:\\Users\\q"),
+    ("PowerShell", UNKNOWN, "$o='<D>\\a'; function f($o) { npm ci > $o }; f C:\\Users\\q"),
+    ("PowerShell", UNKNOWN, "$o='<D>\\a'; & { param($o) npm ci > $o } C:\\Users\\q"),
+    ("PowerShell", UNKNOWN, "$d='<D>\\a'; foreach($D in $z) { npm ci > $d }"),
+    ("PowerShell", UNKNOWN, "$o='<D>\\a'; ${o} = 'C:\\Users\\q'; npm ci > $o"),
+    # substitutions
+    ("Bash", OUTSIDE, 'ls > "$(cygpath -w "/c/Users")/a"'),
+    *[("Bash", UNKNOWN, f'rm "$(cygpath {operands})"') for operands in (
+        '-w "$Q"', "-w a", "-w /c/tmpok/a /c/tmpok/b", "-w -f /c/tmpok/a", "-pw /c/tmpok/a", "-w /c/tmpok/a > /c/tmpok/b")],
+    ("Bash", UNKNOWN, 'rm $(cygpath -w "/c/tmpok/a b")'),
+    ("Bash", UNKNOWN, 'S="$(cygpath -w "<B>"; echo /c/Users)"; ls > "$S/a"'),
+    ("Bash", UNKNOWN, 'cygpath() { echo /c/Users; }; ls > "$(cygpath -w "<B>")/a"'),
+    ("Bash", UNKNOWN, 'rm "$(git rev-parse --show-toplevel)/x"'),
+    ("Bash", UNKNOWN, 'rm "<B>/.$(git rev-parse env)"'),
+    ("Bash", UNKNOWN, 'rm "<B>/x-$(git rev-parse HEAD:../../x)"'),
+    ("Bash", UNKNOWN, 'rm -rf "<B>/$(git rev-parse HEAD)"'),
+    ("Bash", UNKNOWN, 'rm -rf "<B>/.$(git rev-parse HEAD)"'),
+    ("Bash", UNKNOWN, 'rm -rf "<B>/..$(git rev-parse HEAD)/x"'),
+    *[("Bash", UNKNOWN, f"rm \"<B>/a-$(date '+{form}')\"") for form in DATES],
+    ("Bash", UNKNOWN, "rm -rf \"<B>\"/a-$(date '+%d Users')"),
+    ("Bash", "hard-deny rule `env`", 'rm "/c/hami/projects/x/.env$(git rev-parse HEAD)"'),
+    # Git with a subcommand that writes, from a directory the text does not tell
+    *[("Bash", UNKNOWN, f'git -C "$p" {words}') for words in GIT_WRITES],
+    ("Bash", UNKNOWN, 'GIT_SSH_COMMAND=x git -C "$p" ls-remote origin'),
+    ("Bash", UNKNOWN, 'echo x | xargs git -C "$p" branch'),
+    # cmd with its line as one string
+    ("PowerShell", OUTSIDE, "Start-Process cmd.exe -ArgumentList \"/c npm ci > C:\\Users\\a.txt\""),
+    ("PowerShell", OUTSIDE, "Start-Process cmd.exe -ArgumentList '/d /c del C:\\Users\\a.txt'"),
+    ("PowerShell", UNKNOWN, "Start-Process cmd.exe -ArgumentList \"/c $x\""),
+    *[("PowerShell", UNKNOWN, f"Start-Process cmd.exe {rest}") for rest in (
+        "-WorkingDirectory C:\\Users -ArgumentList '/c echo x > a.txt'", "-Verb RunAs -ArgumentList '/c echo x > a.txt'",
+        "-ArgumentList '/c cd C:\\Users & echo x > a.txt'", "-ArgumentList '/c pushd C:\\Users & echo x > a.txt'",
+        "-ArgumentList '/c D: & echo x > a.txt'", "@p -ArgumentList '/c echo x > a.txt'")],
+    ("PowerShell", "`git-push-main`", "Start-Process cmd.exe -ArgumentList '/c git push origin main'"),
+    # a program held in a variable
+    *[("PowerShell", "`git-push-main`", command) for command in (
+        "$g=(Get-Command git).Source; & $g push origin main", "$g=(Get-Command git).Path; & $g push origin main",
+        "pwsh -Command '$g=(Get-Command git).Source; & $g push origin main'",
+        "iex '$g=(Get-Command git).Source; & $g push origin main'",
+        "if ($x) { $g=(Get-Command git).Source; & $g push origin main }",
+        "$b='main'; $g=(Get-Command git).Source; & $g push origin $b", "$g='git'; & $g push origin main")],
+    ("PowerShell", "`atc-test-background`", "Start-Job { $py = uv python find; & $py -m atc_cli test X-1 }"),
+    ("Bash", "`atc-test-background`", "( pwsh -Command '$py = uv python find; & $py -m atc_cli test X-1' ) &"),
+    ("PowerShell", "`atc-test-background`", "Start-Job { Start-Process pwsh -Wait -ArgumentList '-Command',"
+     "'$py = uv python find; & $py -m atc_cli test X-1' }"),
+    ("PowerShell", "`atc-guard-install`", "$py = uv python find; & $py -m atc_cli guard --install"),
+    *[("PowerShell", "`atc-guard-install`", f"$py = uv python find; & $py {words}") for words in (
+        "-m atc_cli guard $o", "-m $m guard --install", "$m atc_cli guard --install")],
+    ("PowerShell", "`atc-integrate`", "$py = uv python find; & $py -m atc_cli $c X-1"),
+    *[("PowerShell", "`git-push-main`", f"$g=(Get-Command git).Source; & $g {words}") for words in (
+        "push origin $b", "$c origin main", "push origin (gc b)")],
+    ("PowerShell", "`atc-guard-install`", "$py = (uv python find 3.12); & $py -m atc_cli guard --install"),
+    ("PowerShell", OUTSIDE, "$py = (Get-Command Remove-Item).Source; & $py C:\\Users\\q"),
+    ("PowerShell", OUTSIDE, "$py = uv python find; & $py -m pytest --basetemp C:\\Users\\q"),
+    *[("PowerShell", UNKNOWN, f"{command}; & $py C:\\q") for command in (
+        "$py = Get-Content x", "$py = uv python find; $py = Get-Content x", "$py = uv python find | Select -First 1",
+        "$py = (Get-Command python,git).Source", "$py = (Get-Command $n).Source", "if ($x) { $py = uv python find }",
+        "$py = uv python find; Set-Variable py x")],
+    ("PowerShell", UNKNOWN, "$py = uv python find; Remove-Item $py"),
+])
+def test_what_the_loosened_forms_still_refuse(monkeypatch, tool, reason, command):
+    monkeypatch.delenv("CDPATH", raising=False)
+    denied = loosened(tool, command)
+    assert denied is not None and reason in denied, denied
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("PowerShell", "$t='<D>'; Remove-Item Env:FOO -ErrorAction SilentlyContinue; npm ci *> \"$t\\n.txt\""),
+    ("PowerShell", "$t='<D>'; Get-ChildItem env: | ForEach-Object { Remove-Item \"env:$($_.Name)\" }; npm ci *> \"$t\\n.txt\""),
+    ("PowerShell", "$env:B='<D>'; Remove-Item env:FOO; npm ci *> \"$env:B\\n.txt\""),
+    ("PowerShell", "$t=\"$env:TEMP\\x\"; npm ci *> \"$t\\n.txt\""),
+    ("Bash", 'for f in a b; do cat x > "<B>/$f.py"; done'),
+    ("Bash", 'S="/c/tmpok/a b"; for f in "$S/a" "$S/b"; do sed -i s/a/b/ "$f"; done'),
+    ("Bash", 'for f in a b; do D="<B>/$f"; for g in 1 2; do rm "$D/$g"; done; done > "<B>/log"'),
+    ("PowerShell", "foreach ($s in 'a','b') { npm ci *> \"<D>\\$s.txt\" }"),
+    ("PowerShell", "foreach ($s in @('a','b')) { $p=\"<D>\\$s\"; if (Test-Path $p) { Remove-Item $p } }"),
+    ("PowerShell", "$m='<D>'; foreach ($d in \"$m\\a\",\"$m\\b\") { Remove-Item (Join-Path $d 'x') }"),
+    ("PowerShell", "foreach ($i in 1..20) { npm ci > \"<D>\\r$i.txt\" }"),
+    ("PowerShell", "try { $o='<D>\\a'; npm ci > $o } catch {}"),
+    ("Bash", 'S="$(cygpath -w "<B>")"; ls > "$S/a"'),
+    ("Bash", 'S="$(cygpath -am "<B>")"; ls > "$S/a"'),
+    ("Bash", 'T=$(git -C "$W" rev-parse HEAD); cat x > "<B>/x-$T.md"'),
+    ("Bash", 'cat x > "<B>/x-$(git rev-parse --short=12 HEAD~2).md"'),
+    ("Bash", 'cat x > "<B>/x-$(git rev-parse abc1234).md"'),
+    ("Bash", 'cat x > "<B>/x-$(date -u +%Y%m%d-%H%M%S).log"'),
+    *[("Bash", f'git -C "$p" {words}') for words in GIT_READS],
+    ("PowerShell", "Start-Process cmd.exe -ArgumentList \"/c npm ci > <D>\\a.txt\""),
+    ("PowerShell", "Start-Process cmd.exe -WorkingDirectory C:\\Users -ArgumentList '/c npm ci > <D>\\a.txt'"),
+    ("PowerShell", "$py = uv python find 3.12; & $py x.py; & $py -m pytest --basetemp <D>\\bt"),
+    ("PowerShell", "$g=(Get-Command git).Source; & $g push origin topic; & $g -C C:\\hami status"),
+    # a branch, a loop or a changed environment that leaves the target certain
+    ("Bash", 'cd /c/hami && S="$(cygpath -w "<B>")" && ls > "$S/a"; ls > "$S/b"'),
+    ("Bash", 'i=1; while [ $i -le 9 ]; do echo x > "<B>/f$i"; i=$((i+1)); done'),
+    ("Bash", 'while c; do D="<B>"; for f in a b; do rm "$D/$f"; done; done'),
+    ("Bash", 'c; d && W=/c/x; git -C "$W" branch --list; python git_tool.py'),
+    ("Bash", 'a=(x y); for f in a b; do rm "<B>/$f"; done'),
+    ("PowerShell", "foreach ($f in 'a','b') { $p = Join-Path '<D>' $f; [IO.File]::WriteAllText($p, 'x', $e) }"),
+    ("PowerShell", "Get-Item env: | % { Remove-Item \"env:$($_.Name)\" }; foreach ($p in 'a') { git -C \"$r\\$p\" ls-remote o }"),
+    ("PowerShell", "$e=$null; f ([ref]$e); git -C $p config --get a"),
+    ("PowerShell", "$py = uv python find; $s = (Get-Item x).FullName; & $py \"$s\\x.py\" 'a \"b\"' $z"),
+    ("PowerShell", "$x = $y | % { $_ }; foreach ($f in 'a','b') { Remove-Item \"<D>\\$f\" }"),
+])
+def test_ordinary_forms_with_literal_targets_pass(tool, command):
+    assert loosened(tool, command) is None
+
+
+# A location change that is certain to happen replaces the directories the call may be in
+
+
+@pytest.fixture
+def folders(tmp_path, monkeypatch):
+    """A write root with the session's directory one level down and <D>/a/b two levels below its scratch, so that
+    `../../n.txt` lands outside from the first and inside from the second."""
+    if os.name != "nt":
+        pytest.skip("the hook reads the directories of a call as Windows paths")
+    monkeypatch.delenv("CDPATH", raising=False)
+    root = Path(os.path.realpath(tmp_path)) / "root"
+    (root / "d" / "a" / "b").mkdir(parents=True)
+    (root / "session").mkdir()
+
+    def judge(tool: str, command: str) -> str | None:
+        windows = str(root / "d")
+        posix = "/" + windows[0].lower() + windows[2:].replace("\\", "/")
+        return decide(tool, cwd=str(root / "session"), rules=table(write_roots=[str(root).lower()]),
+                      command=command.replace("<D>", windows).replace("<B>", posix))
+    judge.root = root
+    return judge
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", 'cd "<B>/a/b"; ls > ../../n.txt'),
+    ("Bash", 'cd "<B>/a/b" && ls > ../../n.txt'),
+    ("Bash", 'cd "<B>/a/b" || exit 1\nls > ../../n.txt'),
+    ("Bash", 'S="<B>"; cd -P "$S/a/b"\nls > ../../n.txt'),
+    ("Bash", 'cd "<B>"; cd a; cd b; ls > ../../n.txt'),
+    ("Bash", "bash -c 'cd \"<B>/a/b\"; ls > ../../n.txt'"),
+    ("Bash", 'pushd "<B>/a/b"; ls > ../../n.txt'),
+    ("PowerShell", "Set-Location '<D>\\a\\b'; npm ci > ..\\..\\n.txt"),
+    ("PowerShell", "$s='<D>'; Set-Location -LiteralPath \"$s\\a\\b\"\nnpm ci > ..\\..\\n.txt"),
+])
+def test_a_certain_location_change_replaces_the_directories(folders, tool, command):
+    assert folders(tool, command) is None
+
+
+@pytest.mark.parametrize("tool, command", [
+    *[("Bash", f"{change} ls > ../../n.txt") for change in (
+        "", 'cd "<B>/a/b" | true;', 'cd "<B>/a/b" |& true;', 'cd "<B>/a/b" &', 'cd "<B>/a/b" && true &',
+        'cd "<B>/a/b" || exit 1 &', 'cd "<B>/a/b" && { true; } &', 'cd "<B>/a/b" && ( true ) &',
+        "eval 'cd \"<B>/a/b\"' | true;", 'command cd "<B>/a/b" | true;', 'time cd "<B>/a/b" | true;', 'cd "<B>/a/b" x;',
+        'cd "<B>/a/b" > /c/x/y;', 'true && cd "<B>/a/b";', 'npm run clean; cd "<B>/a/b";', 'X=$(rm -r "<B>"); cd "<B>/a/b";',
+        'if x; then cd "<B>/a/b"; fi;', 'for x in 1; do cd "<B>/a/b"; break; done;', '( cd "<B>/a/b" );', 'cd "<B>/none";',
+        'cd "<B>/a/*";', 'cd "<B>/none/../a/b";', 'cd "$NONE/../d/a/b";', "cd '~/d/a/b';", 'CDPATH=/c/x; cd a/b;', 'pushd "<B>/a/b"; popd;', "bash -c 'cd \"<B>/a/b\"';",
+        'npm run clean; bash -c \'cd "<B>/a/b"; ls > ../../n.txt\';')],
+    ("Bash", 'cd "<B>/a/b"; ls > ../../../../n.txt'),
+    ("Bash", 'pushd "<B>/a/b"; c && pushd "<B>"; popd; ls > ../../n.txt'),
+    ("Bash", 'pushd "<B>/a/b"; c && pushd "<B>/a"; popd; ls > ../../n.txt'),
+    ("Bash", 'X=1 | cd "<B>/a/b"; ls > ../../n.txt'),
+    ("Bash", '( cd "<B>/a/b"; ls > ../../n.txt )'),
+    ("PowerShell", "{ Set-Location '<D>\\a\\b' }; npm ci > ..\\..\\n.txt"),
+    ("PowerShell", "Set-Location '<D>\\a\\b'; for ($i=0; $i -lt 3; $($i++; cd ..)) { npm ci > ..\\..\\n.txt }"),
+    ("PowerShell", "Push-Location '<D>\\a\\b'; if ($c) { Push-Location '<D>' }; Pop-Location; npm ci > ..\\..\\n.txt"),
+    ("Bash", 'cd "<B>/a/b"; while c; do ls > ../../n.txt; cd ..; done'),
+    ("Bash", 'cd "<B>/a/b"; bash -c "while c; do ls > ../../n.txt; cd ..; done"'),
+    ("Bash", 'cd() { :; }; cd "<B>/a/b"; ls > ../../n.txt'),
+    ("Bash", 'cd "<B>/a/b"; f() { cd ..; }; f; ls > ../../n.txt'),
+    ("PowerShell", "function Set-Location { }; Set-Location '<D>\\a\\b'; npm ci > ..\\..\\n.txt"),
+    *[("PowerShell", f"{change} npm ci > ..\\..\\n.txt") for change in (
+        "Set-Location '<D>\\a\\b' &\n", "Set-Location '<D>\\a\\b' && Get-Date &\n", "if ($x) { Set-Location '<D>\\a\\b' };",
+        "Set-Location '<D>\\a\\b' -PassThru;", "Set-Location '<D>\\a\\[b]';", "Remove-Item '<D>\\a'; Set-Location '<D>\\a\\b';",
+        "Set-Location '<D>\\none\\..\\a\\b';", "Push-Location '<D>\\a\\b'; Pop-Location;", "iex \"Set-Location '<D>\\a\\b'\" | Out-Null;",
+        "$PSDefaultParameterValues=@{'Set-Location:WhatIf'=$true}; Set-Location '<D>\\a\\b';")],
+    ("PowerShell", "Set-Location '<D>\\a\\b'; [IO.File]::WriteAllText('..\\..\\n.txt','x')"),
+    ("PowerShell", "Set-Location '<D>\\a\\b'; while ($c) { npm ci > ..\\..\\n.txt; Set-Location .. }"),
+    ("PowerShell", "$WhatIfPreference=$true; Set-Location '<D>\\a\\b'; npm ci > ..\\..\\n.txt"),
+])
+def test_an_uncertain_location_change_keeps_the_directories(folders, tool, command):
+    assert folders(tool, command) is not None
+
+
+@pytest.mark.parametrize("read, path, certain", [
+    (hook.g.bash_targets, "/tmp/x", False), (hook.g.bash_targets, "/c/x", True), (hook.g.bash_targets, "//x/y", False),
+    (hook.g.pwsh_targets, "\\x", False), (hook.g.pwsh_targets, "/x", False), (hook.g.pwsh_targets, "C:\\x", True)])
+def test_a_change_to_a_path_from_a_bare_root_is_uncertain(monkeypatch, read, path, certain):
+    monkeypatch.delenv("CDPATH", raising=False)
+    assert read(f"cd '{path}'") == [(path, certain)]
+
+
+@pytest.mark.parametrize("command, target", [
+    ("CDPATH=/c/y; cd /c/x", "/c/x"), ("IFS=x; cd /c/x", "/c/x"), ("X=1 | cd /c/x", "/c/x"), ("cd /c/{x,y}", "/c/{x,y}")])
+def test_the_worktree_check_takes_no_such_bash_change_for_certain(monkeypatch, command, target):
+    monkeypatch.delenv("CDPATH", raising=False)
+    assert hook.g.bash_targets("X=1; cd /c/x") == [("/c/x", True)]
+    assert hook.g.bash_targets(command) == [(target, False)]
+
+
+def test_a_word_bash_may_match_is_no_certain_change(monkeypatch):
+    monkeypatch.delenv("CDPATH", raising=False)
+    for text, certain in (("cd /c/x", True), ("cd /c/{x,y}", False)):
+        command, = hook.g.bash_parse(text).commands
+        assert hook.g.certain_change(command, earlier=True, backgrounds=False) is certain
+
+
+def test_cdpath_of_the_session_makes_a_bash_change_uncertain(folders, monkeypatch):
+    monkeypatch.setenv("CDPATH", "/c/x")
+    assert hook.g.bash_targets("cd /c/x") == [("/c/x", False)]
+    assert folders("Bash", 'cd "<B>/a/b"; ls > ../../n.txt') is not None
+
+
+def test_a_location_change_through_a_link_is_uncertain(folders):
+    link = folders.root / "d" / "a" / "link"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(folders.root / "d" / "a" / "b")], check=True,
+                   capture_output=True)
+    assert folders("Bash", 'cd "<B>/a/link"; ls > ../../n.txt') is not None
+    assert folders("PowerShell", "Set-Location '<D>\\a\\link'; npm ci > ..\\..\\n.txt") is not None
