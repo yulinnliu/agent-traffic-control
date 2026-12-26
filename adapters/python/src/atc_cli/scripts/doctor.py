@@ -384,11 +384,30 @@ def apply_skew(checks: list[Check], root_line: Check, state: str | None) -> list
     return [*head, root_line, *notes, *others]
 
 
+def record_checks(name: str, project_path: Path) -> list[Check]:
+    """What `atc sync --check` reports of the project's task records (docs/TASKS.md § Close-out), as one WARN, since
+    the project's other tasks still integrate: a records-only integration and `atc task update` refuse such a
+    record, each naming it. No line for a project without records or a problem."""
+    if managed_worktree is None:  # `task_records` imports it, and the `atc-worktree` line reports it
+        return []
+    import task_records
+    try:
+        problems = task_records.problems(project_path)
+    except (OSError, ValueError) as exc:
+        problems = [f"not read: {exc}"]
+    if problems:
+        return [Check(f"projects.{name}.records", "WARN",
+                      f"{'; '.join(problems)}; fix: correct them in the project (docs/TASKS.md)")]
+    if not (project_path / task_records.TASKS_DIR).is_dir():
+        return []
+    return [Check(f"projects.{name}.records", "READY", "the task records are valid")]
+
+
 def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
                    workspace_file: Path, target: sync_project.Target | None) -> list[Check]:
-    """One registered project's lines: its pin, its repo, worktrees and state directories, its testkit contract
-    and what `atc sync` would write from ``target``, no line without one; a project whose repository is missing ends
-    after its directories."""
+    """One registered project's lines: its pin, its repo, worktrees and state directories, its testkit contract,
+    its task records and what `atc sync` would write from ``target``, no line without one; a project whose
+    repository is missing ends after its directories."""
     checks: list[Check] = []
     project_path = (root / entry["repo"]).resolve()
     if project_path.is_dir():
@@ -408,6 +427,7 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
         problems = testkit_contract.problems(project_path, hooks=True)
         checks.append(Check(f"projects.{name}.testkit", "ERROR" if problems else "READY",
                             '; '.join(problems) if problems else 'version, artifact, hook and CI contract current'))
+    checks += record_checks(name, project_path)
     if target is None:
         return checks
     label = target_label(target, root)

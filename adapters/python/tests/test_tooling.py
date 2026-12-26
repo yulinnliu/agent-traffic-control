@@ -698,6 +698,48 @@ def test_doctor_lists_each_projects_checks_in_order(tmp_path: Path, tmp_path_fac
     assert (status["projects.demo.testkit"], status["projects.demo.integration"]) == ("ERROR", "READY")
 
 
+RECORD = """task_id: DEMO-0001
+title: a title
+repository: example/demo
+base_sha: {sha}
+scope: a scope
+governance_source: example/governance
+governance_revision: {sha}
+branch: claude+DEMO-0001
+authority: {{edit: true, commit: true, push_topic: false, integrate_main: false, push_main: false, deploy: false}}
+decisions:
+- {decision}
+"""
+
+
+@pytest.mark.integration
+def test_doctor_warns_of_a_task_record_that_breaks_the_schema(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    assert sync_project.main(["demo"], root=root) == 0
+    agents = project / "AGENTS.md"
+    write(agents, agents.read_text(encoding="utf-8") + "\n## Task records\n\n- Task prefix: DEMO\n")
+    record = project / ".atc/tasks/DEMO-0001.yaml"
+
+    def line() -> doctor.Check:
+        [check] = [check for check in doctor.diagnose(root, {}) if check.name == "projects.demo.records"]
+        with monkeypatch.context() as patched:
+            patched.setattr(doctor, "diagnose", lambda _root, readings=None: [check])
+            capsys.readouterr()
+            assert doctor.main([], root) == 0
+        assert capsys.readouterr().out.startswith(f"READY doctor: 0 error(s), {int(check.status == 'WARN')} warning(s)")
+        return check
+    write(record, RECORD.format(sha="a" * 40, decision='"storage: keep dates as integers"'))
+    assert line().status == "READY"
+    write(record, RECORD.format(sha="a" * 40, decision="storage: keep dates as integers"))
+    found = line()
+    assert found.status == "WARN"
+    assert found.detail.startswith("schema-violation: DEMO-0001.yaml: decisions/0: ")
+    agents.write_bytes(b"\xff\n")  # a file doctor cannot decode is a line of its own, never a traceback
+    assert line().detail.startswith("not read: ")
+
+
 def project_verdict(root: Path, monkeypatch: pytest.MonkeyPatch, commit: str) -> tuple[dict, int]:
     """Doctor's lines on ``root`` with ``commit`` installed, but for what the test host decides (atc on PATH, hook
     entries), and the exit code they give."""

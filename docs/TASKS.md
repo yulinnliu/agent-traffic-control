@@ -343,8 +343,10 @@ check cannot see, such as a file locked at deletion time, still ends
 `atc sync --check` on every registered project. A check reports: a file that
 is not valid YAML; a record the schema rejects; a `task_id` unlike its file
 name or prefix; records without a declaration; a declaration with no prefix
-line; and one prefix declared by two repositories. `atc task list` marks a
-`task_id` that two refs bind to different branches as `CONFLICT`.
+line; and one prefix declared by two repositories. `atc doctor` reports the
+same of each registered project, but for the shared prefix, as a `WARN` that
+leaves its exit code alone. `atc task list` marks a `task_id` that two refs
+bind to different branches as `CONFLICT`.
 
 The project is named as `--project <name>` names it, `root` for the workspace
 root, or inferred from the working directory.
