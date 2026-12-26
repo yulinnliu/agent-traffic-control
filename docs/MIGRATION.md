@@ -7,8 +7,10 @@ first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
 ## Upgrade
 
 1. In each project, under the installed 0.x: bring what the table marks with
-   **first** to its new form, on `main`. § Finding the first rows says where to
-   look; `atc doctor` of 0.19.0 reports none of them.
+   **first** to its new form, on `main`. What belongs to an open task is
+   changed elsewhere: its record in the task's worktree, committed on the
+   task's branch; its lock and its branch as their rows say. § Finding the
+   first rows says where to look; `atc doctor` of 0.19.0 reports none of them.
 2. With no session running, the Owner brings the workspace to the release, then
    installs 1.0.0 (`WORKFLOW.md` § Installing a release). When `workspace.yaml`
    has `governance_checkout`, run this in the checkout it names, clean and on
@@ -23,12 +25,14 @@ first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
 3. `atc guard`; when it reports an entry as missing or outdated,
    `atc guard --install`.
 4. `atc sync`. Until then a project's task commands stop with
-   `RELEASE_MISMATCH`.
-5. Change old command spellings in the project's scripts and CI, then push.
-
-When 1.0.0 is installed already and `atc sync` refuses a project with
-`TESTKIT_CONTRACT_FAILED`, a row marked **first** is still open there: take
-§ Way back, finish the rows, then upgrade again.
+   `RELEASE_MISMATCH`. When `atc sync` refuses a project with
+   `TESTKIT_CONTRACT_FAILED`, a row marked **first** is still open there. Its
+   task commands keep stopping with `RELEASE_MISMATCH`, and running `atc sync`
+   again cannot help: take § Way back, finish the rows, then upgrade again.
+5. Change old command spellings in the project's scripts and CI, then push each
+   project with `atc push <project> ...`, or all with `atc push --all`, which
+   asks y/N for each repository. A bare `atc push` only lists what it would
+   push, and exits 0.
 
 ## Finding the first rows
 
@@ -37,7 +41,8 @@ When 1.0.0 is installed already and `atc sync` refuses a project with
 - Reports and digests, only in a project with its own verifier: search it for
   `atc-verification-report/` and for the code that fills `dependency_inputs`.
 - Decisions: in `.atc/tasks/`, on `main` and on the branch of each open task, a
-  `decisions:` followed by `key:` lines in place of `- ` lines.
+  `decisions:` followed by `key:` lines in place of `- ` lines, or by a `- `
+  line that holds a colon and a space and has no quotes.
 - Branches and locks: `git worktree list --porcelain` in the project prints
   both for each worktree.
 
@@ -65,7 +70,7 @@ An old command or option is a usage error, exit 2.
 | **first**: `[tool.atc-testkit]` `lint_scope` | no key |
 | **first**: reports `atc-verification-report/1`, `/2` | `/3` (`shared/conformance/verification-evidence/README.md` § Report); another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |
 | **first**: a digest of raw bytes in `dependency_inputs` | the SHA-256 of the bytes without carriage returns |
-| **first**: a task record's `decisions` as an object | a list of text lines |
+| **first**: a task record's `decisions` as an object | a list of text lines; quote a line that holds a colon and a space (`- "storage: keep dates as integers"`), since YAML reads it as an object otherwise. `atc sync --check` reports such a line on `main`, and an integration that changes only task records stops on it with `VERIFICATION_FAILED` |
 | **first**: an open task's lock other than `<harness>:<ID>` | that lock: in the project, `git worktree unlock <worktree>`, then `git worktree lock --reason <harness>:<ID> <worktree>`; until then the close is `IDENTITY_MISMATCH`, for most such locks under 0.19.0 too |
 | **first**: an open task on a branch `worktree-<harness>+<ID>` | closed, once its lock is right: `atc task close <ID>` after its integration, or with `--abandon`; later it is `IDENTITY_MISMATCH` |
 | evidence `atc-verification-evidence/2` | `/3` alone |
@@ -110,7 +115,6 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 | `integrate` | `stale_candidate_refs[].ref`, `.sha` | `stale_candidate_refs[].candidate_ref`, `.candidate_sha` |
 | `push` | `repositories[].name`, `.commits` | `repositories[].project`, `.commit_count` |
 | `policy render --check` | `drift` | `files` |
-| `add` | `path` | `repo` |
 | `sync` | `mode`, `check` or `sync` | `check`, `true` or `false` |
 | `sync` | `checkouts[].path`, `.readiness` | `checkouts[].repo`, `.status` |
 | `sync` | `checkouts[].mode` | gone; it is `check` |
@@ -124,9 +128,7 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 | `guard --reset` | `drops` | `drops_rules` |
 | `checkout` | `path` | `tree`; after `--remove --no-git` the `tree` of the removed scratch, not the scratch |
 | `checkout` | `task` | `task_id` |
-| `scratch list` | `scratches[].scratch`, `.task` | `scratches[].path`, `.task_id` |
-| `scratch clean` | `task` | `task_id` |
-| `scratch clean` | `items[].outcome`, `items[].why` | `items[].verdict`, `items[].detail` |
+| `scratch list`, before `test --list` | `items[].scratch`, `items[].task` | `scratches[].path`, `scratches[].task_id` |
 | `test --timings` | `groups[].atc`, `groups[].testkit` | `groups[].atc_version`, `groups[].testkit_version` |
 
 ## Check
@@ -138,7 +140,8 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 
 With no session running, the Owner installs v0.19.0 again and runs
 `atc sync --revision 7d03cc6e6b87239f7242d4deaa82cff569e88a99`, the commit of
-v0.19.0; push the commits it makes in the projects. Scripts and CI take the old
+v0.19.0; push the commits it makes in the projects as in step 5
+(`atc push <project> ...` or `atc push --all`). Scripts and CI take the old
 spellings again; the rows marked **first** stay, since 0.19.0 accepts their new
 form. While `main` asks for 1.0.0, `atc doctor` of 0.19.0 reports
 `ATC_BELOW_MIN`, prints `NOT_READY` and exits 1; task commands work all the
