@@ -247,7 +247,9 @@ reviewed commit is the one the task's newest PASS review report names
 (`~/.atc/reports/<task>-<sha>-review.md`), or `--sha` with its full
 40-character SHA or a unique prefix of at least 12 characters; the run
 resolves it once to the full SHA the integration record holds, and an
-ambiguous prefix stops. The task and its authority are as
+ambiguous prefix stops. With neither, the run stops (`NO_PASS_REVIEW`), and
+`--check` checks the tip of the task's branch with a `WARNING` that no review
+names it. The task and its authority are as
 `Task and authority` below states; `Integration verifier source` names where
 the verification argv comes from. The command
 runs from the candidate checkout with these environment variables:
@@ -677,7 +679,8 @@ The first stderr line of a refusal takes one of these forms:
 
 | Stop | Next step |
 | --- | --- |
-| No PASS review report, or a reviewed SHA that is invalid, ambiguous or names no commit | Run again with `--sha` and the full SHA the formal review named |
+| No PASS review report | Have the topic reviewed; until then `--check` checks its tip |
+| A reviewed SHA that is invalid, ambiguous or names no commit | Run again with `--sha` and the full SHA the formal review named |
 | Topic already merged into `main` | Nothing to integrate; continue with `Cleanup trigger` |
 | Several local branches at the reviewed SHA | Delete or move the other local branches at the reviewed SHA, or integrate with the task's record ID |
 | No local branch at the reviewed SHA, and none containing it | Restore the reviewed topic branch at the reviewed SHA, or run again with the full SHA the formal review named |

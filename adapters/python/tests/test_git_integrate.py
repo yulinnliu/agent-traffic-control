@@ -1353,7 +1353,9 @@ def test_a_branch_past_the_reviewed_sha_is_unreviewed_commits(repo: Path, capsys
     assert run(repo, reviewed) == 1
     first, after = refusal(capsys.readouterr().err)
     assert first.startswith("STOP UNREVIEWED_COMMITS: topic at ")
-    assert after == "hint: review the delta, or re-review"
+    tip = run_git(repo, "rev-parse", "topic")
+    assert after == (f"hint: review the delta, or re-review; atc integrate ATC-0001 --sha {tip[:12]} --check checks "
+                     "the tip before that")
 
 
 @pytest.mark.integration
@@ -1832,21 +1834,72 @@ def test_a_failed_record_cleanup_is_the_cleanup_warning(repo: Path, atc_tmp: Pat
     assert "retained for" in integration_candidate._remove_candidate(repo.parent / "not-a-repo", gone)
 
 
+@pytest.fixture
+def unreviewed(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder of review reports, empty."""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    reports = tmp_path / "home" / ".atc" / "reports"
+    reports.mkdir(parents=True)
+    return reports
+
+
+def integrate_task(repo: Path, *extra: str) -> int:
+    """`atc integrate ID` for the branch ``topic``, without `--sha`."""
+    return gi.main([task_id("topic"), *extra], root=repo.parent, cwd=str(repo.parent))
+
+
 @pytest.mark.integration
-def test_no_sha_and_no_pass_review_stops_with_no_pass_review(repo: Path, tmp_path: Path,
-                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-    import close_out
-    import task_records
-    monkeypatch.setattr(task_records, "declaring", lambda _ws, _task: [SimpleNamespace(name="repo", repo=str(repo))])
-    monkeypatch.setenv("ATC_HOME", str(tmp_path / "atc-home"))
-    with pytest.raises(gi.Refused) as caught:
-        gi.target_args("ATC-0001", None, repo.parent, check=True, environ=dict(os.environ))
-    assert caught.value.token == "NO_PASS_REVIEW"
-    assert caught.value.next == integration_stop.NEXT["NO_PASS_REVIEW"]
-    assert "--sha" in caught.value.next
-    assert "NO_REVIEWED_SHA" not in str(caught.value.token)
-    assert close_out.latest_pass_review("ATC-0001", dict(os.environ)) is None
+def test_a_check_without_a_pass_review_checks_the_branch_tip(repo: Path, unreviewed: Path,
+                                                             capsys: pytest.CaptureFixture[str]) -> None:
+    before, tip = main_tip(repo), topic(repo, {"a.txt": "a2\n"})
+    assert integrate_task(repo, "--check") == 0
+    said = capsys.readouterr()
+    warning = f"NO_PASS_REVIEW: no PASS review report names a SHA; checked topic at {tip}"
+    assert said.out.startswith("CHECK FF ")
+    assert f"WARNING {warning.replace(tip, tip[:12])}\n" in said.err
+    assert integrate_task(repo, "--check", "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["reviewed_sha"] == tip and warning in result["warnings"]
+    assert main_tip(repo) == before
+
+
+@pytest.mark.integration
+def test_no_sha_and_no_pass_review_stops_with_no_pass_review(repo: Path, unreviewed: Path,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+    before = main_tip(repo)
+    topic(repo, {"a.txt": "a2\n"})
+    assert integrate_task(repo) == 1
+    first, after = refusal(capsys.readouterr().err)
+    assert first.startswith("STOP NO_PASS_REVIEW: no PASS review report for ATC-0001")
+    assert after == ("hint: the reviewer's PASS comes first; atc integrate ATC-0001 --check checks the branch before it")
+    assert main_tip(repo) == before
+
+
+@pytest.mark.integration
+def test_a_check_of_an_unreviewed_topic_behind_main_keeps_its_verdict(repo: Path, unreviewed: Path,
+                                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    topic(repo, {"a.txt": "a2\n"})
+    commit(repo, "b.txt", "b2\n")
+    assert integrate_task(repo, "--check") == 1
+    err = capsys.readouterr().err
+    assert refusal(err)[0].startswith("STOP REBASE_REQUIRED") and "WARNING NO_PASS_REVIEW: " in err
+
+
+@pytest.mark.integration
+def test_a_pass_review_decides_the_sha_of_a_check(repo: Path, unreviewed: Path,
+                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    reviewed = stop_unreviewed(repo)
+    tip = run_git(repo, "rev-parse", "topic")
+    (unreviewed / f"ATC-0001-{reviewed}-review.md").write_text(f"PASS ATC-0001 {reviewed}\n", encoding="utf-8")
+    assert integrate_task(repo, "--check") == 1
+    err = capsys.readouterr().err
+    first, after = refusal(err)
+    assert first.startswith("STOP UNREVIEWED_COMMITS: topic at ") and "NO_PASS_REVIEW" not in err
+    assert after == (f"hint: review the delta, or re-review; atc integrate ATC-0001 --sha {tip[:12]} --check checks "
+                     "the tip before that")
+    capsys.readouterr()
+    assert gi.main([task_id("topic"), "--sha", tip[:12], "--check"], root=repo.parent, cwd=str(repo.parent)) == 0
 
 
 # Ledger backfill (governance GIT_WORKFLOW.md § Integrate)

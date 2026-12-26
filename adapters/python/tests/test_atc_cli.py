@@ -102,6 +102,39 @@ def test_a_removed_command_is_an_unknown_command_usage_error(capsys: pytest.Capt
     assert "unknown command: classify" in capsys.readouterr().err
 
 
+HINTED = [
+    (["task", "show", "DEMO-0001"], "atc task list DEMO-0001 shows the task; its record is .atc/tasks/DEMO-0001.yaml on "
+                                    "its branch"),
+    (["task", "show"], "atc task list ID shows the task; its record is .atc/tasks/ID.yaml on its branch"),
+    (["task", "check", "DEMO-0001"], "atc task update checks the record it writes, and atc integrate DEMO-0001 --check "
+                                     "the one on the branch; in an ATC worktree atc-maintain task check checks every "
+                                     "record"),
+    (["task", "start", "DEMO-0001"], "atc task create opens a task, atc task resume DEMO-0001 finds its worktree"),
+    (["validate"], "atc-maintain validate runs it, in an ATC worktree only"),
+    (["policies", "check"], "atc-maintain policies runs it, in an ATC worktree only"),
+    (["release"], "atc-maintain release runs it, in an ATC worktree only"),
+    (["tmp"], "atc scratch list shows the registered scratches"),
+]
+
+
+@pytest.mark.parametrize("arguments, hint", HINTED, ids=lambda value: " ".join(value) if isinstance(value, list) else "")
+def test_a_command_that_does_not_exist_names_the_one_that_does_it(arguments: list[str], hint: str,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    assert call(arguments) == 2
+    lines = capsys.readouterr().err.splitlines()
+    error = "atc task: error: argument COMMAND: invalid choice: " if arguments[0] == "task" else "atc: error: unknown command: "
+    assert lines[0].startswith("usage: atc ") and any(line.startswith(error) for line in lines)
+    assert lines[-1] == f"hint: {hint}"
+
+
+@pytest.mark.parametrize("arguments", [["bogus"], ["task", "bogus"], ["task", "update", "DEMO-0001", "--tests", "show"]])
+def test_an_unknown_word_without_a_known_counterpart_has_no_hint(arguments: list[str],
+                                                                 capsys: pytest.CaptureFixture[str]) -> None:
+    assert call(arguments) == 2
+    err = capsys.readouterr().err
+    assert "error: " in err and "hint: " not in err
+
+
 def test_help_restores_the_program_name(monkeypatch: pytest.MonkeyPatch) -> None:
     ascii_stdout(monkeypatch)
     before = sys.argv[0]

@@ -45,7 +45,7 @@ NEXT = {
     ),
     "TASK_ID_TAKEN": "take the next free number for the record on the topic, re-review, then run again",
     "AUTHORITY_REFERENCE_REFUSED": "integrate a range that touches .atc/tasks/ under the ID of a record it changes",
-    "NO_PASS_REVIEW": "pass --sha with the full SHA the formal review named",
+    "NO_PASS_REVIEW": "the reviewer's PASS comes first; --check checks the branch before it",
 }
 
 
@@ -53,10 +53,10 @@ class Refused(Exception):
     """A refusal: `STOP <TOKEN>` with exit 1 or 3, or `ERROR <TOKEN>` with exit 2."""
 
     def __init__(self, token: str, detail: str, code: int = ERROR, extra: list[str] | None = None,
-                 evidence: dict | None = None) -> None:
+                 evidence: dict | None = None, hint: str | None = None) -> None:
         super().__init__(detail)
         self.token, self.detail, self.code = token, detail, code
-        self.next = NEXT[token] if code != ERROR else None
+        self.next = hint or (NEXT[token] if code != ERROR else None)
         self.extra = extra or []
         self.evidence = evidence
 
@@ -72,5 +72,7 @@ class Refused(Exception):
 
 
 def stop(token: str, detail: str, *, after_candidate: bool = False, extra: list[str] | None = None,
-         evidence: dict | None = None) -> Refused:
-    return Refused(token, detail, STOP_AFTER_CANDIDATE if after_candidate else STOP_BEFORE_CANDIDATE, extra, evidence)
+         evidence: dict | None = None, hint: str | None = None) -> Refused:
+    """The stop ``token``; ``hint`` is the step that resolves this one, in place of the token's own."""
+    return Refused(token, detail, STOP_AFTER_CANDIDATE if after_candidate else STOP_BEFORE_CANDIDATE, extra, evidence,
+                   hint)

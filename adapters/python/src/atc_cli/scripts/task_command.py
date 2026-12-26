@@ -20,7 +20,7 @@ from atc_testkit import locations
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="atc task", allow_abbrev=False, **cli_conventions.form(
+    parser = cli_conventions.Parser(prog="atc task", allow_abbrev=False, **cli_conventions.form(
         "Create, update, list, resume, report on and close tasks: a worktree, a branch and a record each.",
         exit="0 OK; 1 STOP; 2 ERROR; 3 PARTIAL (close: an item refused after another was deleted)",
         see="docs/TASKS.md § Commands; docs/WORKFLOW.md § The flow"))
@@ -54,7 +54,8 @@ def build_parser() -> argparse.ArgumentParser:
                                                         exit="0 listed; 2 ERROR", see="docs/TASKS.md § Status"))
     list_parser.add_argument("task", nargs="?", metavar="ID", help="only this task")
     target = list_parser.add_mutually_exclusive_group()
-    cli_conventions.add_project(target, " (default: the working directory's project)")
+    cli_conventions.add_project(target, " (default: the working directory's project); beside ID it may only "
+                                "name the task's own project")
     target.add_argument("--all", action="store_true", help="every registered project and the root")
     list_parser.add_argument("--status", choices=task_records.STATUSES, help="only tasks with this status")
     cli_conventions.add_verbose(list_parser)
@@ -107,9 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
                                      "coordinator's cost that may belong to other tasks.",
                                      exit="0 shown; 1 STOP (no record of ID); 2 ERROR", see="docs/TASKS.md § Cost"))
     cost_parser.add_argument("task", nargs="?", metavar="ID", help="only this task, with every count")
-    cli_conventions.add_project(cost_parser, " (default: the working directory's project)")
+    cli_conventions.add_project(cost_parser, " (default: the working directory's project); beside ID it may only "
+                                       "name the task's own project")
     cost_parser.add_argument("--since", metavar="DATE", help="every task closed from this UTC date or time on "
                                                              "(default: the last 20)")
+    for p in (update_parser, resume_parser, report_parser, close_parser):
+        cli_conventions.add_project(p, "; the ID names the project, so another one is refused")
     for p in (create_parser, update_parser, list_parser, resume_parser, report_parser, close_parser, cost_parser):
         cli_conventions.add_json(p)
     return parser
@@ -122,6 +126,8 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
     environ = dict(os.environ) if environ is None else environ
     cwd = cwd or os.getcwd()
     try:
+        if args.command != "create" and args.task is not None and args.project is not None:
+            task_records.project_of_task(task_records.workspace(root, environ), args.task, args.project)
         if args.command == "create":
             if args.title is None and args.file is None:
                 parser.error("create needs TITLE or --file")

@@ -204,8 +204,9 @@ def project_of(ws, cwd: str, project: str | None):
     return found
 
 
-def project_of_task(ws, task_id: str):
-    """The one repository whose `AGENTS.md` on main declares the prefix of ``task_id``."""
+def project_of_task(ws, task_id: str, project: str | None = None):
+    """The one repository whose `AGENTS.md` on main declares the prefix of ``task_id``; a ``project`` named beside
+    the ID that is another one is refused."""
     if not RECORD_ID.fullmatch(task_id):
         raise Refusal("TASK_INVALID", f"{task_id!r} is not a task ID such as ATC-0008", None, cli_conventions.ERROR)
     found = declaring(ws, task_id)
@@ -213,6 +214,9 @@ def project_of_task(ws, task_id: str):
         which = "no repository" if not found else ", ".join(p.name for p in found)
         raise Refusal("UNKNOWN_TASK", f"{which} declares the prefix of {task_id} on main",
                       "check the ID; atc task list --all lists every task", cli_conventions.ERROR)
+    if project is not None and project != found[0].name:
+        raise Refusal("PROJECT_MISMATCH", f"{task_id} is a task of {found[0].name}, not of {project}",
+                      "leave --project out; the ID names the project", cli_conventions.ERROR)
     return found[0]
 
 

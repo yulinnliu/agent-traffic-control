@@ -292,7 +292,7 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
     if main_tip is None:
         raise Refused("GIT", f"cannot resolve {main} in {repo}")
     reviewed = resolve_commit(repo, reviewed, "--sha")
-    warnings: list[str] = []
+    warnings: list[str] = list(getattr(args, "warnings", []))
     carried_from = None
     if rebased is not None:
         rebased = resolve_commit(repo, rebased, "--rebased")
@@ -336,8 +336,9 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
 
 def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_only: bool = False,
                 environ: dict[str, str] | None = None) -> argparse.Namespace:
-    """The resolved request for ``task``: the reviewed SHA from ``sha`` or the newest PASS review, and the
-    record's branch tip as the rebased SHA when the tip no longer descends from it."""
+    """The resolved request for ``task``: the reviewed SHA from ``sha`` or the newest PASS review, under ``check``
+    without one the branch's tip with a warning, and the record's branch tip as the rebased SHA when the tip no
+    longer descends from it."""
     environ = dict(os.environ) if environ is None else environ
     try:
         ws = hw.load_workspace(root, environ)
@@ -347,17 +348,22 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
     if len(declaring) != 1:
         raise Refused("UNKNOWN_TASK", f"{task} is no record ID whose prefix one registered repository declares")
     repo = Path(declaring[0].repo)
-    if sha is None:
-        found = close_out.latest_pass_review(task, environ)
-        if found is None:
-            raise stop("NO_PASS_REVIEW", f"no PASS review report for {task} under ~/.atc/reports")
+    warnings: list[str] = []
+    found = close_out.latest_pass_review(task, environ) if sha is None else None
+    if sha is None and found is None:
+        if not check:
+            raise stop("NO_PASS_REVIEW", f"no PASS review report for {task} under ~/.atc/reports",
+                       hint=f"the reviewer's PASS comes first; atc integrate {task} --check checks the branch before it")
+        branch, sha = named_branch(task, root)
+        warnings.append(f"NO_PASS_REVIEW: no PASS review report names a SHA; checked {branch} at {sha}")
+    elif found is not None:
         sha = found[0]
         if len(sha) < MIN_PREFIX:
             raise stop("REVIEWED_SHA_INVALID", f"the review report {found[1].name} names {sha}, shorter than "
                                                f"{MIN_PREFIX} characters")
     reviewed = resolve_commit(repo, sha_form(sha, "--sha"), "--sha")
     args = argparse.Namespace(project=declaring[0].name, task=task, reviewed=reviewed, rebased=None,
-                              owner_words=OWNER_RUN_QUOTE, check=check, verify_only=verify_only)
+                              owner_words=OWNER_RUN_QUOTE, check=check, verify_only=verify_only, warnings=warnings)
     # The branch is the one the record in the reviewed tree names, as `resolve` takes it; another copy of the
     # record on some other branch must not decide the rebase.
     in_reviewed = ta.parse(ta.show(repo, reviewed, ta.record_path(task)))
@@ -376,13 +382,20 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
             main_tip and is_ancestor(repo, tip, main_tip)):
         return args
     if is_ancestor(repo, reviewed, tip):
-        raise stop("UNREVIEWED_COMMITS", f"{branch} at {tip} has commits after the reviewed SHA {reviewed}")
+        raise stop("UNREVIEWED_COMMITS", f"{branch} at {tip} has commits after the reviewed SHA {reviewed}",
+                   hint=f"review the delta, or re-review; atc integrate {task} --sha {tip} --check checks the tip "
+                        "before that")
     args.rebased = tip
     return args
 
 
 def branch_tip(task: str, root: Path) -> str:
     """The tip of the branch the record of ``task`` names."""
+    return named_branch(task, root)[1]
+
+
+def named_branch(task: str, root: Path) -> tuple[str, str]:
+    """The branch the record of ``task`` names, and its tip."""
     try:
         ws = hw.load_workspace(root, dict(os.environ))
     except hw.Stop as exc:
@@ -396,6 +409,6 @@ def branch_tip(task: str, root: Path) -> str:
     except cli_conventions.Refusal as refusal:
         raise Refused("TASK_NOT_FOUND", refusal.detail) from None
     tip = rev(repo, f"refs/heads/{branch}") if branch else None
-    if tip is None:
+    if branch is None or tip is None:
         raise stop("NO_BRANCH_AT_REVIEWED", f"the branch {branch} the record of {task} names is no local branch")
-    return tip
+    return branch, tip

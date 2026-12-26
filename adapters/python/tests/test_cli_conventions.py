@@ -161,7 +161,7 @@ SHAPES = {
     ("task", "close"): ([TASK], 2),
     ("task", "cost"): (["--project", "demo"], 0),
     ("policy", "render"): ([TASK], 2),
-    ("integrate",): ([TASK, "--check"], 1),
+    ("integrate",): ([TASK, "--check"], 2),
     ("push",): (["root", "--check"], 1),
     ("init",): (["--governance-source", "owner/repo"], 1),
     ("add",): (["Bad_Name"], 2),
@@ -365,3 +365,20 @@ def test_the_global_root_is_resolved_before_the_subcommand_sees_its_arguments(
     monkeypatch.setattr(atc_cli, "_dispatch", lambda command, rest, resolved: seen.append((command, rest, resolved)) or 0)
     assert atc_cli.main(argv, checkout=NOT_CANONICAL) == 0
     assert seen == [("sync", rest, Path(root).resolve() if root else tmp_path.resolve())]
+
+
+def test_every_command_a_hint_names_exists() -> None:
+    from atc_cli import maintain
+    leaves = {" ".join(("atc", *leaf)) for leaf in SUBCOMMANDS}
+    for program, hints in cli_conventions.HINTS.items():
+        for word, hint in hints.items():
+            assert f"{program} {word}" not in leaves
+            named = re.findall(r"\b(atc(?:-maintain)?) ([a-z]+)(?: ([a-z]+))?", hint)
+            assert named, hint
+            for tool, command, leaf in named:
+                if tool == "atc-maintain":
+                    assert command in maintain.COMMANDS, hint
+                else:
+                    assert {f"atc {command}", f"atc {command} {leaf}"} & leaves, hint
+    assert {word for word, hint in cli_conventions.HINTS["atc"].items() if "atc-maintain" in hint} == (
+        set(maintain.COMMANDS) - set(atc_cli.COMMANDS))

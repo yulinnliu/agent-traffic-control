@@ -230,6 +230,11 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
     command, rest = args[0], args[1:]
     if command not in COMMANDS:
         print(f"usage: atc [--root DIR] <command> [<args>]\natc: error: unknown command: {command}", file=sys.stderr)
+        scripts_on_path()
+        import cli_conventions
+        hint = cli_conventions.usage_hint("atc", args)
+        if hint:
+            print(f"hint: {hint}", file=sys.stderr)
         return 2
     try:
         root = resolve_root(explicit_root, dict(os.environ), Path.cwd())

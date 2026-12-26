@@ -132,7 +132,8 @@ atc integrate <ID> --sha <sha>
 The ID names the repository by its prefix and the branch by the record's
 `branch`. With `--sha` it reads no review report, so the Owner reads the verdict
 first; without `--sha` the newest PASS review report names the reviewed SHA, and
-with none the run stops with `NO_PASS_REVIEW`.
+with none the run stops with `NO_PASS_REVIEW`, and `--check` checks the
+branch's tip with a `WARNING`.
 
 A branch rebased onto `main` after the review carries the approval over
 when every patch-id matches; the command still names the reviewed SHA, and

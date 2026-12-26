@@ -100,7 +100,8 @@ option takes is named by its type in capitals:
 
 An option with fixed choices shows the choices instead.
 
-An argument error prints the usage line and the error, and exits 2.
+An argument error prints the usage line and the error, and a `hint:` line when
+another command does what the call asked for, and exits 2.
 
 ## Exit codes
 
@@ -227,7 +228,10 @@ read it, and any version may change it. Among them:
 - `--check` rehearses the command's write: it writes nothing, takes no lock and
   builds no candidate, and answers whether the gate would pass: exit 0 when
   it would (the files are current, or the integration would proceed), 1 when
-  it would not, each reason on its own line.
+  it would not, each reason on its own line. One gate is left out: `atc
+  integrate ID --check` without a PASS review checks the branch's tip, exits as
+  the check of that tip does and prints a `WARNING` starting `NO_PASS_REVIEW`,
+  while `atc integrate ID` stops with that token.
 - `--project NAME` names a project, except in `atc sync [NAME...]`, whose operands
   are the projects and whose absence means every registered project, and
   `atc push NAME...`, `atc add NAME` and `atc remove NAME`. Any other

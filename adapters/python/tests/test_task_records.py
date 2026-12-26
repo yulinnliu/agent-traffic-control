@@ -484,6 +484,29 @@ def test_list_human_line_and_all(ws: Workspace, capsys: pytest.CaptureFixture[st
     assert [line.split()[:2] for line in out.splitlines()] == [["root", "ATC-0001"], [PROJECT, "DEMO-0001"]]
 
 
+@pytest.mark.parametrize("command", [["update", "DEMO-0001", "--decision", "d"], ["resume", "DEMO-0001"],
+                                     ["report", "DEMO-0001"], ["close", "DEMO-0001"], ["list", "DEMO-0001"],
+                                     ["cost", "DEMO-0001"]], ids=lambda command: command[0])
+def test_project_beside_an_id_only_confirms_the_project(ws: Workspace, capsys: pytest.CaptureFixture[str], tmp_path: Path,
+                                                        monkeypatch: pytest.MonkeyPatch, command: list[str]) -> None:
+    home = tmp_path / "home"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    assert ws.cli(capsys, "create", "widget", "--scope", "s", cwd=ws.repo)[0] == 0
+    before = run_git(ws.repo, "for-each-ref")
+    for other in ("root", "nowhere"):
+        status, out, err = ws.cli(capsys, *command, "--project", other, cwd=ws.root)
+        assert (status, out) == (2, "")
+        assert err == (f"ERROR PROJECT_MISMATCH DEMO-0001 is a task of {PROJECT}, not of {other}\n"
+                       "hint: leave --project out; the ID names the project\n")
+        assert run_git(ws.repo, "for-each-ref") == before and created(ws).is_dir()
+        assert not (home / ".atc").exists()
+    status, _, err = ws.cli(capsys, *command, "--project", PROJECT, cwd=ws.root)
+    assert "PROJECT_MISMATCH" not in err
+    if command[0] in ("update", "resume", "list"):
+        assert status == 0, err
+
+
 def test_list_folds_invalid_record_warnings_per_repository(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
     commit(ws.repo, {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "gone"),
                      ".atc/tasks/DEMO-0002.yaml": "- not\n- a mapping\n",

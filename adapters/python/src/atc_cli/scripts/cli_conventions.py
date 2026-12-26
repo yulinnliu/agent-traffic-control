@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import time
 
@@ -124,6 +125,48 @@ def form(summary: str, detail: str | None = None, *, exit: str, see: str) -> dic
     """The keyword arguments of one help page: summary, optional detail, then `Exit:` and `See:` lines (CLI.md § Help)."""
     return {"description": summary + (f"\n\n{detail}" if detail else ""), "epilog": f"Exit: {exit}\nSee: {see}",
             "formatter_class": argparse.RawDescriptionHelpFormatter}
+
+
+# What a word that is no command of ``atc`` or ``atc task`` was meant for; `{id}` is the task ID of the call.
+MAINTAIN_HINT = "atc-maintain {} runs it, in an ATC worktree only"
+HINTS: dict[str, dict[str, str]] = {
+    "atc": {**{name: MAINTAIN_HINT.format(name) for name in ("validate", "policies", "release")},
+            "tmp": "atc scratch list shows the registered scratches"},
+    "atc task": {
+        "show": "atc task list {id} shows the task; its record is .atc/tasks/{id}.yaml on its branch",
+        "check": "atc task update checks the record it writes, and atc integrate {id} --check the one on the branch; "
+                 "in an ATC worktree atc-maintain task check checks every record",
+        "start": "atc task create opens a task, atc task resume {id} finds its worktree",
+    },
+}
+TASK_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
+
+
+def usage_hint(program: str, argv: Sequence[str]) -> str | None:
+    """The hint for the first word of ``argv``, a word ``program`` refused; ``{id}`` is its first task ID, else the
+    letters ID."""
+    word = next((arg for arg in argv if not arg.startswith("-")), "")
+    hint = HINTS[program].get(word)
+    named = next((arg for arg in argv if TASK_ID.fullmatch(arg)), "ID")
+    return None if hint is None else hint.replace("{id}", named)
+
+
+class Parser(argparse.ArgumentParser):
+    """An argument parser that adds the `hint:` line of a subcommand ``HINTS`` knows (CLI.md § Help)."""
+
+    argv: Sequence[str] = ()
+
+    def parse_known_args(self, args=None, namespace=None):
+        self.argv = sys.argv[1:] if args is None else list(args)
+        return super().parse_known_args(args, namespace)
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+        print(f"{self.prog}: error: {message}", file=sys.stderr)
+        hint = usage_hint(self.prog, self.argv) if self.prog in HINTS and "invalid choice" in message else None
+        if hint:
+            print(f"hint: {hint}", file=sys.stderr)
+        self.exit(ERROR)
 
 
 def add_project(parser, extra: str = "", help: str | None = None, **kwargs) -> argparse.Action:

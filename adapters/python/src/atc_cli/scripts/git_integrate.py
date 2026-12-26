@@ -549,7 +549,8 @@ def build_parser() -> argparse.ArgumentParser:
         see="GIT_WORKFLOW.md § Integrate, § Command results"))
     parser.add_argument("task", metavar="ID", help="the task record ID; its prefix names the repository")
     parser.add_argument("--sha", metavar="SHA", help="the reviewed SHA: " + SHA_FORM + " (default: the newest PASS "
-                                                     "review report's)")
+                                                     "review report's; with --check and no such report, the "
+                                                     "branch's tip)")
     parser.add_argument("--check", action="store_true",
                         help="write nothing: resolve, preflight and warn without a slot or candidate; exit 0 when "
                              "the integration would proceed")
