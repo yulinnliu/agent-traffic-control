@@ -526,6 +526,24 @@ def test_a_failing_check_is_recorded_and_runs_no_stage(repo: Path) -> None:
 
 
 @pytest.mark.integration
+def test_a_failing_lint_check_names_its_hooks(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    base = git(repo, "rev-parse", "HEAD")
+    sha = commit(repo, "a.py")
+
+    class Linted(Recorder):
+        def __call__(self, command, *, cwd, env, log, private=False):
+            Path(log).parent.mkdir(parents=True, exist_ok=True)
+            Path(log).write_text("no tabs....Passed\nno FORBIDDEN word....Failed\n- hook id: forbidden\n\nbad.txt:1:x\n",
+                                 encoding="utf-8")
+            return super().__call__(command, cwd=cwd, env=env, log=log, private=private)
+    checks = (StaticCheck("lint", "LINT_FAILED", ("lint-tool",)),)
+    assert gate.main(project(repo, checks=checks), ["--run"], [push_line(repo, base, sha)],
+                     Linted(**{"lint-tool": 1})) == 1
+    err = capsys.readouterr().err
+    assert "FAILED no FORBIDDEN word (forbidden)\n  bad.txt:1:x\n" in err and "Passed" not in err
+
+
+@pytest.mark.integration
 def test_a_push_its_evidence_covers_is_recorded_as_reused(repo: Path) -> None:
     base = git(repo, "rev-parse", "HEAD")
     sha = commit(repo, "a.py")

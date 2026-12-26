@@ -220,6 +220,22 @@ def test_each_shared_check_refuses_with_its_token(candidate: Candidate, capsys: 
     assert "working directory kept" in lines[-1]
 
 
+@pytest.mark.integration
+def test_a_failed_lint_stage_names_its_hooks(candidate: Candidate, capsys: pytest.CaptureFixture[str]) -> None:
+    candidate.advance()
+
+    class Linted(Recorder):
+        def __call__(self, command, *, cwd, env, log, private=False):
+            code = super().__call__(command, cwd=cwd, env=env, log=log, private=private)
+            if Path(log).stem == "lint":
+                log.write_text("no tabs....Passed\nno FORBIDDEN word....Failed\n- hook id: forbidden\n- exit code: 1\n\n"
+                               "bad.txt:1:x\n", encoding="utf-8")
+            return code
+    lines = refused(consumer(candidate.root), candidate.env(), capsys, Linted(lint=1))
+    assert lines[0] == "LINT_FAILED" and "FAILED no FORBIDDEN word (forbidden)" in lines and "  bad.txt:1:x" in lines
+    assert not any("Passed" in line for line in lines)
+
+
 def test_the_checks_run_in_the_order_of_the_table(candidate: Candidate, atc_tmp: Path) -> None:
     candidate.advance("tests/test_x.py")
     checks = (StaticCheck("before", "BEFORE_FAILED", ("before-tool",), first=True),

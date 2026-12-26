@@ -823,9 +823,11 @@ Its rules:
   in another language) and two that only report (`warning`): `the owner`
   in lower case, and wording that may narrate a change (`previously`,
   `used to be`, `no longer`).
-- A failure ends the run before pytest. `atc test` prints pre-commit's last
-  lines, then `STOP LINT_FAILED: pre-commit exited <code>; log <path>`, and
-  exits 1; the log is `<scratch>/runs/<UTC time>-lint.log`. A pass prints
+- A failure ends the run before pytest. `atc test` prints each failed hook as
+  `FAILED <name> (<id>)` with its first ten findings, 40 lines in all, or
+  pre-commit's last lines when no hook failed, then `STOP LINT_FAILED: pre-commit exited <code>; log <path>`, and
+  exits 1; the log is `<scratch>/runs/<UTC time>-lint.log`. The integration
+  verifier and the pre-push gate print the same lines. A pass prints
   `LINT PASS every file; log <path>`.
 - In a task's worktree, `--all-files` reads the files an index names, and
   the worktree's own index omits its untracked files. The run copies that

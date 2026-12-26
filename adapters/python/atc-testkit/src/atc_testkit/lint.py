@@ -4,10 +4,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
-from . import scratch
+from . import scratch, stages
 from .git import git_env
 
 TOKEN = "LINT_FAILED"
@@ -16,6 +17,12 @@ NOT_CONFIGURED = "LINT_NOT_CONFIGURED"
 CONFIG = ".pre-commit-config.yaml"
 INDEX = "lint.git"
 TREE_INDEX = "lint.index"
+SHOWN_FINDINGS = 10   # lines per failed hook
+SHOWN_LINES = 40      # lines in all, beside the own lines of each failed hook
+RESULT_ROW = re.compile(r"^(?P<name>.*?)\.{3,}(?:\(.*\))?(?P<result>Passed|Failed|Skipped)$")
+HOOK_ID = "- hook id: "
+MODIFIED = "- files were modified by this hook"
+AFTER_HOOKS = ("pre-commit hook(s) made changes.", "All changes made by hooks:")
 RUN = ("-m", "pre_commit", "run", "--show-diff-on-failure", "--color", "never")
 
 
@@ -31,6 +38,36 @@ def not_configured_line(top: Path) -> str:
 def tree_argv(python: str) -> list[str]:
     """pre-commit over every file the index of the checkout names."""
     return [python, *RUN, "--all-files"]
+
+
+def failures(log: Path) -> list[str]:
+    """Each failed hook of a pre-commit log as ``FAILED <name> (<id>)`` and its first findings, indented; the lines
+    of ``stages.failure_lines`` when the log holds no failed hook."""
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    failed: list[tuple[str, list[str]]] = []
+    open_block = False
+    for line, after in zip(lines, [*lines[1:], ""]):
+        row = RESULT_ROW.match(line)
+        if row or line.startswith(AFTER_HOOKS):
+            open_block = bool(row and row["result"] == "Failed" and after.startswith(HOOK_ID))
+            if row and open_block:
+                failed.append((f"FAILED {row['name']} ({after.removeprefix(HOOK_ID).strip()})", []))
+        elif open_block and line.strip() and (line == MODIFIED or not line.startswith("- ")):
+            failed[-1][1].append(line)
+    if not failed:
+        return stages.failure_lines(log)
+    shown: list[str] = []
+    for index, (head, findings) in enumerate(failed):
+        # Every failed hook keeps its own line, so the later ones' are held back from what the findings may take.
+        room = SHOWN_LINES - len(shown) - 1 - 2 * (len(failed) - index - 1)
+        kept = findings[:max(0, min(SHOWN_FINDINGS, room if len(findings) <= room else room - 1))]
+        shown += [head, *(f"  {line}" for line in kept)]
+        if len(findings) > len(kept):
+            shown.append(f"  ... {len(findings) - len(kept)} more lines in the log")
+    return shown
 
 
 def _git(top: Path, *args: str, index: Path | None = None) -> str:

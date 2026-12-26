@@ -798,7 +798,7 @@ def run_lint(tree: Path, place: Path, python: str, env: Mapping[str, str]) -> in
     if code == 0:
         print(f"LINT PASS every file; log {log}", flush=True)
         return 0
-    for line in log.read_text(encoding="utf-8", errors="replace").splitlines()[-TAIL_LINES:]:
+    for line in lint.failures(log):
         print(line, flush=True)
     print(f"STOP {lint.TOKEN}: pre-commit exited {code}; log {log}", flush=True)
     return 1

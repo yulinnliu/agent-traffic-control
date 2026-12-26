@@ -9,7 +9,8 @@ import subprocess
 import sys
 import time
 
-from . import elapsed, evidence, isolation, locations, scratch, selection, stages, timing, workers as workers_module
+from . import elapsed, evidence, isolation, lint, locations, scratch, selection, stages, timing, \
+    workers as workers_module
 from .evidence import Decision
 from .git import (SelectionError, baseline_deltas, changed_paths, git_env, published_tag_lines, push_ranges,
                   verify_push_checkout)
@@ -114,7 +115,7 @@ def _run_checks(project: Project, checks: Iterable[StaticCheck], isolated: isola
         clock.stage(CHECKS_STAGE, time.monotonic() - started, 1, "FAIL" if code else "PASS", summary="")
     if code:
         print(f"pre-push: {check.token}; push aborted (full output: {log})", file=sys.stderr)
-        for line in stages.failure_lines(log):
+        for line in (lint.failures if check.token == lint.TOKEN else stages.failure_lines)(log):
             print(line, file=sys.stderr)
     return code
 

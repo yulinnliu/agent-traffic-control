@@ -118,7 +118,7 @@ def test_a_lint_failure_stops_the_run_with_its_token(tmp_path: Path, capsys: pyt
     assert testrun.run_lint(tree, place, sys.executable, env) == 1
     out = capsys.readouterr().out.splitlines()
     assert out[-1].startswith(f"STOP {lint.TOKEN}: pre-commit exited 1; log {place / 'runs'}")
-    assert any("bad.txt:1:FORBIDDEN" in line for line in out)
+    assert out[:-1] == ["FAILED no FORBIDDEN word (forbidden)", "  bad.txt:1:FORBIDDEN"]
 
 
 @pytest.mark.integration
@@ -143,6 +143,64 @@ def test_a_tree_with_the_config_whose_interpreter_has_no_pre_commit_fails(
     out = capsys.readouterr().out.splitlines()
     assert out[-1].startswith(f"STOP {lint.TOKEN}: pre-commit exited 1; log {tree.parent / 'runs'}")
     assert any("No module named pre_commit" in line for line in out), out
+
+
+PRE_COMMIT_LOG = """\
+first hook...............................................................Passed
+no FORBIDDEN word........................................................Failed
+- hook id: forbidden
+- exit code: 1
+
+bad.txt:1:FORBIDDEN
+
+third hook (long name)...............................(no files to check)Skipped
+rewrite the end of files.................................................Failed
+- hook id: end-of-file-fixer
+- exit code: 1
+- files were modified by this hook
+
+Fixing a.txt
+
+last hook................................................................Passed
+pre-commit hook(s) made changes.
+All changes made by hooks:
+diff --git a/a.txt b/a.txt
+"""
+
+
+def log_with(tmp_path: Path, text: str) -> Path:
+    log = tmp_path / "lint.log"
+    log.write_text(text, encoding="utf-8")
+    return log
+
+
+@pytest.mark.unit
+def test_each_failed_hook_is_named_with_its_findings(tmp_path: Path) -> None:
+    assert lint.failures(log_with(tmp_path, PRE_COMMIT_LOG)) == [
+        "FAILED no FORBIDDEN word (forbidden)", "  bad.txt:1:FORBIDDEN",
+        "FAILED rewrite the end of files (end-of-file-fixer)", "  - files were modified by this hook", "  Fixing a.txt"]
+
+
+@pytest.mark.unit
+def test_the_findings_are_cut_and_every_failed_hook_keeps_its_line(tmp_path: Path) -> None:
+    def hook(name: str, findings: int) -> str:
+        lines = "".join(f"{name}{n}\n" for n in range(findings))
+        return f"{name}{'.' * 40}Failed\n- hook id: {name}\n- exit code: 1\n\n{lines}\n"
+
+    shown = lint.failures(log_with(tmp_path, hook("a", 12)))
+    assert shown == ["FAILED a (a)", *(f"  a{n}" for n in range(lint.SHOWN_FINDINGS)), "  ... 2 more lines in the log"]
+    assert lint.failures(log_with(tmp_path, hook("a", lint.SHOWN_FINDINGS)))[-1] == "  a9"
+    shown = lint.failures(log_with(tmp_path, "".join(hook(name, 30) for name in "abcdef")))
+    assert len(shown) <= lint.SHOWN_LINES
+    assert [line for line in shown if line.startswith("FAILED")] == [f"FAILED {name} ({name})" for name in "abcdef"]
+    assert shown[-1] == "  ... 30 more lines in the log"
+
+
+@pytest.mark.unit
+def test_a_log_without_a_failed_hook_gives_its_last_lines(tmp_path: Path) -> None:
+    assert lint.failures(log_with(tmp_path, "An error has occurred: InvalidConfigError:\n=====> x\n")) == [
+        "An error has occurred: InvalidConfigError:", "=====> x"]
+    assert lint.failures(tmp_path / "none.log") == []
 
 
 @pytest.mark.unit

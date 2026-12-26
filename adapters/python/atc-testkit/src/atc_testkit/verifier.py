@@ -343,7 +343,8 @@ class _Checks:
         self.checks_run += 1
         if code:
             self.report_checks("FAIL")
-            raise VerifyError(row.token, f"{' '.join(row.argv)} exited {code}; log {log}", *stages.failure_lines(log))
+            raise VerifyError(row.token, f"{' '.join(row.argv)} exited {code}; log {log}",
+                              *(lint.failures if row.token == lint.TOKEN else stages.failure_lines)(log))
 
     def report_checks(self, result: str = "PASS") -> None:
         """The static checks run since the last report, as one ``checks`` stage of the clock."""
