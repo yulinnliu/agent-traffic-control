@@ -800,12 +800,32 @@ def test_a_broken_testkit_contract_has_its_own_stop(tmp_path: Path, tmp_path_fac
     assert sync_project.main(argv, root=root) == 1
     out = capsys.readouterr().out
     assert "STOP TESTKIT_CONTRACT_FAILED: testkit contract unavailable" in out
-    assert "hint: fix them in the project and commit" in out and "not ATC-managed" not in out
+    assert "hint: fix them in the project and commit (docs/TESTKIT.md § Adoption)" in out and "not ATC-managed" not in out
     assert git_out(project, "status", "--porcelain") == "" and not (project / ".atc").exists()
     assert sync_project.main([*argv, "--json"], root=root) == 1
     [event] = [e for e in json.loads(capsys.readouterr().out)["checkouts"] if e["project"] == "demo"]
     assert [stop["reason"] for stop in event["stops"]] == ["TESTKIT_CONTRACT_FAILED"]
     assert not any(item["action"] == "collision" for item in event["items"])
+
+
+@pytest.mark.parametrize("argv", [["demo"], ["demo", "--check"]], ids=["sync", "check"])
+def test_a_testkit_older_than_the_oldest_accepted_is_sent_to_the_upgrade(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+        argv: list[str]) -> None:
+    """The problem comes from the real `atc_testkit.check`, so the hint follows the section it names."""
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    write(project / "pyproject.toml", "[project]\nname = 'demo'\n")
+    write(project / "vendor/atc-testkit.json", '{"managed_by": "agent-traffic-control", "version": "0.21.9"}\n')
+    run_git(project, "add", "-A")
+    run_git(project, *COMMIT, "record")
+    hint = "follow docs/TESTKIT.md § Upgrading a project's testkit, then run it again"
+    assert sync_project.main(argv, root=root) == 1
+    out = capsys.readouterr().out
+    assert "STOP TESTKIT_CONTRACT_FAILED: atc-testkit 0.21.9 is older than" in out
+    assert f"  hint: {hint}\n" in out and "§ Adoption" not in out
+    assert sync_project.main([*argv, "--json"], root=root) == 1
+    [event] = [e for e in json.loads(capsys.readouterr().out)["checkouts"] if e["project"] == "demo"]
+    assert [stop["hint"] for stop in event["stops"]] == [hint]
 
 
 def test_sync_root_renders_the_topic_checkout_and_commits_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:

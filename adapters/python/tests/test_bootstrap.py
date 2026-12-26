@@ -234,6 +234,20 @@ def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
 
 
 @pytest.mark.integration
+def test_add_sends_a_testkit_older_than_the_oldest_accepted_to_the_upgrade(
+        released: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    project = released / "projects" / "outdated"
+    new_project(project, "# AGENTS.md\n\n" + VERIFICATION_SECTION)
+    write(project / "pyproject.toml", "[project]\nname = 'outdated'\n")
+    write(project / "vendor/atc-testkit.json", '{"managed_by": "agent-traffic-control", "version": "0.21.9"}\n')
+    committed(project, "testkit")
+    assert bootstrap.add(released, "outdated", None, []) == 1
+    out, err = capsys.readouterr()
+    assert "STOP NOT_ADDED: " in err
+    assert "hint: follow docs/TESTKIT.md § Upgrading a project's testkit, then run it again\n" in out
+
+
+@pytest.mark.integration
 def test_add_names_a_project_whose_text_it_cannot_read(released: Path, capsys: pytest.CaptureFixture[str]) -> None:
     project = new_project(released / "projects" / "latin")
     (project / "AGENTS.md").write_bytes(b"# AGENTS.md\n\ncaf\xe9\n\n" + VERIFICATION_SECTION.encode())

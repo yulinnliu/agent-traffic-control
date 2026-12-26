@@ -488,6 +488,8 @@ STOP_HINTS = {
                             "then run it again",
     "TESTKIT_CONTRACT_FAILED": "fix them in the project and commit (docs/TESTKIT.md § Adoption), then run it again",
 }
+# The section the contract's problem names for a testkit older than the oldest accepted (`atc_testkit.check`).
+TESTKIT_UPGRADE = "docs/TESTKIT.md § Upgrading a project's testkit"
 COLLISION_HINT = "the file is not ATC-managed; move it aside or ask the Owner, then sync again"
 SIGNS = {"create": "+", "update": "~", "prune": "-", "collision": "!", "skip": "="}
 
@@ -501,7 +503,7 @@ def summary(plan: list[PlanItem]) -> str:
 
 
 def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, verbose: bool = False,
-                commit: str | None = None, stops: list[tuple[str, str]] | None = None) -> None:
+                commit: str | None = None, stops: list[SyncStop] | None = None) -> None:
     """One line for a checkout, then its collisions and stops with their hints; ``verbose`` lists each changed
     file by its path relative to the checkout."""
     if EVENTS is not None:
@@ -512,7 +514,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
         if commit is not None:
             event["commit"] = commit
         if stops:
-            event["stops"] = [{"reason": code, "detail": detail, "hint": STOP_HINTS.get(code)} for code, detail in stops]
+            event["stops"] = [{"reason": stop.code, "detail": stop.detail, "hint": stop.hint} for stop in stops]
         EVENTS.append(event)
     line = f"{name} {summary(plan)}"
     if commit:
@@ -524,10 +526,10 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
                   + (f" ({item.detail})" if item.action == "collision" else ""))
     if any(item.action == "collision" for item in plan):
         print(f"  hint: {COLLISION_HINT}")
-    for code, detail in stops or []:
-        print(f"  STOP {code}: {detail}")
-        if STOP_HINTS.get(code):
-            print(f"  hint: {STOP_HINTS[code]}")
+    for stop in stops or []:
+        print(f"  STOP {stop.code}: {stop.detail}")
+        if stop.hint:
+            print(f"  hint: {stop.hint}")
 
 
 def changes(plan: list[PlanItem]) -> bool:
@@ -913,12 +915,14 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         ignored = ignored_outputs(project_path, plan)
         stops = []
         if gate:
-            stops.append(("VERIFICATION_SECTION_MISSING", gate))
+            stops.append(SyncStop("VERIFICATION_SECTION_MISSING", gate))
         if ignored:
-            stops.append(("IGNORED_OUTPUT", f"Git ignores or excludes: {', '.join(ignored)}"))
+            stops.append(SyncStop("IGNORED_OUTPUT", f"Git ignores or excludes: {', '.join(ignored)}"))
         contract = testkit_contract.problems(project_path)
         if contract:
-            stops.append(("TESTKIT_CONTRACT_FAILED", "; ".join(contract)))
+            outdated = any(TESTKIT_UPGRADE in problem for problem in contract)
+            stops.append(SyncStop("TESTKIT_CONTRACT_FAILED", "; ".join(contract),
+                                  hint=f"follow {TESTKIT_UPGRADE}, then run it again" if outdated else None))
         project_collision = any(item.action == "collision" for item in plan)
         if stops:
             report_plan(name, project_path, plan, mode, verbose, stops=stops)
@@ -932,7 +936,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             try:
                 sha = sync_and_commit(name, project_path, plan, source, revision, tags)
             except SyncStop as stop:
-                report_plan(name, project_path, plan, mode, verbose, stops=[(stop.code, stop.detail)])
+                report_plan(name, project_path, plan, mode, verbose, stops=[stop])
                 STOPPED.append(name)
                 continue
         elif not commit and (not project_collision or mode == "check"):
