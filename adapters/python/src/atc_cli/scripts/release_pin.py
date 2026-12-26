@@ -234,15 +234,20 @@ def mismatch(project, release: Release, root: Path) -> cli_conventions.Refusal |
     installed_line = f"the installed atc is {release.name} ({release.commit[:12]})"
     if pinned is None:
         return cli_conventions.Refusal("RELEASE_MISMATCH", f"{project.name} pins no revision (.atc/atc.lock); "
-                                       f"{installed_line}", f"atc sync {project.name}")
+                                       f"{installed_line}", sync_hint(project.name))
     tag = release_of(root, pinned)
     detail = f"{project.name} pins {tag or 'no release'} ({pinned[:12]}) in .atc/atc.lock; {installed_line}"
     if ahead(root, release.commit, pinned):
         install = (tag and release.install(tag)) or f"uv tool install of the release tag at {pinned[:12]}"
         return cli_conventions.Refusal("RELEASE_MISMATCH", detail,
                                        f"the project is ahead of the installed release; the Owner runs {install}")
-    return cli_conventions.Refusal("RELEASE_MISMATCH", detail,
-                                   f"atc sync {project.name} moves it to the installed release")
+    return cli_conventions.Refusal("RELEASE_MISMATCH", detail, sync_hint(project.name))
+
+
+def sync_hint(name: str) -> str:
+    """The way to the installed release's pin, also when sync refuses the project, which only sync finds out."""
+    return (f"atc sync {name} pins the installed release; when it refuses, do what the hint under its STOP line says "
+            "first")
 
 
 def ahead(root: Path, installed: str, pinned: str) -> bool:

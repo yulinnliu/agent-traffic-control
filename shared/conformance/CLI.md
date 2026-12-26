@@ -48,8 +48,9 @@ records the installed commit, or from PyPI, whose version names the tag
 project whose `.atc/atc.lock` does not pin that release's commit, with
 `STOP RELEASE_MISMATCH` and a hint: `atc sync <project>`, which then targets
 the installed release and moves the pin to it even when no synced file
-changes, when the pin is behind it or missing; the Owner's
-`uv tool install` of the pinned release when the pin is ahead of it. The
+changes, when the pin is behind it or missing, with what to do when sync
+refuses the project; the Owner's `uv tool install` of the pinned release
+when the pin is ahead of it. The
 workspace root is never compared, and an install that records no commit
 (an editable development install) compares nothing (`docs/WORKFLOW.md`
 § Installing a release).

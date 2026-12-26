@@ -126,13 +126,17 @@ GUARDED = [
 ]
 
 
+SYNC_HINT = ("atc sync demo pins the installed release; when it refuses, do what the hint under its STOP line says "
+             "first")
+
+
 @pytest.mark.parametrize("call", GUARDED, ids=" ".join)
 def test_a_task_flow_command_on_a_project_pinned_to_another_release_stops(ws: Ws, call: tuple[str, ...]) -> None:
     refusal = ws.check(*call)
     assert refusal is not None and refusal.token == "RELEASE_MISMATCH" and refusal.code == 1
     assert refusal.detail == (f"demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed atc is v0.6.0 "
                               f"({ws.new[:12]})")
-    assert refusal.hint == "atc sync demo moves it to the installed release"
+    assert refusal.hint == SYNC_HINT
 
 
 EXEMPT = [
@@ -201,7 +205,7 @@ def test_the_installed_pin_passes_and_a_missing_lock_stops(ws: Ws) -> None:
     assert ws.check("integrate", "DEMO-0001") is None
     ws.pin(None)
     refusal = ws.check("integrate", "DEMO-0001")
-    assert refusal.detail.startswith("demo pins no revision (.atc/atc.lock)") and refusal.hint == "atc sync demo"
+    assert refusal.detail.startswith("demo pins no revision (.atc/atc.lock)") and refusal.hint == SYNC_HINT
 
 
 def test_a_project_ahead_of_the_installed_release_names_the_install(ws: Ws) -> None:
@@ -240,11 +244,11 @@ def test_the_dispatcher_stops_before_the_command_runs(ws: Ws, monkeypatch: pytes
     monkeypatch.setattr(release_pin, "direct_url", lambda: record(ws.new))
     assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 1
     err = capsys.readouterr().err
-    assert err.startswith("STOP RELEASE_MISMATCH: demo pins v0.5.0") and "hint: atc sync demo moves it to the installed release" in err
+    assert err.startswith("STOP RELEASE_MISMATCH: demo pins v0.5.0") and f"hint: {SYNC_HINT}" in err
     assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001", "--json"], checkout=NOT_CANONICAL) == 1
     result = json.loads(capsys.readouterr().out)
     assert list(result.values())[:4] == ["atc integrate", "STOP", 1,
-                                         "atc sync demo moves it to the installed release"]
+                                         SYNC_HINT]
     assert ran == []
     ws.pin(ws.new)
     assert atc_cli.main(["--root", str(ws.root), "integrate", "DEMO-0001"], checkout=NOT_CANONICAL) == 0
@@ -271,7 +275,7 @@ def test_doctor_reports_each_pin_against_the_installed_release(ws: Ws) -> None:
     check = doctor.pin_check(demo, installed, ws.root)
     assert check == doctor.Check("projects.demo.pin", "ERROR", (
         f"demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed atc is v0.6.0 ({ws.new[:12]}); task "
-        "commands refuse; fix: atc sync demo moves it to the installed release"))
+        f"commands refuse; fix: {SYNC_HINT}"))
     ws.pin(ws.new)
     assert doctor.pin_check(demo, installed, ws.root) == doctor.Check(
         "projects.demo.pin", "READY", f"pins v0.6.0 ({ws.new[:12]}), the installed release")
@@ -424,7 +428,7 @@ def test_doctor_lists_each_pin_against_an_index_install(ws: Ws, monkeypatch: pyt
     checks = {check.name: check for check in doctor.diagnose(ws.root, dict(os.environ))}
     assert checks["projects.demo.pin"] == doctor.Check("projects.demo.pin", "ERROR", (
         f"demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed atc is v0.6.0 ({ws.new[:12]}); task "
-        "commands refuse; fix: atc sync demo moves it to the installed release"))
+        f"commands refuse; fix: {SYNC_HINT}"))
 
 
 def test_doctor_reports_an_index_install_and_its_missing_tag(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
