@@ -289,7 +289,7 @@ Each `<dir>` ends on one line on stdout: `DELETED`, `SKIPPED` or `REFUSED`
 with the reason; an error while handling a `<dir>` is a `REFUSED` with the
 error. The exit code is 0; 1 when a `<dir>` is refused and none was deleted;
 3 when one was deleted and another refused. A refusal
-also prints `STOP SCRATCH_REFUSED: <count> refused; ...` on stderr
+also prints `STOP ITEM_REFUSED: <count> refused; ...` on stderr
 (`shared/conformance/CLI.md` § Exit codes).
 
 A scratch's dependent runs are the other registered scratches whose `tree`
@@ -329,8 +329,8 @@ expected, except a working directory of the verifier or of the gate.
   target lies inside the directory is expected. No other entry there is
   deleted.
 
-A refused entry makes the exit code 1 and prints
-`STOP PRUNE_REFUSED: <count> refused; ...` on stderr.
+The prune runs only inside `atc test`, which discards these lines, so an
+entry it cannot delete never disturbs a test run.
 
 It reports registered scratches older than seven days and deletes none; a
 line that old whose directory is gone is dropped (`DROPPED`).

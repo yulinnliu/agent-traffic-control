@@ -14,7 +14,6 @@ from atc_testkit import locations, scratch
 
 import cli_conventions
 import managed_worktree as hw
-import task_records
 from cli_conventions import Refusal
 
 ROOT = hw.ROOT
@@ -80,7 +79,7 @@ def clean(task_id: str, environ: dict[str, str], as_json: bool = False) -> int:
             print(f"  REFUSED {one['path']}" + (f" ({one['detail']})" if one["detail"] else ""))
     if refused:
         return cli_conventions.refuse(
-            Refusal("SCRATCH_REFUSED", f"{len(refused)} refused", "each REFUSED line names the scratch and why",
+            Refusal("ITEM_REFUSED", f"{len(refused)} refused", "each REFUSED line names the scratch and why",
                     cli_conventions.PARTIAL if deleted else cli_conventions.STOP),
             as_json, task_id=task_id, items=items)
     if as_json:
@@ -95,9 +94,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
     try:
+        hw.workspace(root)
         if args.command == "list":
             return scratch.list_scratches(environ=environ, as_json=args.json, task=args.task)
-        task_records.workspace(root, environ)
         return clean(args.task, environ, args.json)
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)

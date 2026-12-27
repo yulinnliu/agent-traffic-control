@@ -28,7 +28,7 @@ When the workspace directory a command acts on is itself the governance
 checkout (`workspace.yaml` names `governance_checkout: .`, or the directory
 is a Git top level holding `atc-manifest.yaml`) and a canonical
 checkout (no linked worktree), every command but `doctor`,
-`--help` and `--version` stops with `ERROR CHECKOUT_NOT_MAIN` while that
+`--help` and `--version` stops with `STOP CHECKOUT_NOT_ON_MAIN` while that
 checkout is off `main`, stops with `ERROR CHECKOUT_UNREADABLE` when its Git
 state cannot be read, and warns with `WARNING CHECKOUT_DIRTY` while it has
 tracked modifications: `atc` and every session read it as the workspace.

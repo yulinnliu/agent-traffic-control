@@ -597,7 +597,7 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 
 | Token | Cause | Cached by key |
 | --- | --- | --- |
-| `WORKSPACE_MISSING`, `WORKSPACE_INVALID` | the map cannot be read, or is not a valid map | yes |
+| `MAP_INVALID` | the map cannot be read, or is not a valid map | yes |
 | `POLICY_INVALID` | a policy fails its schema, contradicts itself or uses a YAML alias; names `<label> <repo>@<sha>` | yes |
 | `POLICY_TOO_LARGE` | a policy file over 256 KiB | yes |
 | `MAIN_UNREADABLE` | a repository without a readable `refs/heads/main` | yes |
@@ -664,8 +664,8 @@ loosen the table. It refuses unless both entries are current; refuses on
 `refs/replace/*` (`REPLACE_REFS_PRESENT`), `objects/info/alternates`
 (`ALTERNATES_PRESENT`) or a `main` that does not descend from
 `refs/remotes/origin/main` (`MAIN_BEHIND_ORIGIN` when it is only behind, with
-the fast-forward as the hint, else `MAIN_DIVERGED`; nothing is fetched, so this
-check informs and does not prove); prints each input as `<label>
+the fast-forward as the hint, else `MAIN_DIVERGED_FROM_ORIGIN`; nothing is
+fetched, so this check informs and does not prove); prints each input as `<label>
 <repo>@<sha>` and the rules and write roots the baseline would drop (against
 the cache, labelled `no baseline: compared with ...`, when there is no
 baseline); asks `[y/N]`, or takes `--yes` (`--json` writes only with

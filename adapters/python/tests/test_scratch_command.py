@@ -84,13 +84,13 @@ def test_a_refused_scratch_exits_1_and_after_a_deletion_3(root: Path, atc_tmp: P
         assert run(root, atc_tmp, "clean", TASK, "--json") == code
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert (result["verdict"], result["refusal"]["reason"]) == (verdict, "SCRATCH_REFUSED")
+    assert (result["verdict"], result["refusal"]["reason"]) == (verdict, "ITEM_REFUSED")
     assert result["hint"] == "each REFUSED line names the scratch and why"
     json_fields.held("scratch clean", result)
     [refused] = [one for one in result["items"] if one["verdict"] == "REFUSED"]
     assert refused["path"] == str(held) and refused["detail"]
     assert sum(one["verdict"] == "DELETED" for one in result["items"]) == (0 if beside is None else 1)
-    assert captured.err.startswith("STOP SCRATCH_REFUSED: 1 refused\nhint: ")
+    assert captured.err.startswith("STOP ITEM_REFUSED: 1 refused\nhint: ")
     assert held.is_dir() and [Path(row.scratch).name for row in scratch.registered(atc_tmp)] == [held.name]
 
 

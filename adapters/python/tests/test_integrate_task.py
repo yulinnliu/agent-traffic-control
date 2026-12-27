@@ -14,6 +14,7 @@ import yaml
 
 import git_history
 import git_integrate as gi
+import integration_stop
 import git_preflight as gp
 import integration_target
 import json_fields
@@ -225,7 +226,7 @@ def test_a_records_only_range_needs_no_verification_section(tasks_repo: Path,
 def test_a_task_the_reviewed_commit_lacks_is_not_found(tasks_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tip = on_branch(tasks_repo, "work", {"a.txt": "work\n"})
     status, data, _ = run_json(tasks_repo, capsys, tip, task="DEMO-0007")
-    assert (status, data["refusal"]["reason"]) == (2, "TASK_NOT_FOUND")
+    assert (status, data["refusal"]["reason"]) == (2, "UNKNOWN_TASK")
 
 
 def test_a_record_in_the_reviewed_commit_bound_to_another_branch_stops(
@@ -316,7 +317,7 @@ def test_a_record_naming_a_missing_branch_stops(tasks_repo: Path, capsys: pytest
     tip = on_branch(tasks_repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "gone"), "a.txt": "w\n"})
     before = main_tip(tasks_repo)
     status, data, _ = run_json(tasks_repo, capsys, tip)
-    assert (status, data["refusal"]["reason"]) == (1, "NO_BRANCH_AT_REVIEWED")
+    assert (status, data["refusal"]["reason"]) == (1, "NO_BRANCH")
     assert "names branch gone, which is no local branch" in data["refusal"]["detail"]
     assert main_tip(tasks_repo) == before
 
@@ -375,10 +376,13 @@ def test_a_records_only_range_whose_record_names_another_branch_stops(
     })
     before = main_tip(tasks_repo)
     status, data, _ = run_json(tasks_repo, capsys, tip, task="DEMO-0002")
-    assert (status, data["refusal"]["reason"]) == (1, "NO_BRANCH_AT_REVIEWED")
+    assert (status, data["refusal"]["reason"]) == (1, "NO_BRANCH_AT_REVIEWED" if elsewhere else "NO_BRANCH")
     expected = "which is not at the reviewed SHA" if elsewhere else "which is no local branch"
     assert expected in data["refusal"]["detail"]
-    assert f"point two at {tip} or correct the record's branch" in data["refusal"]["detail"]
+    if elsewhere:
+        assert f"point two at {tip} or correct the record's branch" in data["refusal"]["detail"]
+    else:
+        assert data["refusal"]["hint"] == integration_stop.NEXT["NO_BRANCH"]
     assert (main_tip(tasks_repo), lines(tasks_repo)) == (before, [])
 
 

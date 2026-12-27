@@ -284,7 +284,7 @@ def test_a_project_ahead_of_the_latest_release_is_left_alone(tmp_path: Path, tmp
     assert (project / ".atc/atc.lock").read_text(encoding="utf-8").endswith(f'revision = "{released}"\n')
 
 
-@pytest.mark.parametrize("case", ["no release", "off main", "unknown"])
+@pytest.mark.parametrize("case", ["no release", "off main", "unknown", "hex branch", "no main"])
 def test_an_unresolvable_target_stops_before_any_project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str], case: str) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
     named: list[str] = []
@@ -296,16 +296,21 @@ def test_an_unresolvable_target_stops_before_any_project(tmp_path: Path, tmp_pat
         run_git(root, "checkout", "-q", "-b", "topic")
         named = ["--revision", commit_root(root, "topic")]
         run_git(root, "checkout", "-q", "main")
-        expected = "REVISION_NOT_ON_MAIN"
+        expected = "NOT_ON_MAIN"
     elif case == "unknown":
         named = ["--revision", "0" * 40]
-        expected = "REVISION_NOT_ON_MAIN"
+        expected = "SHA_NOT_FOUND"
+    elif case == "hex branch":  # its commit is on main, so only the name is wrong
+        run_git(root, "branch", "deadbee", "main")
+        named = ["--revision", "deadbee"]
+        expected = "SHA_NOT_FOUND"
     else:
-        named = ["--revision", git_out(root, "rev-parse", RELEASE)]
-        expected = "REVISION_NOT_ON_MAIN"
-    assert sync_project.main(["demo", *named], root=root) == 1
+        run_git(root, "checkout", "-q", "--detach")
+        run_git(root, "branch", "-D", "main")
+        expected = "NO_MAIN"
+    assert sync_project.main(["demo", *named], root=root) == (2 if case == "no main" else 1)
     captured = capsys.readouterr()
-    assert f"STOP {expected}:" in captured.err and "===" not in captured.out
+    assert captured.err.startswith("ERROR NO_MAIN " if case == "no main" else f"STOP {expected}: ") and "===" not in captured.out
     assert not (project / ".atc").exists()
 
 
@@ -333,13 +338,12 @@ def test_json_names_the_target(tmp_path: Path, tmp_path_factory: pytest.TempPath
                                  "hint": sync_project.STOP_HINTS["NO_RELEASE_TAG"]}
 
 
-@pytest.mark.parametrize("argv", [["--revision", "not-a-sha"], ["--root", "--revision", "0" * 40],
+@pytest.mark.parametrize("argv", [["--root", "--revision", "0" * 40],
                                   ["--root", "demo"]])
-def test_revision_takes_a_full_sha_and_root_takes_neither_revision_nor_project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, argv: list[str]) -> None:
+def test_root_takes_neither_revision_nor_project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, argv: list[str]) -> None:
     root, _ = committed_workspace(tmp_path, tmp_path_factory)
-    target = [] if "--root" in argv else ["demo"]
     with pytest.raises(SystemExit) as exit_:
-        sync_project.main(["--check", *target, *argv], root=root)
+        sync_project.main(["--check", *argv], root=root)
     assert exit_.value.code == 2
 
 
@@ -358,10 +362,11 @@ def test_the_v0_4_0_release_tree_has_no_manifest_so_it_is_not_a_sync_target(tmp_
     assert refused.value.token == "NO_MANIFEST"
 
 
-@pytest.mark.parametrize("case", ["dirty", "branch", "busy", "behind"])
+@pytest.mark.parametrize("case", ["dirty", "branch", "busy", "behind", "diverged"])
 def test_project_precondition_stops_before_writing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str], case: str) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
-    expected = {"dirty": "CHECKOUT_DIRTY", "branch": "NOT_MAIN", "busy": "INTEGRATION_BUSY", "behind": "BEHIND_ORIGIN"}[case]
+    expected = {"dirty": "CHECKOUT_DIRTY", "branch": "CHECKOUT_NOT_ON_MAIN", "busy": "INTEGRATION_BUSY",
+                "behind": "MAIN_BEHIND_ORIGIN", "diverged": "MAIN_DIVERGED_FROM_ORIGIN"}[case]
     slot = None
     if case == "dirty":
         write(project / "notes.txt", "work in progress\n")
@@ -374,6 +379,8 @@ def test_project_precondition_stops_before_writing(tmp_path: Path, tmp_path_fact
         run_git(project, *COMMIT, "ahead", "--allow-empty")
         run_git(project, "update-ref", "refs/remotes/origin/main", "HEAD")
         run_git(project, "reset", "-q", "--hard", "HEAD~1")
+        if case == "diverged":
+            run_git(project, *COMMIT, "local", "--allow-empty")
     if case != "busy":  # the checkout's own stops come before the identity's
         without_identity(project)
     head = git_out(project, "rev-parse", "HEAD")
@@ -388,10 +395,35 @@ def test_project_precondition_stops_before_writing(tmp_path: Path, tmp_path_fact
     assert records(project) == []
 
 
+def test_a_project_git_cannot_compare_with_origin_stops_before_writing(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+
+    def unreadable(*_args: object) -> dict:
+        raise git_preflight.GitError("git rev-list: bad object")
+    monkeypatch.setattr(sync_project.gp, "origin_state", unreadable)
+    assert sync_project.main(["demo"], root=root) != 0
+    assert " GIT_FAILED: git rev-list: bad object" in capsys.readouterr().out
+    assert not (project / ".atc").exists() and records(project) == []
+
+
+def test_the_main_tip_of_a_checkout_without_main_is_no_main(tmp_path: Path,
+                                                            tmp_path_factory: pytest.TempPathFactory) -> None:
+    root, _ = committed_workspace(tmp_path, tmp_path_factory)
+    run_git(root, "branch", "-m", "main", "trunk")
+    with pytest.raises(sync_project.SyncStop) as stopped, sync_project.main_tip_tree(root):
+        pass
+    assert (stopped.value.token, stopped.value.code) == ("NO_MAIN", 2)
+
+
 @pytest.mark.parametrize("case", ["topic", "dirty", "adapter"])
 def test_atc_checkout_precondition_stops_every_project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str], case: str) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
-    expected = {"topic": "ROOT_NOT_MAIN", "dirty": "ROOT_DIRTY", "adapter": "ROOT_ADAPTER_DRIFT"}[case]
+    expected, hint = {
+        "topic": ("CHECKOUT_NOT_ON_MAIN", "sync commits render from the ATC checkout on main; switch it back to main"),
+        "dirty": ("CHECKOUT_DIRTY", "commit or discard the ATC checkout's tracked changes"),
+        "adapter": ("ROOT_ADAPTER_DRIFT", sync_project.STOP_HINTS["ROOT_ADAPTER_DRIFT"])}[case]
     if case == "topic":
         run_git(root, "checkout", "-q", "-b", "topic")
     elif case == "dirty":
@@ -400,10 +432,10 @@ def test_atc_checkout_precondition_stops_every_project(tmp_path: Path, tmp_path_
         (root / ".agents/skills/demo-skill/SKILL.md").unlink()
     assert sync_project.main([], root=root) == 1
     err = capsys.readouterr().err
-    assert err.startswith(f"STOP {expected}: ") and f"hint: {sync_project.STOP_HINTS[expected]}" in err
+    assert err.startswith(f"STOP {expected}: ") and f"hint: {hint}" in err
     assert sync_project.main(["--json"], root=root) == 1
     result = json.loads(capsys.readouterr().out)
-    assert (result["refusal"]["reason"], result["refusal"]["hint"]) == (expected, sync_project.STOP_HINTS[expected])
+    assert (result["refusal"]["reason"], result["refusal"]["hint"]) == (expected, hint)
     assert [event["project"] for event in result["checkouts"]] == (["root"] if case == "adapter" else [])
     assert result["target"]["tag"] == RELEASE and all("stops" not in event for event in result["checkouts"])
     assert not (project / ".atc/atc.lock").exists()
@@ -419,7 +451,7 @@ def test_add_names_the_stop_of_the_workspace_root(tmp_path: Path, tmp_path_facto
     write(root / "CLAUDE.md", "Read AGENTS.md first.\n")
     assert bootstrap.add(root, "demo", None, []) == 1
     err = capsys.readouterr().err
-    assert err.startswith("STOP ROOT_DIRTY: ") and "NOT_ADDED" not in err
+    assert err.startswith("STOP CHECKOUT_DIRTY: ") and "NOT_ADDED" not in err
     assert not (project / ".atc").exists()
 
 
@@ -552,7 +584,7 @@ def test_a_run_that_stops_after_a_project_changed_exits_3_and_names_it(
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     changed = ["a"] if alone == 2 else ["a", "c"]
-    token = "SYNC" if alone == 2 else "CHECKOUTS_STOPPED"
+    token = "RUNTIME" if alone == 2 else "CHECKOUTS_STOPPED"
     assert result["changed"] == changed
     assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("PARTIAL", token)
     assert result["refusal"]["detail"].endswith(f"; changed: {', '.join(changed)}")
@@ -589,7 +621,7 @@ def test_a_run_that_ends_midway_exits_3(tmp_path: Path, tmp_path_factory: pytest
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     stop = isinstance(failure, sync_project.SyncStop)
-    assert result["refusal"]["reason"] == ("NO_MANIFEST" if stop else "SYNC")
+    assert result["refusal"]["reason"] == ("NO_MANIFEST" if stop else "RUNTIME")
     assert result["changed"] == (["a"] if stop else ["a", "b"])
     assert stop or result["refusal"]["hint"] == "fix what the error names, then run atc sync again"
     assert result["target"]["tag"] == RELEASE and "stops" not in result["target"]

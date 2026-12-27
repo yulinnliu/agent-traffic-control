@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import sys
 from contextlib import contextmanager, nullcontext, suppress
@@ -658,10 +657,10 @@ def _name_paths(target: Target) -> None:
                                  if path.is_absolute()})
 
 
-def main(argv: list[str] | None = None, root: Path = hw.ROOT, cwd: str | None = None) -> int:
+def main(argv: list[str] | None = None, root: Path = hw.ROOT) -> int:
     args = build_parser().parse_args(argv)
     with _human_streams(args.json), gp.memo():
-        return _main(args, root, cwd)
+        return _main(args, root)
 
 
 def _print_backfill(result: dict) -> None:
@@ -697,20 +696,20 @@ def _print_recovered(code: int, result: dict, binding: Binding, payload: dict, p
     return code
 
 
-def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
+def _main(args: argparse.Namespace, root: Path) -> int:
     payload = {"command": "integrate", "check": args.check}
     try:
         locations.enter()
         steps = None if args.check else cli_conventions.Steps("")
         request = target_args(args.task, args.sha, root, check=args.check)
-        project, repo = resolve_repo(request, root, cwd or os.getcwd())
+        project, repo = resolve_repo(request, root)
         settled = settle(repo, "main", request.task, request.reviewed, check=args.check)
         if not args.check:
             payload.update(settled.notes)
             _print_settled(settled.notes, args.json)
         if settled.own is not None:
             return _print_recovered(*settled.own, payload, project, args)
-        target = resolve(request, root, cwd or os.getcwd(), steps)
+        target = resolve(request, root, steps)
         _name_paths(target)
         for warning in target.warnings:
             print(f"WARNING {warning}", file=sys.stderr)
@@ -724,7 +723,7 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
         _print_refusal(refusal, payload, args.json)
         return refusal.code
     except (GitError, RuntimeError) as exc:
-        _print_refusal(Refused("GIT" if isinstance(exc, GitError) else "RUNTIME", str(exc)), payload, args.json)
+        _print_refusal(Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), payload, args.json)
         return ERROR
     log = result.pop(LOG_KEY, None)
     result["project"] = target.project
@@ -804,7 +803,7 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
     return 0
 
 
-def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT, cwd: str | None = None,
+def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT,
                   as_json: bool = False) -> int:
     """`atc test ID --candidate [--sha SHA]`: the candidate `atc integrate ID` would build, verified without the
     Integration Slot, a ref update or authority; the SHA defaults to the branch tip the record names."""
@@ -813,7 +812,7 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT, cwd: str | N
             locations.enter()
             steps = cli_conventions.Steps("")
             target = resolve(target_args(task, sha or branch_tip(task, root), root, check=True, verify_only=True),
-                             root, cwd or os.getcwd(), steps)
+                             root, steps)
             _name_paths(target)
             for warning in target.warnings:
                 print(f"WARNING {warning}", file=sys.stderr)
@@ -824,7 +823,7 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT, cwd: str | N
             _print_refusal(refusal, {"command": "test"}, as_json)
             return refusal.code
         except (GitError, RuntimeError) as exc:
-            _print_refusal(Refused("GIT" if isinstance(exc, GitError) else "RUNTIME", str(exc)), {"command": "test"},
+            _print_refusal(Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), {"command": "test"},
                            as_json)
             return ERROR
 

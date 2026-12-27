@@ -133,7 +133,7 @@ def test_check_exits_1_when_an_item_would_be_refused(done, capsys: pytest.Captur
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     assert code == 1 and (payload["verdict"], payload["check"]) == ("REFUSED", True)
     outcome, why = outcomes(payload)[str(topic)]
-    assert outcome == "REFUSED" and why.startswith("UNMERGED: ")
+    assert outcome == "REFUSED" and why.startswith("NOT_MERGED: ")
     assert payload["counts"]["refused"] == 1 and topic.is_dir()
 
 
@@ -403,7 +403,7 @@ def test_a_squash_that_fails_a_check_stays_unmerged(ws: Workspace, atc_tmp: Path
     topic, _tip, environ = squashed(ws, tmp_path, atc_tmp, **shape)
     code, payload, err = close(ws, environ, capsys, ws.root)
     outcome, why = outcomes(payload)[str(topic)]
-    assert (outcome, why.split(":")[0]) == ("REFUSED", "UNMERGED"), (payload, err)
+    assert (outcome, why.split(":")[0]) == ("REFUSED", "NOT_MERGED"), (payload, err)
     assert topic.is_dir() and run_git(ws.repo, "tag", "--list", f"archive/{TASK}") == ""
 
 
@@ -445,7 +445,7 @@ def test_a_squash_with_a_merge_commit_stays_unmerged(ws: Workspace, atc_tmp: Pat
     topic, _tip, environ = squashed(ws, tmp_path, atc_tmp, second_parent=True)
     code, payload, err = close(ws, environ, capsys, ws.root)
     outcome, why = outcomes(payload)[str(topic)]
-    assert (outcome, why.split(":")[0]) == ("REFUSED", "UNMERGED"), (payload, err)
+    assert (outcome, why.split(":")[0]) == ("REFUSED", "NOT_MERGED"), (payload, err)
     assert topic.is_dir() and run_git(ws.repo, "tag", "--list", f"archive/{TASK}") == ""
 
 
@@ -454,7 +454,7 @@ def test_a_squash_whose_branch_moved_past_the_source_tip_stays_unmerged(
     topic, _tip, environ = squashed(ws, tmp_path, atc_tmp)
     commit(topic, {"c.txt": "c\n"})
     code, payload, err = close(ws, environ, capsys, ws.root)
-    assert outcomes(payload)[str(topic)][1].startswith("UNMERGED"), (payload, err)
+    assert outcomes(payload)[str(topic)][1].startswith("NOT_MERGED"), (payload, err)
     assert topic.is_dir()
 
 
@@ -488,7 +488,7 @@ def test_the_empty_directory_git_left_is_removed_with_its_merged_branch(done, br
 @pytest.mark.parametrize("shape, code_and_detail", [
     ("not-empty", "PATH_UNSAFE: unregistered"),
     ("file", "PATH_UNSAFE: the leftover is not a plain directory"),
-    ("unmerged", "UNMERGED: branch claude+widget is not merged into main"),
+    ("unmerged", "NOT_MERGED: branch claude+widget is not merged into main"),
 ])
 def test_a_leftover_that_fails_a_condition_is_refused_and_kept(done, shape: str, code_and_detail: str,
                                                                capsys: pytest.CaptureFixture[str]) -> None:

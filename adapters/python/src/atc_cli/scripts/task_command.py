@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
     cwd = cwd or os.getcwd()
     try:
         if args.command != "create" and args.task is not None and args.project is not None:
-            task_records.project_of_task(task_records.workspace(root, environ), args.task, args.project)
+            task_records.project_of_task(hw.workspace(root), args.task, args.project)
         if args.command == "create":
             fields = task_records.read_task_file(args.file) if args.file is not None else {}
             if args.title is not None and "title" in fields:
@@ -158,9 +158,9 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
                                    verbose=args.verbose, as_json=args.json)
         if args.command == "report":
             stated = task_report.Stated(args.done, args.deviation, args.open, args.guard, args.next)
-            return task_report.report(root, environ, cwd, args.task, stated, as_json=args.json)
+            return task_report.report(root, environ, args.task, stated, as_json=args.json)
         if args.command == "cost":
-            ws = task_records.workspace(root, environ)
+            ws = hw.workspace(root)
             project = (task_records.project_of(ws, cwd, args.project) if args.task is None
                        else task_records.project_of_task(ws, args.task))
             return task_costs.show(project.name, args.task, args.since, args.json, environ)
@@ -172,7 +172,7 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
 
 
 def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd: str) -> int:
-    ws = task_records.workspace(root, environ)
+    ws = hw.workspace(root)
     if args.task is not None:
         projects = [task_records.project_of_task(ws, args.task)]
     elif args.all:
@@ -183,6 +183,8 @@ def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd
     rows = [row for p in projects for row in task_records.tasks(p.name, Path(p.repo))]
     if args.task is not None:
         rows = [row for row in rows if row["task_id"] == args.task]
+        if not rows:
+            raise task_records.unknown_task(projects[0].repo, args.task)
     if args.status:
         rows = [row for row in rows if row["status"] == args.status]
     findings: list[str] = []

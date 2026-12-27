@@ -142,7 +142,7 @@ def worktree_of(root: Path, environ: dict[str, str], task_id: str) -> Path:
     import managed_worktree as hw
     import workspace_files
     import task_records
-    ws = task_records.workspace(root, environ)
+    ws = hw.workspace(root)
     project = task_records.project_of_task(ws, task_id)
     if project.name == workspace_files.ROOT_TOPICS_NAME:
         raise Refusal("ROOT_POLICY", f"{task_id} is a task of the workspace root, whose policy has no enforcement "

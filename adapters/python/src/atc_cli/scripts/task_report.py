@@ -67,11 +67,11 @@ def test_lines(task: str, sha: str, records: list[dict]) -> list[str]:
     return lines or [f"Tests: MISSING, no run recorded at {sha}"]
 
 
-def run_check(task: str, sha: str, root: Path, cwd: str) -> tuple[str, str | None, list[str]]:
+def run_check(task: str, sha: str, root: Path) -> tuple[str, str | None, list[str]]:
     """The verdict line of `atc integrate ID --sha SHA --check`, the hint of one that stops, and its warnings."""
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = git_integrate.main([task, "--sha", sha, "--check"], root=root, cwd=cwd)
+        code = git_integrate.main([task, "--sha", sha, "--check"], root=root)
     said = err.getvalue().splitlines()
     warnings = [line for line in said if line.startswith("WARNING ")]
     if code == cli_conventions.OK:
@@ -95,15 +95,15 @@ def target_path(directory: Path, task: str, sha: str, stated: Stated) -> tuple[P
     return path, path != first
 
 
-def report(root: Path, environ: dict[str, str], cwd: str, task: str, stated: Stated, *, as_json: bool = False) -> int:
-    ws = task_records.workspace(root, environ)
+def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as_json: bool = False) -> int:
+    ws = hw.workspace(root)
     project = task_records.project_of_task(ws, task)
     repo = Path(project.repo)
     branch, record = task_records.task_record(repo, task)
     tip = task_records.git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}", check=False)
     sha = tip.stdout.strip()
     if branch is None or tip.returncode or not sha:
-        raise Refusal("NOT_FOUND", f"{task} has no local branch {branch}", f"atc task list {task} shows its status")
+        raise Refusal("NO_BRANCH", f"{task} has no local branch {branch}", f"atc task list {task} shows its status")
     held = hw.find(hw.context(root, environ, project.name), branch)
     if held and task_records.git(Path(held["worktree"]), "status", "--porcelain").stdout.strip():
         raise Refusal("WORKTREE_DIRTY", held["worktree"],
@@ -118,7 +118,7 @@ def report(root: Path, environ: dict[str, str], cwd: str, task: str, stated: Sta
         base = task_records.git(repo, "merge-base", task_records.MAIN, sha).stdout.strip()
         commits = task_records.git(repo, "rev-list", "--count", f"{base}..{sha}").stdout.strip()
         files = len(task_records.git(repo, "diff", "--name-only", "-z", base, sha).stdout.split("\0")) - 1
-        check, hint, warnings = run_check(task, sha, root, cwd)
+        check, hint, warnings = run_check(task, sha, root)
         options = stated.lines(addition=False)
         authority = [name for name, given in (record.get("authority") or {}).items() if given is True]
         lines += [f"Branch: {branch}", f"Range: {base}..{sha}, {commits} commits, {files} files", options[0],

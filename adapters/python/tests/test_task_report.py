@@ -47,7 +47,7 @@ def test_a_report_carries_range_tests_and_check(topic: Topic, monkeypatch: pytes
                                                 capsys: pytest.CaptureFixture[str]) -> None:
     asked = []
 
-    def check(argv: list[str], root: Path, cwd: str) -> int:
+    def check(argv: list[str], root: Path) -> int:
         asked.append(argv)
         print("CHECK FF FAST_FORWARD: demo")
         return 0
@@ -74,14 +74,14 @@ def test_a_report_carries_range_tests_and_check(topic: Topic, monkeypatch: pytes
 
 def test_a_report_without_runs_or_a_verdict_says_missing(topic: Topic, monkeypatch: pytest.MonkeyPatch,
                                                          capsys: pytest.CaptureFixture[str]) -> None:
-    monkeypatch.setattr(git_integrate, "main", lambda argv, root, cwd: print(
-        "ERROR GIT no such ref\nhint: repair it", file=git_integrate.sys.stderr) or 2)
+    monkeypatch.setattr(git_integrate, "main", lambda argv, root: print(
+        "ERROR GIT_FAILED no such ref\nhint: repair it", file=git_integrate.sys.stderr) or 2)
     assert topic.write("--json") == 0
     payload = json.loads(capsys.readouterr().out)
     json_fields.held("task report", payload)
-    assert (payload["check_line"], payload["hint"]) == ("MISSING, GIT no such ref", "repair it")
+    assert (payload["check_line"], payload["hint"]) == ("MISSING, GIT_FAILED no such ref", "repair it")
     lines = topic.text().splitlines()
-    assert f"Tests: MISSING, no run recorded at {topic.tip}" in lines and "Check: MISSING, GIT no such ref" in lines
+    assert f"Tests: MISSING, no run recorded at {topic.tip}" in lines and "Check: MISSING, GIT_FAILED no such ref" in lines
     assert "Scope completed: not stated" in lines and not any(line.startswith("Guards") for line in lines)
 
 
@@ -89,7 +89,7 @@ def test_a_report_without_runs_or_a_verdict_says_missing(topic: Topic, monkeypat
 def test_a_report_carries_the_warnings_of_the_check(topic: Topic, code: int, verdict: str,
                                                     monkeypatch: pytest.MonkeyPatch,
                                                     capsys: pytest.CaptureFixture[str]) -> None:
-    def check(argv: list[str], root: Path, cwd: str) -> int:
+    def check(argv: list[str], root: Path) -> int:
         print("WARNING DIFF_CHECK a.txt:1: trailing whitespace.", file=git_integrate.sys.stderr)
         print(verdict, file=git_integrate.sys.stderr if code else git_integrate.sys.stdout)
         return code
@@ -106,7 +106,7 @@ def test_a_report_carries_the_warnings_of_the_check(topic: Topic, code: int, ver
 
 def test_the_check_is_the_one_atc_integrate_makes(topic: Topic, capsys: pytest.CaptureFixture[str]) -> None:
     """Without a double: the project declares no verifier, so the check stops, and the report holds that verdict."""
-    code = git_integrate.main([TASK, "--sha", topic.tip, "--check"], root=topic.ws.root, cwd=str(topic.ws.repo))
+    code = git_integrate.main([TASK, "--sha", topic.tip, "--check"], root=topic.ws.root)
     said = capsys.readouterr()
     expected = [line for line in (said.out + said.err).splitlines() if line.startswith(("CHECK ", "STOP "))][-1]
     assert topic.write() == 0 and code in (0, 1)

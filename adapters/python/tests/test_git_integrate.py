@@ -161,7 +161,7 @@ def refusal(err: str) -> tuple[str, str]:
 def integrate(repo: Path, branch: str, reviewed: str, *extra: str) -> int:
     """`atc integrate ID --sha reviewed` in the workspace beside ``repo``; ``ID`` is the record ``topic`` made
     for ``branch``."""
-    return gi.main([task_id(branch), "--sha", reviewed, *extra], root=repo.parent, cwd=str(repo.parent))
+    return gi.main([task_id(branch), "--sha", reviewed, *extra], root=repo.parent)
 
 
 def test_fast_forward_advances_main_to_reviewed(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -258,7 +258,7 @@ def stop_overlap(repo: Path) -> str:
 
 
 @pytest.mark.parametrize(("reason", "setup"), [
-    ("REVIEWED_SHA_UNKNOWN", stop_unknown),
+    ("SHA_NOT_FOUND", stop_unknown),
    ("UNREVIEWED_COMMITS", stop_unreviewed),
     ("ALREADY_MERGED", stop_already_merged),
     ("CHECKOUT_NOT_ON_MAIN", stop_not_on_main),
@@ -283,9 +283,9 @@ def test_preflight_stop_leaves_main_unchanged(repo: Path, capsys: pytest.Capture
 def test_a_reviewed_prefix_under_twelve_characters_stops(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     before = main_tip(repo)
-    assert integrate(repo, "topic", tip[:11]) == 1
+    assert integrate(repo, "topic", tip[:11]) == 2
     first, after = refusal(capsys.readouterr().err)
-    assert first.startswith("STOP REVIEWED_SHA_INVALID: --sha must be the full SHA or a unique prefix of 12 or more")
+    assert first == f"ERROR SHA_INVALID --sha {tip[:11]} is not 12 to 40 hex characters"
     assert after == "hint: run again with --sha and the full SHA the formal review named"
     assert main_tip(repo) == before
 
@@ -305,7 +305,7 @@ def test_an_unknown_prefix_stops(repo: Path, capsys: pytest.CaptureFixture[str])
     topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", "0" * 12) == 1
     assert refusal(capsys.readouterr().err)[0] == (
-        "STOP REVIEWED_SHA_UNKNOWN: the reviewed SHA does not resolve to a commit in this repository: 000000000000")
+        "STOP SHA_NOT_FOUND: the reviewed SHA does not resolve to a commit in this repository: 000000000000")
 
 
 def colliding_commits(repo: Path, length: int) -> tuple[str, str]:
@@ -371,8 +371,9 @@ def test_subdirectory_is_refused(repo: Path, capsys: pytest.CaptureFixture[str])
     tip = topic(repo, {"a.txt": "a2\n"})
     (repo / "sub").mkdir()
     register(repo / "sub", workspace=repo.parent)
-    assert integrate(repo, "topic", tip) == 2
-    assert "top of the checkout" in capsys.readouterr().err
+    assert integrate(repo, "topic", tip) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("STOP NOT_A_REPOSITORY: ") and "top of the checkout" in err
 
 
 def test_main_moved_after_preflight_stops(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1278,9 +1279,9 @@ def task_at(repo: Path, reviewed: str) -> str:
     return Path(names[0]).stem if names else "ATC-0001"  # no record: `integrate` stops TASK_NOT_FOUND
 
 
-def run(repo: Path, reviewed: str, *extra: str, root: Path | None = None, cwd: Path | None = None) -> int:
-    """`atc integrate ID --sha reviewed` from ``cwd``, in the workspace beside ``repo``; ID is the reviewed tree's record."""
-    return gi.main([task_at(repo, reviewed), "--sha", reviewed, *extra], root=root or repo.parent, cwd=str(cwd or repo))
+def run(repo: Path, reviewed: str, *extra: str, root: Path | None = None) -> int:
+    """`atc integrate ID --sha reviewed` in the workspace beside ``repo``; ID is the reviewed tree's record."""
+    return gi.main([task_at(repo, reviewed), "--sha", reviewed, *extra], root=root or repo.parent)
 
 
 def stderr_lines(capsys: pytest.CaptureFixture[str]) -> list[str]:
@@ -1358,7 +1359,7 @@ def test_no_branch_at_the_reviewed_sha_stops(repo: Path, capsys: pytest.CaptureF
     run_git(repo, "branch", "-D", "topic")
     assert run(repo, tip) == 1
     first, after = refusal(capsys.readouterr().err)
-    assert first.startswith("STOP NO_BRANCH_AT_REVIEWED: ") and "names branch topic, which is no local branch" in first
+    assert first.startswith("STOP NO_BRANCH: ") and "names branch topic, which is no local branch" in first
     assert after.startswith("hint: ")
 
 
@@ -1596,6 +1597,16 @@ def test_removed_and_missing_arguments_are_usage_errors(repo: Path, capsys: pyte
 
 
 @pytest.mark.integration
+def test_a_project_without_main_is_no_main(repo: Path) -> None:
+    tip = topic(repo, {"a.txt": "a2\n"})
+    [name] = integration_target.hw.workspace(repo.parent).projects
+    run_git(repo, "branch", "-m", "main", "trunk")
+    with pytest.raises(integration_stop.Refused) as refused:
+        integration_target.resolve(SimpleNamespace(project=name, task=None, reviewed=tip, rebased=None), repo.parent)
+    assert (refused.value.token, refused.value.code) == ("NO_MAIN", 2)
+
+
+@pytest.mark.integration
 def test_check_resolves_and_preflights_without_a_candidate(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     before = main_tip(repo)
@@ -1724,14 +1735,14 @@ def test_a_relative_working_directory_keeps_every_dot_in_the_output(
     declare_verifier(repo, verify_command(), timeout="1234")
     tip = topic(repo, {"a.txt": "a2\n"})
     monkeypatch.chdir(repo)
-    assert run(repo, tip, cwd=Path(".")) == 0
+    assert run(repo, tip) == 0
     log = capsys.readouterr().out.strip().rsplit(" log ", 1)[1]
     assert log.endswith(".log") and Path(log).is_file()
 
 
 def verify(repo: Path, branch: str, reviewed: str) -> int:
     """`atc test ID --candidate --sha reviewed`: the candidate `atc integrate ID` would build, verified."""
-    return gi.run_candidate(task_id(branch), reviewed, root=repo.parent, cwd=str(repo.parent))
+    return gi.run_candidate(task_id(branch), reviewed, root=repo.parent)
 
 
 @pytest.mark.integration
@@ -1864,7 +1875,7 @@ def unreviewed(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
 
 def integrate_task(repo: Path, *extra: str) -> int:
     """`atc integrate ID` for the branch ``topic``, without `--sha`."""
-    return gi.main([task_id("topic"), *extra], root=repo.parent, cwd=str(repo.parent))
+    return gi.main([task_id("topic"), *extra], root=repo.parent)
 
 
 @pytest.mark.integration
@@ -1917,7 +1928,7 @@ def test_a_pass_review_decides_the_sha_of_a_check(repo: Path, unreviewed: Path,
     assert after == (f"hint: review the delta, or re-review; atc integrate ATC-0001 --sha {tip[:12]} --check checks "
                      "the tip before that")
     capsys.readouterr()
-    assert gi.main([task_id("topic"), "--sha", tip[:12], "--check"], root=repo.parent, cwd=str(repo.parent)) == 0
+    assert gi.main([task_id("topic"), "--sha", tip[:12], "--check"], root=repo.parent) == 0
 
 
 # Ledger backfill (governance GIT_WORKFLOW.md § Integrate)

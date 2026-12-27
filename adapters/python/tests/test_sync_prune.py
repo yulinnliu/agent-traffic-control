@@ -152,7 +152,7 @@ def test_skill_harnesses_is_top_level_so_project_entries_keep_their_three_keys(t
     root, _ = make_workspace(tmp_path, tmp_path_factory)
     path = root / "workspace.yaml"
     path.write_text(path.read_text(encoding="utf-8") + "skill_harnesses:\n  demo: [claude]\n", encoding="utf-8")
-    assert sync_project.load_projects(root)["demo"].keys() == {"repo", "worktrees", "state"}
+    assert validator.load_and_check_workspace_yaml(path)[1]["demo"].keys() == {"repo", "worktrees", "state"}
     assert validator.load_skill_harnesses(path) == {"demo": (".claude",)}
 
 

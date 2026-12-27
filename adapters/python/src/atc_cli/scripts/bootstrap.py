@@ -23,7 +23,6 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-import yaml
 
 import cli_conventions
 import validate_workspace
@@ -136,10 +135,7 @@ def _printed(as_json: bool, body: Callable[[], dict]) -> int:
 def registration(root: Path, name: str) -> tuple[dict, str | None]:
     """The map entry of ``name`` and the map's text with it added, or None when it is registered already."""
     path = root / "workspace.yaml"
-    if not path.is_file():
-        raise _stop("WORKSPACE_MISSING", f"{path} is missing", "atc init")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    projects = data.get("projects") or {}
+    projects = workspace_files.read_map(path).get("projects", {})
     entry = {"repo": f"projects/{name}", "worktrees": f"worktrees/{name}", "state": f"state/{name}-data"}
     if name in projects:
         return projects[name], None
@@ -158,16 +154,17 @@ def hook_refusal(root: Path, text: str) -> Refusal | None:
     """The failure of the PreToolUse table composed from the map ``text`` before it is written, if any
     (docs/ENFORCEMENT.md § PreToolUse hook, Table)."""
     import generate_enforcement as ge
+    import hook_report
     home = ge.default_home()
     result = ge.compose_result(root / "workspace.yaml", home, ge.default_atc_home(home),
                                map_bytes=text.encode("utf-8"))
     if "failure" not in result:
         return None
     failure = result["failure"]
-    return Refusal(failure["token"], "with this project the hook table does not compose: "
-                                                     f"{failure['detail']}",
-                                   "fix the project's policies on its main, then run atc add again; "
-                                   "workspace.yaml is unchanged")
+    return hook_report.table_refusal(failure["token"], "with this project the hook table does not compose: "
+                                                       f"{failure['detail']}",
+                                     "fix the project's policies on its main, then run atc add again; "
+                                     "workspace.yaml is unchanged")
 
 
 def register(root: Path, name: str) -> dict:
@@ -201,7 +198,7 @@ def _add(root: Path, name: str, url: str | None, skills: list[str], verbose: boo
     except Refusal as stopped:
         refusal = stopped
     except OSError as exc:
-        refusal = _error("SYNC", f"{name}: {exc}", "fix what the error names, then run the same atc add again")
+        refusal = _error("RUNTIME", f"{name}: {exc}", "fix what the error names, then run the same atc add again")
     raise cli_conventions.after_change(refusal, [*cloned, *sync_project.CHANGED])
 
 
@@ -214,7 +211,8 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
     if url and not URL.match(url):
         raise _error("URL_INVALID", f"--url {url} is not a URL",
                       f"place an existing checkout at projects/{name} and run it without --url")
-    # The content repository first: a workspace that cannot sync gets no clone and no registration.
+    # The map and the content repository first: a workspace that cannot sync gets no clone and no registration.
+    workspace_files.read_map(root / "workspace.yaml")
     sync_project.content_repository(root)
     project = root / "projects" / name
     if url:
@@ -226,7 +224,7 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
         elif not (project / ".git").exists() or _origin(project) != url:
             raise _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
     if not (project / ".git").exists():
-        raise _stop("PROJECT_NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
+        raise _stop("NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
                      "clone it there, or pass --url")
     _, text = registration(root, name)
     if text is not None:
@@ -237,7 +235,7 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
         with sync_project.exported_target(root, None) as target:
             return _add_from(root, name, project, skills, target, text, verbose)
     except ValueError as exc:
-        raise _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
+        raise _error("RUNTIME", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
                       "and the canonical skills valid; workspace.yaml is unchanged; then run the same atc add again")
 
 
@@ -307,13 +305,10 @@ def remove(root: Path, name: str, check: bool, answer=input, as_json: bool = Fal
 
 def _remove(root: Path, name: str, check: bool, answer) -> dict:
     path = root / "workspace.yaml"
-    if not path.is_file():
-        raise _stop("WORKSPACE_MISSING", f"{path} is missing", "atc init")
-    projects = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("projects") or {}
+    projects = workspace_files.read_map(path).get("projects", {})
     if name not in projects:
-        raise _error("PROJECT_UNKNOWN", f"{name} is not registered in workspace.yaml",
-                      f"registered: {', '.join(sorted(projects)) or 'none'}")
-    entry = projects[name]
+        raise workspace_files.unknown_project(name, sorted(projects))
+    entry = projects[name] if isinstance(projects[name], dict) else {}
     worktrees = root / entry.get("worktrees", f"worktrees/{name}")
     held = sorted(child.name for child in worktrees.iterdir()) if worktrees.is_dir() else []
     if held:

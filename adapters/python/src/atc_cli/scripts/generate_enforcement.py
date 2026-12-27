@@ -181,14 +181,14 @@ def _parse_map(data: bytes, workspace: Path) -> tuple[Path, dict]:
     try:
         doc = policies.strict_load(data.decode("utf-8-sig")) or {}
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise hook_state.Failure("WORKSPACE_INVALID", f"{workspace}: {exc}; the Owner fixes it.") from None
+        raise hook_state.Failure("MAP_INVALID", f"{workspace}: {exc}; the Owner fixes it.") from None
     base = doc.get("workspace_root") if isinstance(doc, dict) else None
     if not isinstance(base, str) or not _absolute(base.replace("\\", "/")):
-        raise hook_state.Failure("WORKSPACE_INVALID", f"{workspace}: workspace_root must be an absolute path; "
+        raise hook_state.Failure("MAP_INVALID", f"{workspace}: workspace_root must be an absolute path; "
                                                       "the Owner fixes it.")
     for root in doc.get("agent_write_roots") or []:
         if not isinstance(root, str) or not root.strip():
-            raise hook_state.Failure("WORKSPACE_INVALID", f"{workspace}: agent_write_roots holds a non-string or "
+            raise hook_state.Failure("MAP_INVALID", f"{workspace}: agent_write_roots holds a non-string or "
                                                           "empty entry; the Owner fixes it.")
     return Path(base), doc
 
@@ -296,7 +296,7 @@ def compose_result(workspace: Path, home: Path, atc_home: Path, map_bytes: bytes
             try:
                 data = workspace.read_bytes()
             except OSError as exc:
-                raise hook_state.Failure("WORKSPACE_MISSING", f"{workspace} cannot be read "
+                raise hook_state.Failure("MAP_INVALID", f"{workspace} cannot be read "
                                          f"({exc.strerror or exc}); the Owner restores it.") from None
         map_hash = hashlib.sha256(data).hexdigest()
         result.update(key=hook_state.make_key(workspace, map_hash, None, None, home), sources=None, env_names=None)

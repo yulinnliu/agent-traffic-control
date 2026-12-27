@@ -12,7 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 
-import yaml
+import workspace_files
 
 GOVERNANCE_CHECKOUT = "governance_checkout"
 CONTENT = "content"
@@ -36,12 +36,8 @@ def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
 
 
 def workspace_doc(root: Path) -> dict:
-    """``workspace.yaml`` of the workspace directory ``root`` as a mapping; empty when absent or unreadable."""
-    try:
-        doc = yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8")) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-    return doc if isinstance(doc, dict) else {}
+    """``workspace.yaml`` of the workspace directory ``root`` as a mapping; empty when it cannot be used."""
+    return workspace_files.map_or_empty(root / "workspace.yaml")
 
 
 def governance_checkout(root: Path) -> Path | None:

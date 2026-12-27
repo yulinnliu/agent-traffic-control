@@ -85,7 +85,7 @@ class Task:
     """A task's repository, branch, base and worktree."""
 
     def __init__(self, root: Path, environ: dict[str, str], task_id: str) -> None:
-        ws = task_records.workspace(root, environ)
+        ws = hw.workspace(root)
         self.project = task_records.project_of_task(ws, task_id)
         self.id = task_id
         self.repo = Path(self.project.repo)
@@ -299,6 +299,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         if args.timings:
             if args.task or rest or args.sha or args.all:
                 parser.error("--timings takes no ID, tests, --sha or --all")
+            if args.project:
+                hw.project(hw.workspace(root), args.project)
             return timings(environ, args)
         if args.project or args.since:
             parser.error("--project and --since go with --timings")

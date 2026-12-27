@@ -684,6 +684,7 @@ The first stderr line of a refusal takes one of these forms:
 | A reviewed SHA that is invalid, ambiguous or names no commit | Run again with `--sha` and the full SHA the formal review named |
 | Topic already merged into `main` | Nothing to integrate; continue with `Cleanup trigger` |
 | Several local branches at the reviewed SHA | Delete or move the other local branches at the reviewed SHA, or integrate with the task's record ID |
+| The record's branch does not exist here | Restore the record's branch at the reviewed SHA, or correct the record's branch and re-review |
 | No local branch at the reviewed SHA, and none containing it | Restore the reviewed topic branch at the reviewed SHA, or run again with the full SHA the formal review named |
 | Integration checkout not on `main` | Check out `main` in the integration checkout, then run again |
 | Integration checkout has uncommitted changes | Have the owner of the listed paths commit or remove them, then run again |

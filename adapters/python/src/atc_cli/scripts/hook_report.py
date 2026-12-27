@@ -12,6 +12,7 @@ from pathlib import Path
 import cli_conventions
 import generate_enforcement as ge
 import hook_state
+import workspace_files
 from pretooluse_hook import MAINTAIN, returns
 
 INSTALL_HINT = "the Owner runs atc guard --install from their own terminal"
@@ -61,6 +62,13 @@ def compose(workspace: Path, home: Path, atc_home: Path) -> dict:
         return {"failure": failure.as_dict()}
 
 
+def table_refusal(token: str, detail: str, hint: str) -> cli_conventions.Refusal:
+    """The refusal for a table that does not compose; for `workspace.yaml` itself, the one every command gives."""
+    if token == "MAP_INVALID":
+        return workspace_files.map_invalid(detail)
+    return cli_conventions.Refusal(token, detail, hint)
+
+
 def _table_of(path: Path) -> dict | None:
     """The table held by a baseline or a cache record; None when it holds none."""
     try:
@@ -106,8 +114,8 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
     if found["baseline"]["status"] != "READY":
         return cli_conventions.Refusal(found["baseline"]["status"], found["baseline"]["detail"], RESET_HINT)
     if not found["table"]["composes"]:
-        return cli_conventions.Refusal(found["table"]["reason"], found["table"]["detail"],
-                                       "fix the input it names; every session is blocked until then")
+        return table_refusal(found["table"]["reason"], found["table"]["detail"],
+                             "fix the input it names; every session is blocked until then")
     return None
 
 

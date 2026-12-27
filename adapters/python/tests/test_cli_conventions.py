@@ -294,7 +294,7 @@ def test_a_task_command_the_testkit_refuses_prints_its_refusal(tmp_path: Path, m
 
     def refuse(*_args, **_kwargs):
         raise task_command.locations.Refusal("TMP_UNSUITABLE", "too long")
-    monkeypatch.setattr(task_command.task_records, "workspace", refuse)
+    monkeypatch.setattr(task_command.hw, "workspace", refuse)
     assert call(["--root", str(tmp_path), "task", *argv]) == 9
     err = f"STOP TMP_UNSUITABLE: too long\nhint: {UNNAMED_HINT}\n"
     assert capsys.readouterr() == ("", err)
@@ -331,7 +331,7 @@ def test_sync_names_an_unknown_project(tmp_path: Path, capsys: pytest.CaptureFix
     (tmp_path / "workspace.yaml").write_text(f"version: 1\nworkspace_root: {tmp_path.as_posix()}\nprojects: {{}}\n",
                                              encoding="utf-8")
     assert sync_project.main(["absent"], root=tmp_path) == 2
-    assert capsys.readouterr().err.startswith("ERROR PROJECT_UNKNOWN ")
+    assert capsys.readouterr().err.startswith("ERROR UNKNOWN_PROJECT ")
 
 
 @pytest.mark.parametrize("argv", [["task", "cleanup"], ["worktree", "audit"], ["onboard", "demo"], ["classify"]],
@@ -515,3 +515,74 @@ def test_a_malformed_task_id_shows_the_form(given: str, example: str) -> None:
         task_records.require_id(given)
     assert (stopped.value.token, stopped.value.code) == ("TASK_INVALID", 2)
     assert stopped.value.hint == f"task IDs are upper case, a prefix and a number: {example}"
+
+
+# One condition, one token and one exit code (CLI.md § Tokens)
+
+@pytest.fixture
+def tasks_root(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A workspace whose project demo declares the prefix DEMO and holds the record DEMO-0001 on main."""
+    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    text = (project / "AGENTS.md").read_text(encoding="utf-8")
+    if "## Task records" not in text:
+        (project / "AGENTS.md").write_text(text + "\n## Task records\n\n- Task prefix: DEMO\n", encoding="utf-8")
+    (project / ".atc" / "tasks").mkdir(parents=True)
+    (project / ".atc" / "tasks" / f"{TASK}.yaml").write_text(
+        f"task_id: {TASK}\ntitle: a task\nrepository: demo\nbranch: claude+{TASK}\ntests: strict\n", encoding="utf-8")
+    run_git(project, "add", "-A")
+    run_git(project, "commit", "-q", "-m", "a record")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(project)
+    return root
+
+
+SHA = "0" * 40
+CONDITIONS = {
+    # condition: (token, exit code, the commands)
+    "map": ("MAP_INVALID", 2, [
+        ["task", "create", "t"], ["task", "update", TASK, "--decision", "d"], ["task", "list"], ["task", "list", TASK],
+        ["task", "resume", TASK], ["task", "report", TASK], ["task", "close", TASK], ["task", "cost"], ["test", TASK],
+        ["test", TASK, "--candidate"], ["test", "--timings", "--project", "demo"], ["integrate", TASK, "--check"],
+        ["push"], ["checkout", "demo", SHA], ["sync"], ["policy", "render", TASK], ["scratch", "list"],
+        ["scratch", "clean", TASK], ["add", "other"], ["remove", "demo"], ["guard"]]),
+    "project": ("UNKNOWN_PROJECT", 2, [
+        ["task", "create", "t", "--project", "nope"], ["task", "list", "--project", "nope"],
+        ["task", "cost", "--project", "nope"], ["test", "--timings", "--project", "nope"], ["push", "nope"],
+        ["checkout", "nope", SHA], ["sync", "nope"], ["sync", "root"], ["remove", "nope"]]),
+    "task": ("UNKNOWN_TASK", 2, [
+        [*command, task] for task in ("DEMO-0009", "NOPE-0001") for command in (
+            ["task", "update", "--decision", "d"], ["task", "list"], ["task", "resume"], ["task", "report"],
+            ["task", "close"], ["test"], ["test", "--candidate"], ["integrate", "--check"], ["policy", "render"])]),
+    "sha form": ("SHA_INVALID", 2, [
+        ["integrate", TASK, "--check", "--sha", "HEAD"], ["integrate", TASK, "--check", "--sha", "0" * 11],
+        ["test", TASK, "--candidate", "--sha", "0" * 11], ["checkout", "demo", "main"], ["checkout", "demo", "0" * 6],
+        ["sync", "--revision", "HEAD"], ["sync", "--revision", "0" * 41]]),
+    "no commit": ("SHA_NOT_FOUND", 1, [
+        ["integrate", TASK, "--check", "--sha", SHA], ["test", TASK, "--candidate", "--sha", SHA],
+        ["checkout", "demo", SHA], ["checkout", "demo", SHA, "--no-git", "--task", TASK], ["sync", "--revision", SHA]]),
+    "no branch": ("NO_BRANCH", 1, [["integrate", TASK, "--check"], ["test", TASK, "--candidate"],
+                                   ["task", "report", TASK]]),
+    "no worktree": ("NO_WORKTREE", 1, [["task", "resume", TASK], ["test", TASK], ["policy", "render", TASK],
+                                       ["task", "update", TASK, "--decision", "d"]]),
+    "no main": ("NO_MAIN", 2, [["push", "demo"], ["task", "list"]]),
+}
+
+
+@pytest.mark.parametrize("condition", CONDITIONS)
+def test_one_condition_has_one_token_and_one_exit_code(condition: str, tasks_root: Path,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    token, code, commands = CONDITIONS[condition]
+    if condition == "map":
+        (tasks_root / "workspace.yaml").write_text("version: 1\nprojects: [\n", encoding="utf-8")
+    elif condition == "no main":
+        run_git(tasks_root / "projects" / "demo", "branch", "-m", "main", "trunk")
+    head = f"STOP {token}: " if code == 1 else f"ERROR {token} "
+    wrong = []
+    for command in commands:
+        found = call(["--root", str(tasks_root), *command])
+        printed = capsys.readouterr()  # `push` writes its line per repository to stdout
+        lines = [line.strip() for line in (printed.out + printed.err).splitlines()]
+        at = next((i for i, line in enumerate(lines) if line.startswith(("STOP ", "ERROR "))), None)
+        if found != code or at is None or not lines[at].startswith(head) or not lines[at + 1].startswith("hint: "):
+            wrong.append((" ".join(command), found, lines))
+    assert wrong == []

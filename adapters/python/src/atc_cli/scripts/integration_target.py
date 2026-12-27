@@ -21,17 +21,9 @@ from integration_stop import Refused, program_hint, stop
 
 # `--sha`: the full SHA or a unique prefix (governance `GIT_WORKFLOW.md` § Integrate).
 MIN_PREFIX = 12
-SHA_FORM = "the full SHA or a unique prefix of 12 or more hexadecimal characters"
+SHA_FORM = f"the full SHA or a unique prefix of {MIN_PREFIX} or more hexadecimal characters"
 OWNER_RUN_QUOTE = "Owner run: approve integration"  # the authority every run records (GIT_WORKFLOW.md § Owner-run commands)
 RECORD_CHECK = "record check"
-
-
-def sha_form(value: str, flag: str) -> str:
-    """``value`` lowered when it has the form of a full SHA or a prefix of at least `MIN_PREFIX`, else the stop."""
-    value = value.strip().lower()
-    if not (MIN_PREFIX <= len(value) <= 40 and all(ch in "0123456789abcdef" for ch in value)):
-        raise stop("REVIEWED_SHA_INVALID", f"{flag} must be {SHA_FORM}: {value}")
-    return value
 
 
 def distinguishing(ids: list[str], floor: int) -> list[str]:
@@ -55,14 +47,14 @@ def resolve_commit(repo: Path, value: str, flag: str) -> str:
         raise stop("AMBIGUOUS_SHA", f"{flag} {value} matches {len(named)} objects: "
                                     f"{', '.join(distinguishing(named, len(value)))}", evidence={"matches": named})
     if flag == "--sha":
-        raise stop("REVIEWED_SHA_UNKNOWN", f"{gp.REASONS['REVIEWED_SHA_UNKNOWN']}: {value}")
-    raise stop("REVIEWED_SHA_UNKNOWN", f"the branch tip names no commit in this repository: {value}")
+        raise stop("SHA_NOT_FOUND", f"{gp.REASONS['SHA_NOT_FOUND']}: {value}")
+    raise stop("SHA_NOT_FOUND", f"the branch tip names no commit in this repository: {value}")
 
 
 def check_checkout(repo: Path) -> None:
     top = git(repo, "rev-parse", "--show-toplevel").stdout.strip()
     if not same_path(Path(top), repo):
-        raise Refused("REPO_NOT_TOP", f"the registered repository {repo} is not the top of the checkout: {top}")
+        raise stop("NOT_A_REPOSITORY", f"the registered repository {repo} is not the top of the checkout: {top}")
     git_dir, common_dir = git(
         repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"
     ).stdout.splitlines()
@@ -150,34 +142,12 @@ class Target:
         )
 
 
-def resolve_repo(args: argparse.Namespace, root: Path, cwd: str) -> tuple[str, Path]:
-    """The project name and main checkout: the project ``args.project`` names (`root` names the workspace
-    root), the repository whose declared prefix the record ID carries, or the project holding ``cwd``."""
-    try:
-        ws = hw.load_workspace(root, dict(os.environ))
-    except hw.Stop as exc:
-        raise hw.refusal(exc.result) from exc
-    registered = f"registered: {', '.join(sorted(ws.projects)) or 'none'}"
-    root_project = hw.root_project(ws)
-    if args.project is not None:
-        project = root_project if args.project == root_project.name else ws.projects.get(args.project)
-        if project is None:
-            raise Refused("UNKNOWN_PROJECT", f"{args.project} is not in {root / 'workspace.yaml'}; {registered}",
-                          hint=hw.HINTS["UNKNOWN_PROJECT"])
-        return project.name, Path(project.repo)
-    declaring = task_records.declaring(ws, args.task)
-    if len(declaring) == 1:
-        return declaring[0].name, Path(declaring[0].repo)
-    if args.task is not None:
-        raise Refused("UNKNOWN_TASK", f"{args.task} names no record of a declared task prefix")
-    project = hw.infer_project(ws, cwd)
-    if project is None:
-        raise Refused(
-            "UNKNOWN_PROJECT",
-            f"no --project and the working directory {cwd} is in no registered project; "
-            f"{registered}; the workspace root takes --project root",
-            hint=hw.HINTS["UNKNOWN_PROJECT"],
-        )
+def resolve_repo(args: argparse.Namespace, root: Path) -> tuple[str, Path]:
+    """The name and main checkout of the project ``args.project`` names, else of the one whose task ``args.task``
+    is."""
+    ws = hw.workspace(root)
+    project = (hw.project(ws, args.project) if args.project is not None
+               else task_records.project_of_task(ws, args.task))
     return project.name, Path(project.repo)
 
 
@@ -209,13 +179,14 @@ def record_branch(repo: Path, reviewed: str, main_tip: str, record_task: str | N
         return None, ""
     branch = record.get("branch")
     tip = rev(repo, f"refs/heads/{branch}") if isinstance(branch, str) and branch else None
-    where = f"{gp.REASONS['NO_BRANCH_AT_REVIEWED']}: {reviewed}; {ta.record_path(record_task)} names branch {branch}"
-    fix = (f"; the record's branch is the branch integrated, so point {branch} at {reviewed} "
-           "or correct the record's branch and re-review")
+    names = f"{ta.record_path(record_task)} names branch {branch}"
     if tip is None:
-        raise stop("NO_BRANCH_AT_REVIEWED", f"{where}, which is no local branch{fix}")
+        raise stop("NO_BRANCH", f"{names}, which is no local branch")
     if tip != reviewed and ta.scan(repo, git(repo, "merge-base", main_tip, reviewed).stdout.strip(), reviewed).records_only:
-        raise stop("NO_BRANCH_AT_REVIEWED", f"{where}, which is not at the reviewed SHA of this records-only range{fix}")
+        raise stop("NO_BRANCH_AT_REVIEWED", f"{gp.REASONS['NO_BRANCH_AT_REVIEWED']}: {reviewed}; {names}, which is "
+                                            f"not at the reviewed SHA of this records-only range; the record's branch "
+                                            f"is the branch integrated, so point {branch} at {reviewed} or correct "
+                                            f"the record's branch and re-review")
     return branch, "record"
 
 
@@ -274,11 +245,10 @@ def resolve_binding(
     return Binding(tasks, words, rng.records_only)
 
 
-def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventions.Steps | None = None) -> Target:
-    """The target of ``args``; ``steps`` reports the `fetch` step and takes the project's name."""
-    reviewed = sha_form(args.reviewed, "--sha")
-    rebased = sha_form(args.rebased, "--rebased") if args.rebased is not None else None
-    project, repo = resolve_repo(args, root, cwd)
+def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps | None = None) -> Target:
+    """The target of ``args`` (`target_args`); ``steps`` reports the `fetch` step and takes the project's name."""
+    reviewed, rebased = args.reviewed, args.rebased
+    project, repo = resolve_repo(args, root)
     if steps is not None:
         steps.name = project
     check_checkout(repo)
@@ -291,7 +261,7 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
     main = "main"
     main_tip = rev(repo, main)
     if main_tip is None:
-        raise Refused("GIT", f"cannot resolve {main} in {repo}")
+        raise Refused("NO_MAIN", f"{repo} has no {main} branch")
     reviewed = resolve_commit(repo, reviewed, "--sha")
     warnings: list[str] = list(getattr(args, "warnings", []))
     carried_from = None
@@ -336,14 +306,8 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
     without one the branch's tip with a warning, and the record's branch tip as the rebased SHA when the tip no
     longer descends from it."""
     environ = dict(os.environ) if environ is None else environ
-    try:
-        ws = hw.load_workspace(root, environ)
-    except hw.Stop as exc:
-        raise hw.refusal(exc.result) from exc
-    declaring = task_records.declaring(ws, task)
-    if len(declaring) != 1:
-        raise Refused("UNKNOWN_TASK", f"{task} is no record ID whose prefix one registered repository declares")
-    repo = Path(declaring[0].repo)
+    project = task_records.project_of_task(hw.workspace(root), task)
+    repo = Path(project.repo)
     warnings: list[str] = []
     found = close_out.latest_pass_review(task, environ) if sha is None else None
     if sha is None and found is None:
@@ -354,21 +318,17 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
         warnings.append(f"NO_PASS_REVIEW: no PASS review report names a SHA; checked {branch} at {sha}")
     elif found is not None:
         sha = found[0]
-        if len(sha) < MIN_PREFIX:
-            raise stop("REVIEWED_SHA_INVALID", f"the review report {found[1].name} names {sha}, shorter than "
-                                               f"{MIN_PREFIX} characters")
-    reviewed = resolve_commit(repo, sha_form(sha, "--sha"), "--sha")
-    args = argparse.Namespace(project=declaring[0].name, task=task, reviewed=reviewed, rebased=None,
+    where = "--sha" if found is None else f"the SHA of the review report {found[1].name},"
+    sha = cli_conventions.commit_sha(sha, where, MIN_PREFIX, gp.NEXT["SHA_INVALID"])
+    reviewed = resolve_commit(repo, sha, "--sha")
+    args = argparse.Namespace(project=project.name, task=task, reviewed=reviewed, rebased=None,
                               owner_words=OWNER_RUN_QUOTE, check=check, verify_only=verify_only, warnings=warnings)
     # The branch is the one the record in the reviewed tree names, as `resolve` takes it; another copy of the
     # record on some other branch must not decide the rebase.
     in_reviewed = ta.parse(ta.show(repo, reviewed, ta.record_path(task)))
     if in_reviewed is None:
         # The reviewed commit holds no record of the task: nothing to rebase, and `resolve` judges the range.
-        try:
-            task_records.task_record(repo, task)
-        except cli_conventions.Refusal as refusal:
-            raise Refused("TASK_NOT_FOUND", refusal.detail) from None
+        task_records.task_record(repo, task)
         return args
     named = in_reviewed.get("branch")
     branch = named if isinstance(named, str) and named else None
@@ -392,19 +352,9 @@ def branch_tip(task: str, root: Path) -> str:
 
 def named_branch(task: str, root: Path) -> tuple[str, str]:
     """The branch the record of ``task`` names, and its tip."""
-    try:
-        ws = hw.load_workspace(root, dict(os.environ))
-    except hw.Stop as exc:
-        raise hw.refusal(exc.result) from exc
-    declaring = task_records.declaring(ws, task)
-    if len(declaring) != 1:
-        raise Refused("UNKNOWN_TASK", f"{task} is no record ID whose prefix one registered repository declares")
-    repo = Path(declaring[0].repo)
-    try:
-        branch, _ = task_records.task_record(repo, task)
-    except cli_conventions.Refusal as refusal:
-        raise Refused("TASK_NOT_FOUND", refusal.detail) from None
+    repo = Path(task_records.project_of_task(hw.workspace(root), task).repo)
+    branch, _ = task_records.task_record(repo, task)
     tip = rev(repo, f"refs/heads/{branch}") if branch else None
     if branch is None or tip is None:
-        raise stop("NO_BRANCH_AT_REVIEWED", f"the branch {branch} the record of {task} names is no local branch")
+        raise stop("NO_BRANCH", f"the branch {branch} the record of {task} names is no local branch")
     return branch, tip

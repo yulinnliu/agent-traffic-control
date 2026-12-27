@@ -344,8 +344,8 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
     if _git(repo, "merge-base", "--is-ancestor", release.commit, main).returncode:
         step = sync_project.main_step(repo, release)
         why = f"main is only behind it; {step}" if step else f"the Owner runs {install}"
-        return Check("installed atc", "ERROR", f"ATC_NOT_ON_MAIN: {named} is not in the history of main; "
-                                               f"{why}"), "ATC_NOT_ON_MAIN"
+        return Check("installed atc", "ERROR", f"RELEASE_NOT_ON_MAIN: {named} is not in the history of main; "
+                                               f"{why}"), "RELEASE_NOT_ON_MAIN"
     manifest_text = _git(repo, "show", f"{main}:atc-manifest.yaml").stdout
     minimum = VERSION.search(manifest_text)
     if minimum and _version(version) is not None and _version(version) < tuple(int(p) for p in minimum.groups()):

@@ -144,6 +144,17 @@ def task_row(ws: Ws, place: Path) -> scratch.Row | None:
     return next((row for row in scratch.registered(ws.tmp()) if locations.same_path(row.scratch, place)), None)
 
 
+@pytest.mark.parametrize("form", [[], ["--no-git"]], ids=["worktree", "export"])
+def test_a_hex_named_branch_does_not_stand_in_for_a_sha(ws: Ws, form: list[str],
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    git(ws.project, "branch", "deadbee", ws.on_main)
+    assert ws.run("demo", "deadbee", *form) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err.startswith("STOP SHA_NOT_FOUND: deadbee names no commit of ")
+    assert not (ws.root / "worktrees").exists() and scratch.registered(ws.tmp()) == []
+    assert len(git(ws.project, "worktree", "list").splitlines()) == 1
+
+
 def test_a_task_export_is_registered_to_the_task_and_removed(
         ws: Ws, tip: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert ws.run("demo", tip, "--no-git", "--task", TASK) == 0

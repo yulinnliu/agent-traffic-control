@@ -134,7 +134,7 @@ def test_rewritten_review_stops(repo: Path) -> None:
 def test_non_sha_review_is_invalid(repo: Path, reviewed: str) -> None:
     topic(repo, {"a.txt": "a2\n"})
     report = gp.merge_preflight(repo, "topic", reviewed)
-    assert (report.verdict, report.reason) == ("STOP", "REVIEWED_SHA_INVALID")
+    assert (report.verdict, report.reason) == ("STOP", "SHA_INVALID")
     assert report.evidence["reviewed_state"] == "invalid"
 
 
@@ -149,14 +149,14 @@ def test_full_and_uppercase_reviewed_sha_still_work(repo: Path) -> None:
 def test_unknown_sha_stops(repo: Path) -> None:
     topic(repo, {"a.txt": "a2\n"})
     report = gp.merge_preflight(repo, "topic", "0123456789abcdef0123456789abcdef01234567")
-    assert (report.verdict, report.reason) == ("STOP", "REVIEWED_SHA_UNKNOWN")
+    assert (report.verdict, report.reason) == ("STOP", "SHA_NOT_FOUND")
 
 
 def test_hex_named_branch_does_not_stand_in_for_a_sha(repo: Path) -> None:
     topic(repo, {"a.txt": "a2\n"})
     run_git(repo, "branch", "deadbeefdead", "topic")
     report = gp.merge_preflight(repo, "topic", "deadbeefdead")
-    assert (report.verdict, report.reason) == ("STOP", "REVIEWED_SHA_UNKNOWN")
+    assert (report.verdict, report.reason) == ("STOP", "SHA_NOT_FOUND")
 
 
 def test_dirty_checkout_stops(repo: Path) -> None:

@@ -65,6 +65,26 @@ An old command or option is a usage error, exit 2.
 | `atc checkout` refused by `atc-testkit`, as for an unsuitable `ATC_TMP` or a scratch of another task: exit 2, `ERROR <TOKEN> <detail>` | exit 9, `STOP <TOKEN>: <detail>`; its `--json` verdict is `REFUSED` |
 | `atc test --json` without `--candidate` or `--timings` | a usage error; a run ignored it |
 | `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
+| `PROJECT_UNKNOWN`; `UNKNOWN_PROJECT` of `atc checkout`, exit 1 | `UNKNOWN_PROJECT`, exit 2 |
+| `WORKSPACE_MISSING`, exit 1; `SYNC` for a bad `workspace.yaml`; `MAP_INVALID` of `atc checkout`, exit 1; the hook's `WORKSPACE_MISSING`, `WORKSPACE_INVALID` | `MAP_INVALID`, exit 2; the hook denies with it |
+| `SYNC` for another fault | `RUNTIME`, exit 2 |
+| `TASK_NOT_FOUND`, exit 2, for an ID without a record | `UNKNOWN_TASK`, exit 2; `TASK_NOT_FOUND`, exit 1, is a reviewed commit without the record |
+| `REVIEWED_SHA_INVALID`, exit 1; a usage error of `atc sync --revision` | `SHA_INVALID`, exit 2 |
+| `REVIEWED_SHA_UNKNOWN`; `NOT_ON_MAIN`, `NOT_ON_TASK` or `REVISION_NOT_ON_MAIN` for a SHA that names no commit | `SHA_NOT_FOUND`, exit 1 |
+| `REVISION_NOT_ON_MAIN` | `NOT_ON_MAIN` |
+| `ATC_NOT_ON_MAIN` in `atc doctor` | `RELEASE_NOT_ON_MAIN` |
+| `GIT`, exit 2; `GIT_FAILED` of `atc sync`, exit 1 | `GIT_FAILED`, exit 2 |
+| `GIT`, `EXPORT_FAILED` or `atc push`'s `GIT_FAILED` for a repository without `main` | `NO_MAIN`, exit 2 |
+| `NOT_FOUND` of `atc task resume` and `close`; of `atc task report` | `NO_WORKTREE`; `NO_BRANCH` |
+| `NO_BRANCH_AT_REVIEWED` when the record's branch does not exist | `NO_BRANCH` |
+| `MAIN_DIVERGED`; `BEHIND_ORIGIN` | `MAIN_DIVERGED_FROM_ORIGIN`; `MAIN_BEHIND_ORIGIN`, or the former when it diverged |
+| `CHECKOUT_NOT_MAIN`, exit 2; `ROOT_NOT_MAIN`, `NOT_MAIN` | `CHECKOUT_NOT_ON_MAIN`, exit 1 |
+| `ROOT_DIRTY`; `DIRTY`; `UNMERGED` | `CHECKOUT_DIRTY`; `WORKTREE_DIRTY`; `NOT_MERGED` |
+| `PROJECT_NOT_A_REPOSITORY`; `REPO_NOT_TOP`, exit 2 | `NOT_A_REPOSITORY`, exit 1 |
+| `SCRATCH_REFUSED`; `WARNING INVALID_RECORD` | `ITEM_REFUSED`; `WARNING RECORD_INVALID` |
+| `atc task list ID` and `atc test --timings --project NAME` of an unknown one print nothing, exit 0 | `UNKNOWN_TASK`, `UNKNOWN_PROJECT`, exit 2 |
+| `atc scratch list` where `workspace.yaml` is missing or cannot be used lists, exit 0 | `MAP_INVALID`, exit 2 |
+| `atc --root DIR` is refused with `MAP_INVALID` while `ATC_ROOT` names another directory, except by `sync` | `--root` wins in every command |
 | `USAGE` of `atc integrate` for an ID that a records-only range does not change, exit 2 | `AUTHORITY_REFERENCE_REFUSED`, exit 1 |
 | `atc push --all NAME` and `atc guard --yes` under `--json` print an object | a usage error, as text |
 | `atc integrate` without an ID prints `ERROR USAGE` | prints the usage line, exit 2 |

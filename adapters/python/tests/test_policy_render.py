@@ -213,9 +213,10 @@ def test_a_task_without_a_worktree_stops(worktree: Path, capsys):
 
 @pytest.mark.unit
 def test_a_root_task_stops(monkeypatch, tmp_path, capsys):
+    import managed_worktree
     import task_records
     from managed_worktree import Project
-    monkeypatch.setattr(task_records, "workspace", lambda root, environ: None)
+    monkeypatch.setattr(managed_worktree, "workspace", lambda root: None)
     monkeypatch.setattr(task_records, "project_of_task",
                         lambda ws, task_id: Project(workspace_files.ROOT_TOPICS_NAME, str(tmp_path), "", None))
     assert policy_render.main(["render", TASK], root=tmp_path, environ={}) == 1

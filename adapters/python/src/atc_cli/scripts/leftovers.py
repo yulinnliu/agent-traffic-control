@@ -10,6 +10,7 @@ from pathlib import Path
 
 from atc_testkit import locations, owner, scratch
 
+import cli_conventions
 import managed_worktree as hw
 
 LAYOUT = frozenset({"config.toml", "tmp", "run", "enforcement", "content", "cache", "reports", "notes"})
@@ -60,7 +61,7 @@ def taskless_scratches(tmp: Path, now: datetime) -> list[dict]:
 
 
 def stray_worktrees(root: Path, environ: dict[str, str], tmp: Path) -> list[dict]:
-    ws = hw.load_workspace(root, environ)
+    ws = hw.workspace(root)
     elsewhere = [str(tmp / locations.CANDIDATES),
                  *(found.path for found in hw.external_roots(ws, environ, os.path.expanduser("~")) if found.path)]
     trees = [row.tree for row in scratch.registered(tmp)]
@@ -97,6 +98,8 @@ def collect(root: Path, environ: dict[str, str], now: datetime | None = None) ->
             result[name] = read()
         except hw.Stop as stop:
             result["errors"].append(f"{name}: {stop.result.code}: {stop.result.detail}")
+        except cli_conventions.Refusal as refusal:
+            result["errors"].append(f"{name}: {refusal.token}: {refusal.detail}")
         except (OSError, UnicodeError) as error:
             result["errors"].append(f"{name}: {error}")
     return result

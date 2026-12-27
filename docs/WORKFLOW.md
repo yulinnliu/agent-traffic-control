@@ -51,7 +51,7 @@ A new session continues the task from `atc task resume <ID>`.
   a user setting, names `codex`, a `DSH_*` variable `dsh`. With none of them,
   or more than one harness's, `create` stops; run it from a Claude Code, Codex
   or DSH session.
-- `CHECKOUT_NOT_MAIN`: the workspace root's canonical checkout is off
+- `CHECKOUT_NOT_ON_MAIN`: the workspace root's canonical checkout is off
   `main`; switch it back before any other `atc` command.
 
 ## 2. Writer: work and test
@@ -321,8 +321,9 @@ A build runs from a clean tree of a project at an exact commit on its
 `worktrees/<project>/build+<sha7>/`, locked so no worktree cleanup removes
 it; it has no task record and no branch, so no commit comes from it.
 `--no-git` exports the commit into a scratch under the ATC home instead.
-Both are registered scratches, so `atc scratch list` shows them; a commit not
-in the history of `main` stops with `NOT_ON_MAIN`, and a path that holds
+Both are registered scratches, so `atc scratch list` shows them; a SHA that
+names no commit stops with `SHA_NOT_FOUND`, a commit not in the history of
+`main` with `NOT_ON_MAIN`, and a path that holds
 something else with `PATH_OCCUPIED`. `--remove` removes the tree and its
 registry line.
 
@@ -441,4 +442,4 @@ lists each project's pin against the installed release.
 
 The canonical checkout stays the workspace that `atc` and every session
 read: task records, policies, governance and skills. Off `main` every `atc`
-command but `doctor` refuses with `CHECKOUT_NOT_MAIN`.
+command but `doctor` refuses with `CHECKOUT_NOT_ON_MAIN`.

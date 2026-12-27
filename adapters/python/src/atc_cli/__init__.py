@@ -123,7 +123,7 @@ def scripts_on_path() -> None:
 
 
 def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
-    """Exit 2 when the canonical checkout `atc` acts on is off `main`; warn when it is dirty. Applies only when that
+    """STOP when the canonical checkout `atc` acts on is off `main`; warn when it is dirty. Applies only when that
     workspace directory is itself the governance checkout: `governance_checkout: .`, or a Git top level holding
     `atc-manifest.yaml` whether or not `workspace.yaml` says so."""
     if command in GUARD_EXEMPT or any(arg in ("-h", "--help") for arg in rest):
@@ -139,8 +139,8 @@ def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
                        f"{checkout} holds workspace.yaml but its Git state cannot be read ({current.unreadable})",
                        "repair the checkout's Git state; atc cannot confirm it is on main", 2)
     if current.off_main:
-        return refused(command, rest, "CHECKOUT_NOT_MAIN", checkout_guard.describe(checkout, current),
-                       "switch it back to main; topics live in task worktrees (root AGENTS.md § Changing this repo)", 2)
+        return refused(command, rest, "CHECKOUT_NOT_ON_MAIN", checkout_guard.describe(checkout, current),
+                       "switch it back to main; topics live in task worktrees (root AGENTS.md § Changing this repo)", 1)
     if current.dirty:
         print(f"WARNING CHECKOUT_DIRTY {checkout} has tracked modifications; atc and sessions read them", file=sys.stderr)
     return None

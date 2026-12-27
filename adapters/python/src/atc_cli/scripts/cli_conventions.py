@@ -51,6 +51,18 @@ def after_change(refusal: Refusal, changed: Sequence[str]) -> Refusal:
     return refusal
 
 
+NO_MAIN_HINT = "create main in that repository, or fix its path in workspace.yaml"
+
+
+def commit_sha(value: str, flag: str, shortest: int = 7, hint: str = "name the commit's SHA") -> str:
+    """``value`` lowered when it has the form of a commit SHA of at least ``shortest`` characters, else SHA_INVALID;
+    whether it names a commit is the caller's to check."""
+    lowered = value.strip().lower()
+    if not re.fullmatch(rf"[0-9a-f]{{{shortest},40}}", lowered):
+        raise Refusal("SHA_INVALID", f"{flag} {value} is not {shortest} to 40 hex characters", hint, ERROR)
+    return lowered
+
+
 # The hints of the tokens `atc_testkit` refuses with, which it prints without one.
 TESTKIT_HINTS = {
     "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",

@@ -297,7 +297,7 @@ def test_the_guard_applies_only_when_the_workspace_directory_is_the_governance_c
         assert doctor.checkout_check(canonical).status == "READY"
     assert capsys.readouterr().err == ""
     (canonical / "workspace.yaml").write_text("version: 1\ngovernance_checkout: .\n", encoding="utf-8")
-    assert atc_cli._guard("sync", [], canonical) == 2
+    assert atc_cli._guard("sync", [], canonical) == 1
 
 
 def test_the_guard_applies_to_a_governance_checkout_whose_workspace_yaml_does_not_say_so(
@@ -311,8 +311,8 @@ def test_the_guard_applies_to_a_governance_checkout_whose_workspace_yaml_does_no
     assert atc_cli._guard("task", ["list"], canonical) is None
     git(canonical, "switch", "-q", "-c", "topic")
     for command in ("task", "test", "integrate", "push"):
-        assert atc_cli._guard(command, [], canonical) == 2
-    assert "CHECKOUT_NOT_MAIN" in capsys.readouterr().err
+        assert atc_cli._guard(command, [], canonical) == 1
+    assert "CHECKOUT_NOT_ON_MAIN" in capsys.readouterr().err
     assert doctor.checkout_check(canonical).status == "ERROR"
 
 
@@ -320,19 +320,19 @@ def test_a_canonical_checkout_off_main_refuses_every_command_but_doctor_and_help
     canonical: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     git(canonical, "switch", "-q", "-c", "topic")
-    assert atc_cli.main(["sync"], checkout=canonical) == 2
-    assert capsys.readouterr().err.startswith(f"ERROR CHECKOUT_NOT_MAIN {canonical} is on topic\n")
+    assert atc_cli.main(["sync"], checkout=canonical) == 1
+    assert capsys.readouterr().err.startswith(f"STOP CHECKOUT_NOT_ON_MAIN: {canonical} is on topic\n")
     for command in ("task", "test", "integrate", "push", "init", "add", "remove", "sync", "guard"):
-        assert atc_cli._guard(command, [], canonical) == 2
+        assert atc_cli._guard(command, [], canonical) == 1
     assert atc_cli._guard("doctor", [], canonical) is None
     assert atc_cli._guard("integrate", ["--help"], canonical) is None
     capsys.readouterr()
-    assert atc_cli.main(["sync", "--json"], checkout=canonical) == 2
+    assert atc_cli.main(["sync", "--json"], checkout=canonical) == 1
     result = json.loads(capsys.readouterr().out)
-    assert list(result.values())[:3] == ["atc sync", "ERROR", 2] and result["hint"].startswith("switch it back to main")
-    assert result["refusal"]["reason"] == "CHECKOUT_NOT_MAIN"
+    assert list(result.values())[:3] == ["atc sync", "STOP", 1] and result["hint"].startswith("switch it back to main")
+    assert result["refusal"]["reason"] == "CHECKOUT_NOT_ON_MAIN"
     git(canonical, "switch", "-q", "--detach")
-    assert atc_cli._guard("sync", [], canonical) == 2
+    assert atc_cli._guard("sync", [], canonical) == 1
     assert "is on a detached HEAD" in capsys.readouterr().err
 
 
@@ -353,14 +353,14 @@ def test_the_guard_reads_the_resolved_root_not_the_code_checkout(
     monkeypatch.delenv("ATC_ROOT", raising=False)
     assert atc_cli.main(["--root", str(canonical), "sync"]) == 0
     git(canonical, "switch", "-q", "-c", "topic")
-    assert atc_cli.main(["--root", str(canonical), "sync"]) == 2
-    assert capsys.readouterr().err.startswith(f"ERROR CHECKOUT_NOT_MAIN {canonical.resolve()} is on topic\n")
+    assert atc_cli.main(["--root", str(canonical), "sync"]) == 1
+    assert capsys.readouterr().err.startswith(f"STOP CHECKOUT_NOT_ON_MAIN: {canonical.resolve()} is on topic\n")
     monkeypatch.setenv("ATC_ROOT", str(canonical))
-    assert atc_cli.main(["sync"]) == 2
+    assert atc_cli.main(["sync"]) == 1
     monkeypatch.delenv("ATC_ROOT")
     (canonical / "shared" / "governance").mkdir(parents=True)
     monkeypatch.chdir(canonical)
-    assert atc_cli.main(["sync"]) == 2
+    assert atc_cli.main(["sync"]) == 1
 
 
 def test_a_linked_worktree_and_a_checkout_without_the_map_are_not_canonical(canonical: Path) -> None:

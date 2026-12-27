@@ -165,6 +165,15 @@ def test_add_registers_onboards_and_validates(released: Path, capsys: pytest.Cap
 
 
 @pytest.mark.integration
+def test_add_clones_nothing_under_a_map_it_cannot_read(released: Path, remote: Path,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    (released / "workspace.yaml").write_text("projects: [\n", encoding="utf-8")
+    assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 2
+    assert capsys.readouterr().err.startswith("ERROR MAP_INVALID ")
+    assert not (released / "projects" / "cloned").exists()
+
+
+@pytest.mark.integration
 def test_add_clones_a_url_and_commits_what_it_renders(released: Path, remote: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 0
     project = released / "projects" / "cloned"
@@ -211,7 +220,7 @@ def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
     assert (f"; changed: {changed}\n" in err) if changed else "changed:" not in err
     token, named = {"no section": ("NOT_ADDED", "STOP VERIFICATION_SECTION_MISSING"),
                     "dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"),
-                    "synced and dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"), "not on main": ("NOT_ADDED", "STOP NOT_MAIN"),
+                    "synced and dirty": ("NOT_ADDED", "STOP CHECKOUT_DIRTY"), "not on main": ("NOT_ADDED", "STOP CHECKOUT_NOT_ON_MAIN"),
                     "prefix twice": ("PROJECT_PROBLEMS", "PROBLEM task prefix KT is declared by")}[case]
     assert named in out and f"STOP {token}: " in err and "workspace.yaml is unchanged" in err
     assert "run the same atc add again" in err and "ADDED cloned" not in out
@@ -255,7 +264,7 @@ def test_add_names_a_project_whose_text_it_cannot_read(released: Path, capsys: p
     before = (released / "workspace.yaml").read_bytes()
     assert bootstrap.add(released, "latin", None, []) == 2
     err = capsys.readouterr().err
-    assert err.startswith("ERROR SYNC latin: ") and "must be UTF-8 text" in err
+    assert err.startswith("ERROR RUNTIME latin: ") and "must be UTF-8 text" in err
     assert (released / "workspace.yaml").read_bytes() == before
 
 
@@ -269,8 +278,8 @@ def test_a_fresh_clone_it_cannot_read_is_named_as_a_change(released: Path, remot
     assert bootstrap.main(["add", "latin", "--url", remote.as_posix(), "--json"], root=released) == 3
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert (result["verdict"], result["refusal"]["reason"]) == ("PARTIAL", "SYNC")
-    assert result["refusal"]["detail"].endswith("; changed: clone") and captured.err.startswith("STOP SYNC: latin: ")
+    assert (result["verdict"], result["refusal"]["reason"]) == ("PARTIAL", "RUNTIME")
+    assert result["refusal"]["detail"].endswith("; changed: clone") and captured.err.startswith("STOP RUNTIME: latin: ")
     assert (released / "workspace.yaml").read_bytes() == before and (released / "projects" / "latin").is_dir()
 
 
@@ -293,7 +302,7 @@ def test_a_file_add_cannot_write_after_a_clone_exits_3(
     monkeypatch.setattr(sync_project, "apply_plan", locked)
     before = (released / "workspace.yaml").read_bytes()
     assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 3
-    assert "STOP SYNC: cloned: AGENTS.md is locked; changed: clone, cloned\n" in capsys.readouterr().err
+    assert "STOP RUNTIME: cloned: AGENTS.md is locked; changed: clone, cloned\n" in capsys.readouterr().err
     assert (released / "workspace.yaml").read_bytes() == before
 
 
@@ -304,7 +313,7 @@ def test_a_file_add_cannot_read_before_any_change_exits_2(
         raise PermissionError("the content repository is locked")
     monkeypatch.setattr(sync_project, "content_repository", locked)
     assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 2
-    assert "ERROR SYNC cloned: the content repository is locked\n" in capsys.readouterr().err
+    assert "ERROR RUNTIME cloned: the content repository is locked\n" in capsys.readouterr().err
 
 
 @pytest.mark.integration
@@ -432,10 +441,18 @@ def test_remove_check_and_a_declined_answer_change_nothing(tmp_path: Path, tmp_p
 
 
 @pytest.mark.unit
+def test_remove_drops_an_entry_that_is_no_mapping(tmp_path: Path) -> None:
+    write(tmp_path / "workspace.yaml", "version: 1\nprojects:\n  demo: 3\n  other:\n    repo: projects/other\n")
+    assert bootstrap.remove(tmp_path, "demo", check=False, answer=lambda _prompt: "y") == 0
+    assert yaml.safe_load((tmp_path / "workspace.yaml").read_text(encoding="utf-8"))["projects"] == {
+        "other": {"repo": "projects/other"}}
+
+
+@pytest.mark.unit
 def test_remove_names_an_unregistered_project(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
     root, _ = _registered(tmp_path, tmp_path_factory)
     assert bootstrap.remove(root, "absent", check=True) == 2
-    assert capsys.readouterr().err.startswith("ERROR PROJECT_UNKNOWN ")
+    assert capsys.readouterr().err.startswith("ERROR UNKNOWN_PROJECT ")
 
 
 @pytest.mark.unit

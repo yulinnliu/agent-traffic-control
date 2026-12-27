@@ -93,7 +93,8 @@ that run is the authority: the integration records the quote
   integrated by the Owner.
 - A records-only range integrates under one of the records it changes: `ID`
   names one of them. The `branch` of that record is the branch integrated and
-  must point at the reviewed SHA, or the run stops `NO_BRANCH_AT_REVIEWED`; a
+  must point at the reviewed SHA, or the run stops `NO_BRANCH_AT_REVIEWED`
+  (`NO_BRANCH` when that branch does not exist here); a
   record committed on a topic whose branch has another name, or whose branch
   moved past the reviewed SHA, trips it.
 - `atc integrate ID --check` of a records-only range runs the record check
@@ -153,7 +154,7 @@ assigns work itself.
 | `atc task create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE] [--project P] [--json]` | opens a task in one step: the worktree `<project worktrees>/<harness>+<ID>`, the branch `<harness>+<ID>`, the worktree's lock reason `<harness>:<ID>` and the record `.atc/tasks/<ID>.yaml` (`task_id`, `title`, `repository`, `base_sha`, `scope`, `tests`, `governance_source`, `governance_revision`, `branch`, `authority`, `decisions`), in one commit `chore(tasks): open <ID>, <title>`. The harness comes from the environment (`CLAUDECODE` is `claude`, `CODEX_*` other than `CODEX_HOME` is `codex`, `DSH_*` is `dsh`), else `STOP HARNESS_UNKNOWN`. `--file` is Markdown: `# title`, `## Scope`, `## Decisions` as a list, `## Tests` as the level. The ID is one past the highest on `main` and in its history, every local and remote-tracking branch, the tags and `integrations.jsonl`, so a number is never reused on this machine. `authority` has `edit` and `commit` true, the rest false. Refuses with `STOP` (exit 1) in a checkout on `main` and in the workspace root's canonical checkout. In a repository that declares `Closed records: removed` the same commit removes the records and designs of closed tasks (§ Closed records) |
 | `atc task update ID [--title T] [--decision TEXT]... [--scope S] [--tests L] [--file F] [--project P] [--json]` | changes the record in one commit; `--decision` appends a line to `decisions`; a commit that fails leaves the record and the index as they were |
 | `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root; `--json` puts the rows under `tasks` |
-| `atc task resume ID [--project P] [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NOT_FOUND` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
+| `atc task resume ID [--project P] [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NO_WORKTREE` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
 | `atc task report ID [--done TEXT] [--deviation TEXT]... [--open TEXT]... [--guard TEXT]... [--next TEXT] [--project P] [--json]` | § Step report |
 | `atc task close ID [--check] [--abandon] [-v] [--project P] [--json]` | § Close-out |
 | `atc task cost [ID] [--project P] [--since DATE] [--json]` | § Cost |
@@ -227,7 +228,7 @@ It stops (exit 1) before anything is written:
 
 | Refusal | When | `hint:` |
 | --- | --- | --- |
-| `NOT_FOUND` | the record's branch does not exist here | `atc task list <ID> shows its status` |
+| `NO_BRANCH` | the record's branch does not exist here | `atc task list <ID> shows its status` |
 | `WORKTREE_DIRTY` | the branch's worktree has changes | `commit or remove the changes in <worktree>, then run it again` |
 | `REPORT_EXISTS` | the file exists and no option is given | `<path> is final; give what you add as an option` |
 | `REPORT_TOO_LONG` | past 40 lines or 3,000 characters | `shorten the options: <n> lines, <m> characters` |
@@ -237,15 +238,15 @@ It stops (exit 1) before anything is written:
 `atc task close ID [--check] [--abandon] [-v] [--json]` carries out governance
 `DELIVERY.md` § Close-out for one task. The project is the repository, the
 workspace root or a registered project, whose `AGENTS.md` on `main` declares
-the task's prefix, as `atc integrate` resolves it; with none or several, the
-working directory's. A close that ends with exit 0 also records what the task
+the task's prefix, as `atc integrate` resolves it; with none or several it
+stops with `UNKNOWN_TASK`. A close that ends with exit 0 also records what the task
 cost (§ Cost).
 
 1. It runs only when `integrations.jsonl` names an integration of the task
    that is not records-only and whose candidate local `main` contains, and
    the record on `main` is readable with a valid `keep`; otherwise it stops
-   with `STOP NOT_INTEGRATED` or `STOP RECORD_MISSING` (exit 1), or
-   `ERROR RECORD_INVALID` (exit 2), before anything is removed. `--abandon`
+   with `STOP NOT_INTEGRATED` (exit 1), or with `ERROR UNKNOWN_TASK` for a
+   task without a record or `ERROR RECORD_INVALID` (exit 2), before anything is removed. `--abandon`
    instead closes a task that was not integrated and keeps its tip as the
    tag `archive/<ID>`. With or without it, when no worktree has the record's
    `branch` checked out but one is locked for the task (the first task ID in
@@ -262,7 +263,7 @@ cost (§ Cost).
    squash (Owner's words, the squash commit's only parent `main_before`, its
    tree that of `reviewed`, the branch still at `reviewed`), the branch counts
    as merged and its tip is kept as the tag `archive/<ID>`; any other squashed
-   branch is refused `UNMERGED`; an empty directory left at that branch's managed path after Git
+   branch is refused `NOT_MERGED`; an empty directory left at that branch's managed path after Git
    unregistered the worktree goes too. A worktree that holds the command's
    own working directory ends `REFUSED` (`the working directory is inside
    it; run it from elsewhere`). On Windows a worktree with an entry another

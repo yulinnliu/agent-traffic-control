@@ -38,7 +38,9 @@ import content
 import manifest as mf
 import validate_workspace as validator
 import verification_section
+import workspace_files
 import cli_conventions
+import git_preflight as gp
 from integration_slot import IntegrationSlot
 from workspace_files import governance_source, render_lock
 
@@ -83,15 +85,6 @@ class Target:
 
     def delivery(self) -> mf.Manifest:
         return self.manifest or mf.load(self.tree)
-
-
-def load_projects(root: Path = ROOT) -> dict[str, dict]:
-    validator.FAILURES.clear()
-    workspace_file = root / "workspace.yaml"
-    _, projects = validator.load_and_check_workspace_yaml(workspace_file)
-    if validator.FAILURES:
-        raise ValueError("; ".join(validator.FAILURES))
-    return projects
 
 
 def canonical_skills(root: Path = ROOT) -> dict[str, dict]:
@@ -406,7 +399,7 @@ def main_tip_tree(checkout: Path) -> Iterator[Path]:
     """The files of the tip of ``checkout``'s `main`, exported from its Git objects for the block."""
     tip = _git(checkout, "rev-parse", "--verify", "-q", f"refs/heads/{MAIN}^{{commit}}", check=False).stdout.strip()
     if not tip:
-        raise SyncStop("EXPORT_FAILED", f"{checkout} has no {MAIN} branch")
+        raise SyncStop("NO_MAIN", f"{checkout} has no {MAIN} branch")
     with tempfile.TemporaryDirectory(prefix="atc-root-", ignore_cleanup_errors=True) as temporary:
         tree = Path(temporary) / "tree"
         try:
@@ -463,15 +456,17 @@ STOP_HINTS = {
     "VERIFICATION_SECTION_MISSING": "add the '## Integration verification' section to the project's AGENTS.md first",
     "IGNORED_OUTPUT": "stop Git ignoring those paths in the project; sync commits every file it writes",
     "ROOT_ADAPTER_DRIFT": "render them with `uv run --locked atc-maintain sync --root` in a topic and integrate it",
-    "ROOT_NOT_MAIN": "sync commits render from the ATC checkout on main; switch it back to main",
-    "ROOT_DIRTY": "commit or discard the ATC checkout's tracked changes",
     "NOT_A_REPOSITORY": "fix the project's repo path in workspace.yaml",
-    "NOT_MAIN": "switch the project's checkout to main",
+    "CHECKOUT_NOT_ON_MAIN": "switch the project's checkout to main",
     "CHECKOUT_DIRTY": "commit or move the project's uncommitted changes first",
-    "BEHIND_ORIGIN": "bring the project's main up to date with origin/main",
+    "MAIN_BEHIND_ORIGIN": "fast-forward the project's main to origin/main (git merge --ff-only origin/main), then sync "
+                          "again",
+    "MAIN_DIVERGED_FROM_ORIGIN": "the Owner decides how the local-only main commits reach origin, then sync again",
     "UNMANAGED_CHANGE": "commit or move the listed changes, then sync again",
     "INTEGRATION_BUSY": "wait for the running integration, then sync again",
-    "REVISION_NOT_ON_MAIN": "name a commit on the ATC checkout's main",
+    "SHA_NOT_FOUND": "name a commit of the content repository the line names; git fetch there when it is new",
+    "NOT_ON_MAIN": "name a commit on the content repository's main",
+    "NO_MAIN": cli_conventions.NO_MAIN_HINT,
     "NO_RELEASE_TAG": "fetch the tags, or name a revision with --revision",
     "RELEASE_NOT_ON_MAIN": "the Owner installs a release tagged on main with uv tool install "
                            "(docs/WORKFLOW.md § Installing a release)",
@@ -553,7 +548,8 @@ class SyncStop(cli_conventions.Refusal):
     default the token's own (``STOP_HINTS``)."""
 
     def __init__(self, token: str, detail: str, *, restored: bool = False, hint: str | None = None):
-        super().__init__(token, detail, hint or STOP_HINTS[token])
+        super().__init__(token, detail, hint or STOP_HINTS[token],
+                         cli_conventions.ERROR if token in ("GIT_FAILED", "NO_MAIN") else cli_conventions.STOP)
         self.restored = restored
 
 
@@ -591,9 +587,12 @@ def changed_paths(repo: Path) -> list[str]:
 def root_commit_revision(root: Path, target: Target) -> str:
     """The ATC revision a sync commit names: the target, synced from the ATC checkout on main with no tracked change."""
     if validator.lock_state(root, "HEAD") != "current":
-        raise SyncStop("ROOT_NOT_MAIN", "sync commits render from the ATC checkout on main; in a topic run atc-maintain sync --root")
+        raise SyncStop("CHECKOUT_NOT_ON_MAIN", "sync commits render from the ATC checkout on main; in a topic run "
+                                               "atc-maintain sync --root",
+                       hint="sync commits render from the ATC checkout on main; switch it back to main")
     if _git(root, "status", "--porcelain", "--untracked-files=no").stdout.strip():
-        raise SyncStop("ROOT_DIRTY", "the ATC checkout has uncommitted tracked changes")
+        raise SyncStop("CHECKOUT_DIRTY", "the ATC checkout has uncommitted tracked changes",
+                       hint="commit or discard the ATC checkout's tracked changes")
     return target.revision
 
 
@@ -604,12 +603,16 @@ def check_project_checkout(project_path: Path) -> None:
         raise SyncStop("NOT_A_REPOSITORY", f"{project_path} is not the top of a Git checkout")
     branch = _git(project_path, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
     if branch != "main":
-        raise SyncStop("NOT_MAIN", f"the checkout is on {branch or 'a detached HEAD'}; sync commits land on main")
+        raise SyncStop("CHECKOUT_NOT_ON_MAIN", f"the checkout is on {branch or 'a detached HEAD'}; sync commits land on main")
     if changed_paths(project_path):
         raise SyncStop("CHECKOUT_DIRTY", "the checkout has uncommitted changes; commit or move them first")
-    remote = _git(project_path, "rev-parse", "--verify", "-q", "refs/remotes/origin/main", check=False).stdout.strip()
-    if remote and _git(project_path, "merge-base", "--is-ancestor", remote, "HEAD", check=False).returncode:
-        raise SyncStop("BEHIND_ORIGIN", "local main does not contain origin/main; bring main up to date first")
+    main_tip = _git(project_path, "rev-parse", "HEAD").stdout.strip()
+    try:
+        behind = gp.origin_stop(gp.origin_state(project_path, MAIN, main_tip), MAIN, main_tip)
+    except gp.GitError as exc:
+        raise SyncStop("GIT_FAILED", str(exc)) from None
+    if behind:
+        raise SyncStop(*behind)
 
 
 RELEASE_TAG = re.compile(r"v([0-9]+)\.([0-9]+)\.([0-9]+)")
@@ -675,10 +678,11 @@ def resolve_target(root: Path, revision: str | None) -> tuple[str, str | None, b
     """``(revision, tag, named)`` sync renders, in the content repository ``root``: the Owner-named SHA on
     main, else the installed release, so a project never moves ahead of the tool, else the latest release
     tag on main."""
+    if _git(root, "rev-parse", "--verify", "-q", f"refs/heads/{MAIN}^{{commit}}", check=False).returncode:
+        raise SyncStop("NO_MAIN", f"{root} has no {MAIN} branch")
     if revision is not None:
-        known = _git(root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}", check=False)
-        if known.stdout.strip() != revision or _git(root, "merge-base", "--is-ancestor", revision, f"refs/heads/{MAIN}", check=False).returncode:
-            raise SyncStop("REVISION_NOT_ON_MAIN", f"{revision} is not a commit SHA in the history of the ATC checkout's {MAIN}")
+        if _git(root, "merge-base", "--is-ancestor", revision, f"refs/heads/{MAIN}", check=False).returncode:
+            raise SyncStop("NOT_ON_MAIN", f"{revision} is not in the history of {MAIN} of {root}")
         return revision, release_tags(root, revision)[0], True
     release = installed_release(root)
     if release is not None:
@@ -950,12 +954,6 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
     return cli_conventions.OK
 
 
-def short_sha(value: str) -> str:
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", value):
-        raise argparse.ArgumentTypeError("expects a commit SHA of 7 to 40 hex characters")
-    return value.lower()
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc sync", allow_abbrev=False, **cli_conventions.form(
         "Write and commit the files Agent Traffic Control owns inside projects, or check them.",
@@ -972,7 +970,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="registered project names from workspace.yaml (default: every registered project)")
     parser.add_argument("--check", action="store_true",
                         help="write nothing; exit 1 when a sync would change anything or a project fails validation")
-    parser.add_argument("--revision", metavar="SHA", type=short_sha,
+    parser.add_argument("--revision", metavar="SHA",
                         help="render this commit on main (7 or more hex characters) instead of the latest release tag")
     cli_conventions.add_verbose(parser)
     cli_conventions.add_json(parser)
@@ -1028,7 +1026,7 @@ def root_main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     try:
         return _with_events(args.json, mode, lambda: run(mode, [], root, verbose=args.verbose, render_root=not args.check))
     except ValueError as exc:
-        print(f"ERROR SYNC {exc}", file=sys.stderr)
+        print(f"ERROR RUNTIME {exc}", file=sys.stderr)
         print("hint: fix the canonical skills named by shared/skills", file=sys.stderr)
         return cli_conventions.ERROR
 
@@ -1037,9 +1035,12 @@ def full_revision(root: Path, revision: str | None) -> str | None:
     """The full SHA ``revision`` names in the content repository of the workspace directory ``root``."""
     if revision is None:
         return None
-    found = _git(content_repository(root), "rev-parse", "--verify", "-q", f"{revision}^{{commit}}", check=False).stdout.strip()
-    if not found:
-        raise SyncStop("REVISION_NOT_ON_MAIN", f"{revision} names no commit in the content repository")
+    revision = cli_conventions.commit_sha(revision, "--revision")
+    repo = content_repository(root)
+    found = _git(repo, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}", check=False).stdout.strip()
+    # A ref whose name is hex wins over an abbreviated ID.
+    if not found.startswith(revision):
+        raise SyncStop("SHA_NOT_FOUND", f"{revision} names no commit of the content repository {repo}")
     return found
 
 
@@ -1061,23 +1062,21 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
                 code = refused("CHECKOUTS_STOPPED", f"{', '.join(STOPPED)} stopped or collide",
                                "the lines of each one name the fix")
             return after(target, code) if after else code
-    except SyncStop as stop:
+    except cli_conventions.Refusal as stop:
         if EVENTS is not None and TARGET_EVENT is None:
             TARGET_EVENT = {"revision": None, "tag": None, "named": revision is not None,
                             "stops": [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint}]}
-        return refused(stop.token, stop.detail, stop.hint)
+        return refused(stop.token, stop.detail, stop.hint, stop.code)
 
 
 def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
+    import managed_worktree as hw  # here, so that `atc doctor` starts and reports it when it is missing
     try:
-        projects = load_projects(root)
-        unknown = [name for name in args.projects if name not in projects]
-        if unknown:
-            return refused("PROJECT_UNKNOWN", f"{', '.join(unknown)} not registered in workspace.yaml",
-                           f"registered: {', '.join(sorted(projects)) or 'none'}; atc add NAME registers one",
-                           cli_conventions.ERROR)
-        selected = [(name, projects[name]) for name in args.projects] if args.projects else projects.items()
-        targets = [(name, (root / entry["repo"]).resolve()) for name, entry in selected]
+        projects = hw.workspace(root).projects
+        for name in args.projects:
+            if name not in projects:  # `root` is none of them: atc-maintain sync --root renders its adapters
+                raise workspace_files.unknown_project(name, sorted(projects))
+        targets = [(name, Path(projects[name].repo).resolve()) for name in args.projects or projects]
 
         def problems(target: Target, code: int) -> int:
             if mode != "check":
@@ -1092,10 +1091,12 @@ def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
 
         return run_at_target(mode, targets, root, args.revision, commit=mode == "sync", verbose=args.verbose,
                              tools=validator.load_skill_harnesses(root / "workspace.yaml"), after=problems)
+    except cli_conventions.Refusal as stop:
+        return refused(stop.token, stop.detail, stop.hint, stop.code)
     except ValueError as exc:
-        return refused("SYNC", str(exc), "fix workspace.yaml or the canonical skills it names", cli_conventions.ERROR)
+        return refused("RUNTIME", str(exc), "fix workspace.yaml or the canonical skills it names", cli_conventions.ERROR)
     except OSError as exc:
-        return refused("SYNC", str(exc), "fix what the error names, then run atc sync again", cli_conventions.ERROR)
+        return refused("RUNTIME", str(exc), "fix what the error names, then run atc sync again", cli_conventions.ERROR)
 
 
 if __name__ == "__main__":

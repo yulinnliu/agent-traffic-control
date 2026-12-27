@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import re
 import sys
 import tempfile
@@ -25,6 +24,7 @@ import managed_worktree as hw
 
 ROOT = hw.ROOT
 REFUSE_HINTS = {
+    "NO_MAIN": cli_conventions.NO_MAIN_HINT,
     "FETCH_FAILED": "restore access to origin (network, credentials), then run again",
     "MAIN_BEHIND_ORIGIN": "fast-forward local main to origin/main (git merge --ff-only origin/main), then run again",
     "MAIN_DIVERGED_FROM_ORIGIN": "the Owner decides how the local-only main commits reach origin",
@@ -76,18 +76,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def repositories(root: Path, names: list[str]) -> list[tuple[str, Path]]:
     """The main checkouts ``names`` select, every registered one (root first) when empty."""
-    try:
-        ws = hw.load_workspace(root, dict(os.environ))
-    except hw.Stop as exc:
-        raise cli_conventions.Refusal(exc.result.code, f"{exc.result.target}: {exc.result.detail}",
-                                      "fix workspace.yaml", cli_conventions.ERROR) from None
-    known = {"root": hw.root_project(ws), **ws.projects}
-    unknown = [name for name in names if name not in known]
-    if unknown:
-        raise cli_conventions.Refusal("PROJECT_UNKNOWN", f"{', '.join(unknown)} not registered in workspace.yaml",
-                                      f"registered: root, {', '.join(sorted(ws.projects)) or 'none'}",
-                                      cli_conventions.ERROR)
-    return [(name, Path(known[name].repo)) for name in (names or known)]
+    ws = hw.workspace(root)
+    return [(name, Path(hw.project(ws, name).repo)) for name in (names or [hw.root_project(ws).name, *ws.projects])]
 
 
 def count_commits(n: int) -> str:
@@ -103,6 +93,10 @@ def assess(name: str, repo: Path, steps: cli_conventions.Steps) -> tuple[cli_con
         return cli_conventions.Refusal("FETCH_FAILED", f"{name}: {gp.fetch_report(error).detail}",
                                        REFUSE_HINTS["FETCH_FAILED"]), None
     steps.begin()
+    if gp.rev(repo, "refs/heads/main") is None:
+        steps.done("ledger", "NO_MAIN")
+        return cli_conventions.Refusal("NO_MAIN", f"{name}: {repo} has no main branch", REFUSE_HINTS["NO_MAIN"],
+                                       cli_conventions.ERROR), None
     report, listing = gp.push_state(repo, "main")
     if report.verdict != "PUSH":
         steps.done("ledger", report.reason)

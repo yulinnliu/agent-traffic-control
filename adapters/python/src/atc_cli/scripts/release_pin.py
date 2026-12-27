@@ -261,8 +261,8 @@ def check(command: str, rest: list[str], root: Path, release: Release | None, cw
         return None
     import managed_worktree as hw
     try:
-        ws = hw.load_workspace(root, environ)
-    except hw.Stop:
+        ws = hw.workspace(root)
+    except cli_conventions.Refusal:
         return None
     repo = history(root)
     for project in targets(command, rest, ws, cwd):

@@ -71,13 +71,13 @@ line with the concrete next step.
 | Code | Next step |
 | --- | --- |
 | `ALREADY_EXISTS` | `atc task resume ID` |
-| `NOT_FOUND` | `atc task list -v` shows the task's worktree, if any |
+| `NO_WORKTREE` | `atc task list -v` shows the task's worktree, if any |
 | `HARNESS_UNKNOWN` | run from a harness session; never set its variables by hand |
 | `IDENTITY_MISMATCH` | stop and hand to the user — the directory, branch or lock disagree about who owns it |
 | `IDENTITY_AMBIGUOUS` | stop and hand to the user — the worktree has no lock, so nothing names its holder |
 | `PATH_UNSAFE` | stop and hand to the user; `detail` is one of `outside-root`, `protected`, `reparse`, `unregistered`, `resolved-mismatch`, `external-root-overlap` |
-| `DIRTY` | commit or discard the worktree's changes, then run it again |
-| `UNMERGED` | integrate the task first; an explicitly authorized abandonment uses `--abandon` |
+| `WORKTREE_DIRTY` | commit or discard the worktree's changes, then run it again |
+| `NOT_MERGED` | integrate the task first; an explicitly authorized abandonment uses `--abandon` |
 | `ARCHIVE_MISMATCH` | the tag `archive/<ID>` exists at another commit; ask the user |
 | `MAP_INVALID` | fix `workspace.yaml` at the root `atc` resolved (or the `ATC_ROOT` override) |
 | `UNKNOWN_PROJECT` | name a registered project with `--project` |

@@ -278,7 +278,7 @@ def worktree_item(ctx: hw.Context, branch: str, task: str, cwd: str, check: bool
     try:
         target, _ = hw.located(ctx, branch)
     except hw.Stop as stop:
-        if stop.result.code == "NOT_FOUND":
+        if stop.result.code == "NO_WORKTREE":
             return [] if archive else leftover_item(ctx, branch, check)
         return [f"REFUSED {stop.result.target} ({stop.result.code}: {stop.result.detail})"]
     if _real(cwd).is_relative_to(_real(target)):
@@ -304,7 +304,7 @@ def worktree_item(ctx: hw.Context, branch: str, task: str, cwd: str, check: bool
 
 def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bool = False, abandon: bool = False,
           verbose: bool = False, as_json: bool = False) -> int:
-    ws = task_records.workspace(root, environ)
+    ws = hw.workspace(root)
     project = task_records.project_of_task(ws, task)
     repo = Path(project.repo)
     branch, record = task_records.task_record(repo, task)

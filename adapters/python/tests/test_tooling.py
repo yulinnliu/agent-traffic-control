@@ -176,11 +176,38 @@ def test_missing_canonical_template_fails_without_project_reference(tmp_path: Pa
         sync_project.build_plan(project, root)
 
 
-def test_malformed_workspace_yaml_is_rejected(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
-    root, _ = make_workspace(tmp_path, tmp_path_factory)
-    write(root / "workspace.yaml", "projects: [not, a, mapping\n")
-    with pytest.raises(ValueError, match="not valid YAML"):
-        sync_project.load_projects(root)
+@pytest.mark.unit
+@pytest.mark.parametrize(("content", "cause"), [
+    (None, ": missing"), (b"projects: [not, a, mapping\n", "not valid YAML"), (b"\xff\xfe", "not UTF-8"),
+    (b"- a\n", "top level must be a mapping"), (b"[]\n", "top level must be a mapping"),
+    (b"projects: [a]\n", "'projects' must be a mapping"), (b"projects: ''\n", "'projects' must be a mapping"),
+], ids=["missing", "yaml", "encoding", "list", "empty list", "projects list", "projects text"])
+def test_a_map_that_cannot_be_used_is_map_invalid(tmp_path: Path, content: bytes | None, cause: str) -> None:
+    import cli_conventions
+    import workspace_files
+    path = tmp_path / "workspace.yaml"
+    if content is not None:
+        path.write_bytes(content)
+    with pytest.raises(cli_conventions.Refusal) as stopped:
+        workspace_files.read_map(path)
+    refused = stopped.value
+    assert (refused.token, refused.code, refused.hint) == ("MAP_INVALID", 2, workspace_files.MAP_HINT)
+    assert refused.detail.startswith(str(path)) and cause in refused.detail and "\n" not in refused.detail
+    workspace_files.FAILURES.clear()
+    assert workspace_files.load_and_check_workspace_yaml(path) == (None, {})
+    assert workspace_files.FAILURES == [refused.detail]
+    workspace_files.FAILURES.clear()
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("text", "projects"), [("", None), ("projects:\n", {}), ("projects: {}\n", {}),
+                                                ("projects:\n  a: 3\n", {"a": 3})],
+                         ids=["empty", "bare", "none", "a broken entry"])
+def test_a_map_reads_with_a_bare_projects_line_and_with_a_broken_entry(tmp_path: Path, text: str,
+                                                                       projects: dict | None) -> None:
+    import workspace_files
+    (tmp_path / "workspace.yaml").write_text(text, encoding="utf-8")
+    assert workspace_files.read_map(tmp_path / "workspace.yaml").get("projects") == projects
 
 
 @pytest.mark.unit

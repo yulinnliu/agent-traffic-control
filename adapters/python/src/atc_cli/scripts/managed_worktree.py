@@ -38,21 +38,19 @@ PERMISSION_TEXT = re.compile(r"permission denied|access is denied|operation not 
 
 HINTS = {
     "ALREADY_EXISTS": "atc task resume {task}",
-    "NOT_FOUND": "atc task list -v shows the task's worktree, if any",
+    "NO_WORKTREE": "atc task list -v shows the task's worktree, if any",
     "IDENTITY_MISMATCH": "the worktree or branch belongs to something else; ask the Owner",
     "IDENTITY_AMBIGUOUS": "the worktree's lock is missing, so its holder is unknown; ask the Owner",
     "PATH_UNSAFE": "stop and hand to the Owner",
-    "DIRTY": "commit or discard the worktree's changes, then run it again",
-    "UNMERGED": "integrate the task first, or close it with --abandon",
+    "WORKTREE_DIRTY": "commit or discard the worktree's changes, then run it again",
+    "NOT_MERGED": "integrate the task first, or close it with --abandon",
     "ARCHIVE_MISMATCH": "the tag archive/{task} exists at another commit; ask the Owner",
-    "MAP_INVALID": "fix workspace.yaml (or the ATC_ROOT override)",
-    "UNKNOWN_PROJECT": "name a registered project with --project",
     "PERMISSION_DENIED": "sandbox, ACL or a busy directory; leave the directory or get approval, then run it again",
     "UNSUPPORTED_ENVIRONMENT": "a local capability is missing; fix it before running it again",
     "CANDIDATE_LEFTOVER": "the next atc test prunes it",
     "CANDIDATE_IN_USE": "its run is still going; leave it until that ends",
 }
-ENVIRONMENT_CODES = {"MAP_INVALID", "UNKNOWN_PROJECT", "PERMISSION_DENIED", "UNSUPPORTED_ENVIRONMENT"}
+ENVIRONMENT_CODES = {"PERMISSION_DENIED", "UNSUPPORTED_ENVIRONMENT"}
 
 
 @dataclass
@@ -64,7 +62,7 @@ class Result:
 
 
 def refusal(result: Result, task: str = "ID") -> cli_conventions.Refusal:
-    """``result`` as the refusal a command prints: exit 2 when the environment or the map is at fault."""
+    """``result`` as the refusal a command prints: exit 2 when the environment is at fault."""
     detail = ": ".join(filter(None, (result.target, result.detail)))
     return cli_conventions.Refusal(result.code, detail, HINTS[result.code].format(task=task),
                                    cli_conventions.ERROR if result.code in ENVIRONMENT_CODES else cli_conventions.STOP)
@@ -127,17 +125,17 @@ def disjoint(a: str, b: str) -> bool:
     return not (within(a, b) or within(b, a))
 
 
-def load_workspace(root: Path, environ: dict[str, str]) -> Workspace:
+def workspace(root: Path) -> Workspace:
+    """The validated map of the workspace directory ``root``, or the refusal MAP_INVALID with every problem."""
     root_str = os.path.normpath(str(root))
-    problems = [f"{var}: {p}" for var, p in workspace_files.workspace_env_problems(root, environ).items() if p]
     workspace_files.FAILURES.clear()
     configured, entries = workspace_files.load_and_check_workspace_yaml(root / "workspace.yaml")
-    problems += workspace_files.FAILURES
+    problems = list(workspace_files.FAILURES)
     workspace_files.FAILURES.clear()
     if configured and key(os.path.expanduser(configured)) != key(root_str):
         problems.append(f"workspace_root {configured} does not match the checkout {root_str}")
     if problems:
-        raise Stop(Result("MAP_INVALID", root_str, "; ".join(problems)))
+        raise workspace_files.map_invalid("; ".join(problems))
     projects = {
         name: Project(name, *(os.path.normpath(os.path.join(root_str, entry[f])) for f in ("repo", "worktrees", "state")))
         for name, entry in entries.items()
@@ -169,10 +167,16 @@ def infer_project(ws: Workspace, cwd: str) -> Project | None:
     return max(matches, key=lambda m: m[0])[1] if matches else None
 
 
-def project_named(ws: Workspace, name: str) -> Project:
+def registered(ws: Workspace) -> list[str]:
+    """The names `--project` takes: `root`, then the registered projects."""
+    return [workspace_files.ROOT_TOPICS_NAME, *sorted(ws.projects)]
+
+
+def project(ws: Workspace, name: str) -> Project:
+    """The registered project ``name``, or `root`; else the refusal UNKNOWN_PROJECT."""
     found = root_project(ws) if name == workspace_files.ROOT_TOPICS_NAME else ws.projects.get(name)
     if found is None:
-        raise Stop(Result("UNKNOWN_PROJECT", name, f"registered: {', '.join(sorted(ws.projects)) or 'none'}"))
+        raise workspace_files.unknown_project(name, registered(ws))
     return found
 
 
@@ -436,10 +440,9 @@ class Context:
     externals: list[ExternalRoot]
 
 
-def context(root: Path, environ: dict[str, str], project: str, home: str | None = None) -> Context:
-    ws = load_workspace(root, environ)
-    found = project_named(ws, project)
-    return Context(ws, found, external_roots(ws, environ, home if home is not None else os.path.expanduser("~")))
+def context(root: Path, environ: dict[str, str], name: str, home: str | None = None) -> Context:
+    ws = workspace(root)
+    return Context(ws, project(ws, name), external_roots(ws, environ, home if home is not None else os.path.expanduser("~")))
 
 
 def commit_of(repo: str, rev: str) -> str | None:
@@ -506,7 +509,7 @@ def located(ctx: Context, branch: str) -> tuple[str, dict]:
     """The worktree of ``branch``, checked: registered, directly under the project's worktrees root, safe."""
     entry = find(ctx, branch)
     if entry is None:
-        raise Stop(Result("NOT_FOUND", ctx.project.worktrees, f"no worktree has {branch} checked out",
+        raise Stop(Result("NO_WORKTREE", ctx.project.worktrees, f"no worktree has {branch} checked out",
                           {"branch_present": branch_present(ctx.project.repo, branch)}))
     target = entry["worktree"]
     check_target_path(ctx.ws, ctx.project, target, ctx.externals)
@@ -519,7 +522,7 @@ def located(ctx: Context, branch: str) -> tuple[str, dict]:
 def resume(ctx: Context, branch: str) -> Result:
     target, entry = located(ctx, branch)
     if not os.path.isdir(target):
-        return Result("NOT_FOUND", target, "registered but the directory is missing")
+        return Result("NO_WORKTREE", target, "registered but the directory is missing")
     behind = git_ok(ctx.project.repo, "rev-list", "--count", f"{entry.get('HEAD', '')}..main")
     return Result("OK", target, evidence={"branch": branch, "behind_main": int(behind)})
 
@@ -582,7 +585,7 @@ def assess(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
     """Whether the worktree of ``branch`` may be removed: (refusal or None, target, entry). Changes nothing."""
     target, entry = located(ctx, branch)
     if not os.path.isdir(target):
-        return Result("NOT_FOUND", target, "registered but the directory is missing"), target, entry
+        return Result("NO_WORKTREE", target, "registered but the directory is missing"), target, entry
     if (problem := lock_problem(target, entry)) is not None:
         return problem, target, entry
     try:
@@ -591,9 +594,9 @@ def assess(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
         return Result("UNSUPPORTED_ENVIRONMENT", target, str(exc)), target, entry
     dirty = report.evidence.get("dirty_paths", [])
     if report.reason == "WORKTREE_DIRTY" or (abandon and dirty):
-        return Result("DIRTY", target, "uncommitted or untracked changes", {"dirty_paths": dirty}), target, entry
+        return Result("WORKTREE_DIRTY", target, "uncommitted or untracked changes", {"dirty_paths": dirty}), target, entry
     if report.verdict != "REMOVABLE" and not (abandon and report.reason == "NOT_MERGED"):
-        code = "UNMERGED" if report.reason == "NOT_MERGED" else "PATH_UNSAFE"
+        code = report.reason if report.reason == "NOT_MERGED" else "PATH_UNSAFE"
         return Result(code, target, report.detail), target, entry
     if abandon:
         tag = ARCHIVE_PREFIX + task_id
@@ -636,7 +639,7 @@ def remove(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
     if removed.returncode != 0:
         restoration = restoration_evidence(repo, target, reason)
         if "modified or untracked" in removed.stderr.lower():
-            return Result("DIRTY", target, "git refused removal", {"git": first_line(removed.stderr), **restoration})
+            return Result("WORKTREE_DIRTY", target, "git refused removal", {"git": first_line(removed.stderr), **restoration})
         return mutation_failure(repo, target, "remove failed", removed, restoration)
     if abandon:
         # Verify the archive tag and compare-and-delete the branch in one ref transaction.
@@ -687,7 +690,7 @@ def remove_leftover(ctx: Context, branch: str, check: bool = False) -> Result | 
         if main_tip is None:
             return Result("UNSUPPORTED_ENVIRONMENT", target, "cannot resolve main")
         if not is_ancestor(repo, tip, main_tip):
-            return Result("UNMERGED", target, f"branch {branch} is not merged into main")
+            return Result("NOT_MERGED", target, f"branch {branch} is not merged into main")
     evidence: dict = {"branch": branch, "branch_present": tip is not None, "branch_kept": False}
     if check:
         return Result("OK", target, "leftover", evidence)
@@ -778,12 +781,14 @@ def removability(evidence: dict) -> str:
 def readiness(root: Path, environ: dict[str, str], home: str) -> tuple[str, str]:
     """The doctor line: contract, Git support and disjoint external roots."""
     try:
-        ws = load_workspace(root, environ)
+        ws = workspace(root)
         if not git_available(ws.root):
             return "ERROR", f"contract {CONTRACT}; git is not available"
         lock_reason = supports_lock_reason(ws.root)
     except Stop as stop:
         return "ERROR", f"contract {CONTRACT}; {stop.result.code}: {stop.result.detail}"
+    except cli_conventions.Refusal as refused:
+        return "ERROR", f"contract {CONTRACT}; {refused.token}: {refused.detail}"
     externals = external_roots(ws, environ, home)
     overlaps = [f"{r.tool} {r.path} ({r.evidence}) overlaps {p.name}"
                 for p in ws.projects.values() for r in overlapping_roots(p, externals)]

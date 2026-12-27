@@ -155,6 +155,12 @@ def test_reading_fixing_and_map_commands_stay_usable_under_a_mismatch(ws: Ws, ca
     assert ws.check(*call) is None
 
 
+def test_a_map_that_cannot_be_used_is_left_to_the_command(ws: Ws) -> None:
+    assert ws.check("integrate", "DEMO-0001") is not None
+    (ws.root / "workspace.yaml").write_text("projects: [\n", encoding="utf-8")
+    assert ws.check("integrate", "DEMO-0001") is None
+
+
 @pytest.mark.parametrize("call", [("push", "root"), ("integrate", "ATC-0001"), ("task", "create", "x", "--project",
                                                                                     "root"),
                                   ("task", "update", "ATC-0001", "--decision", "DEMO-0001"),
@@ -305,7 +311,7 @@ def test_g65_an_installed_commit_off_main_is_an_error(ws: Ws) -> None:
     git(ws.root, "checkout", "-q", "main")
     put(ws.root, {"main.txt": "x\n"})
     check, state = doctor.skew_check(ws.root, record(side))
-    assert (check.status, state) == ("ERROR", "ATC_NOT_ON_MAIN")
+    assert (check.status, state) == ("ERROR", "RELEASE_NOT_ON_MAIN")
     assert check.detail.endswith(f'uv tool install --force "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
 
 
@@ -317,7 +323,7 @@ def test_a_main_behind_the_installed_release_is_brought_to_it(ws: Ws, tagged: bo
         git(ws.root, "tag", "v0.7.0")
     git(ws.root, "checkout", "-q", "main")
     check, state = doctor.skew_check(ws.root, record(newer, "v0.7.0"))
-    assert (check.status, state) == ("ERROR", "ATC_NOT_ON_MAIN") and "uv tool install" not in check.detail
+    assert (check.status, state) == ("ERROR", "RELEASE_NOT_ON_MAIN") and "uv tool install" not in check.detail
     target = "v0.7.0" if tagged else newer
     assert f'git -C "{ws.root}" merge --ff-only {target}' in check.detail
     git(ws.root, "merge", "-q", "--ff-only", target)
@@ -478,7 +484,7 @@ def test_a_table_that_does_not_compose_names_the_skew_that_holds(ws: Ws, monkeyp
     monkeypatch.setattr(release_pin, "direct_url", lambda: record(newer, "v0.7.0"))
     table = next(c for c in doctor.apply_skew(DRIFT, *doctor.skew_check(ws.root)) if c.name == "pretooluse table")
     for text in (table.detail, guard.skew_hint(ws.root)):
-        assert "ATC_NOT_ON_MAIN: " in text and "older than main" not in text
+        assert "RELEASE_NOT_ON_MAIN: " in text and "older than main" not in text
         assert ("main is only behind it" in text) is behind
         assert (f'git -C "{ws.root}" merge --ff-only v0.7.0' in text) is behind
         assert ("uv tool install" in text) is not behind

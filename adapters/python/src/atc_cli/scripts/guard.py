@@ -16,10 +16,12 @@ from pathlib import Path
 
 import cli_conventions
 import generate_enforcement as ge
+import git_preflight as gp
 import hook_state
 from hook_report import (_table_of, compose, directory_warning, entries,
-                         groups, report, settings_files, stop_of, warnings)
+                         groups, report, settings_files, stop_of, table_refusal, warnings)
 from pretooluse_hook import MAINTAIN
+import workspace_files
 
 ROOT = Path(__file__).resolve().parents[5]
 
@@ -55,7 +57,7 @@ def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, st
     """Refusals, each (token, detail, the command that fixes it or None): replace refs, alternates, a `main` behind
     its upstream or diverged from it; and the lines naming each Git input against its upstream,
     `refs/remotes/origin/main` as this checkout last fetched it: informative only, since an agent can move that ref
-    too."""
+    too. Refusal(`GIT_FAILED`) when Git cannot compare the two."""
     refusals: list[tuple[str, str, str | None]] = []
     lines: list[str] = []
     for source in sources or []:
@@ -74,18 +76,17 @@ def inspect_sources(sources: list[dict], home: Path) -> tuple[list[tuple[str, st
         if not upstream:
             lines.append(f"  {source['label']} {repo}@{main} (no upstream to compare)")
             continue
-        if hook_state.git(repo, ["merge-base", "--is-ancestor", upstream[0], "refs/heads/main"], home).returncode:
-            if hook_state.git(repo, ["merge-base", "--is-ancestor", "refs/heads/main", upstream[0]], home).returncode:
-                refusals.append(("MAIN_DIVERGED", f"{source['label']} {repo}: main {main[:12]} does not descend from "
-                                                  f"origin/main {upstream[0][:12]}", None))
-                continue
-            behind = _git_lines(repo, ["rev-list", "--count", f"refs/heads/main..{upstream[0]}"], home)
-            refusals.append(("MAIN_BEHIND_ORIGIN", f"{source['label']} {repo}: main {main[:12]} is "
-                             f"{behind[0] if behind else '?'} commits behind origin/main {upstream[0][:12]}",
-                             f'git -C "{repo}" merge --ff-only origin/main'))
+        try:
+            state = gp.origin_state(repo, "main", main)
+        except gp.GitError as exc:
+            raise cli_conventions.Refusal("GIT_FAILED", f"{source['label']} {repo}: {exc}",
+                                          "fix what Git's message names, then run it again",
+                                          cli_conventions.ERROR) from None
+        if behind := gp.origin_stop(state, "main", main):
+            fix = f'git -C "{repo}" merge --ff-only origin/main' if behind[0] == "MAIN_BEHIND_ORIGIN" else None
+            refusals.append((behind[0], f"{source['label']} {repo}: {behind[1]}", fix))
             continue
-        ahead = _git_lines(repo, ["rev-list", "--count", f"{upstream[0]}..refs/heads/main"], home)
-        count = int(ahead[0]) if ahead else 0
+        count = state["main_ahead_of_origin"]
         lines.append(f"  {source['label']} {repo}@{main}" + (f" ({count} commits ahead of origin/main)" if count
                                                             else " (= origin/main)"))
         lines += [f"    changes policies/: {line}" for line in
@@ -130,9 +131,12 @@ def _refuse(token: str, detail: str, hint: str, as_json: bool) -> int:
 def _composed(workspace: Path, home: Path, atc_home: Path, as_json: bool, command: str) -> dict | int:
     result = compose(workspace, home, atc_home)
     if "failure" in result:
-        return _refuse(result["failure"]["token"], result["failure"]["detail"],
-                       f"fix it, then run atc guard {command} again", as_json)
-    refusals, lines = inspect_sources(result.get("sources"), home)
+        return cli_conventions.refuse(table_refusal(result["failure"]["token"], result["failure"]["detail"],
+                                                    f"fix it, then run atc guard {command} again"), as_json)
+    try:
+        refusals, lines = inspect_sources(result.get("sources"), home)
+    except cli_conventions.Refusal as refusal:
+        return cli_conventions.refuse(refusal, as_json)
     if refusals:
         steps = [step for _, _, step in refusals if step]
         if len(steps) < len(refusals):
@@ -265,9 +269,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT, home: Path | None = N
     home = Path(home) if home is not None else ge.default_home()
     atc_home = ge.default_atc_home(home)
     workspace = (root / "workspace.yaml").absolute()
-    if not workspace.is_file():
-        return cli_conventions.refuse(cli_conventions.Refusal("WORKSPACE_MISSING", f"{workspace} is missing",
-                                                              "atc init"), args.json)
+    try:
+        workspace_files.read_map(workspace)
+    except cli_conventions.Refusal as refusal:
+        return cli_conventions.refuse(refusal, args.json)
     if args.install:
         return install(workspace, home, atc_home, args.json)
     if args.reset:

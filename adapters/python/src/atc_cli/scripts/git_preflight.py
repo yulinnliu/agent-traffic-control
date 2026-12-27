@@ -41,8 +41,8 @@ FULL_SHA = re.compile(r"[0-9a-f]{40}")
 
 REASONS = {
     "NO_REVIEWED_SHA": "no reviewed SHA given; integration requires a formal review bound to a commit",
-    "REVIEWED_SHA_INVALID": "the reviewed SHA is not a full SHA or a prefix of 12 or more hexadecimal characters",
-    "REVIEWED_SHA_UNKNOWN": "the reviewed SHA does not resolve to a commit in this repository",
+    "SHA_INVALID": "the reviewed SHA is not a full SHA or a prefix of 12 or more hexadecimal characters",
+    "SHA_NOT_FOUND": "the reviewed SHA does not resolve to a commit in this repository",
     "AMBIGUOUS_SHA": "the prefix matches several objects in this repository",
     "REVIEW_REWRITTEN": "the reviewed SHA is not an ancestor of the topic tip; reviewed history was rewritten",
     "UNREVIEWED_COMMITS": "the topic tip has commits after the reviewed SHA; review the delta first",
@@ -86,8 +86,8 @@ _RECONCILE = (
 # that is a row of it, otherwise the `Command results` table's step.
 NEXT = {
     "NO_REVIEWED_SHA": _RUN_WITH_REVIEWED,
-    "REVIEWED_SHA_INVALID": _RUN_WITH_REVIEWED,
-    "REVIEWED_SHA_UNKNOWN": _RUN_WITH_REVIEWED,
+    "SHA_INVALID": _RUN_WITH_REVIEWED,
+    "SHA_NOT_FOUND": _RUN_WITH_REVIEWED,
     "AMBIGUOUS_SHA": "run again with a longer prefix or the full SHA the formal review named",
     "REVIEW_REWRITTEN": _REVIEW_DELTA,
     "UNREVIEWED_COMMITS": _REVIEW_DELTA,
@@ -415,13 +415,13 @@ def merge_preflight(repo: Path, branch: str, reviewed: str | None, main: str = "
         return report("STOP", "NO_REVIEWED_SHA")
     if not REVIEWED_SHA.fullmatch(reviewed):
         ev["reviewed_state"] = "invalid"
-        return report("STOP", "REVIEWED_SHA_INVALID")
+        return report("STOP", "SHA_INVALID")
     reviewed_full = rev(repo, reviewed)
     # A ref whose name looks like hex takes precedence over an abbreviated
     # object ID; only a commit whose ID starts with the input counts.
     if reviewed_full is None or not reviewed_full.startswith(reviewed.lower()):
         ev["reviewed_state"] = "unknown"
-        return report("STOP", "REVIEWED_SHA_UNKNOWN")
+        return report("STOP", "SHA_NOT_FOUND")
     ev["reviewed_sha"] = reviewed_full
     if not is_ancestor(repo, reviewed_full, topic_tip):
         ev["reviewed_state"] = "rewritten"

@@ -179,28 +179,16 @@ def toplevel(directory: Path) -> Path | None:
     return Path(run.stdout.strip()) if run.returncode == 0 and run.stdout.strip() else None
 
 
-def workspace(root: Path, environ: dict[str, str]):
-    try:
-        return hw.load_workspace(root, environ)
-    except hw.Stop as stop:
-        raise hw.refusal(replace(stop.result, target="")) from None
-
-
 def project_of(ws, cwd: str, project: str | None):
     """The project ``project`` names, else the one holding ``cwd``; the root for the rest of the root checkout."""
-    registered = f"registered: {', '.join(sorted(ws.projects)) or 'none'}"
     if project is not None:
-        try:
-            return hw.project_named(ws, project)
-        except hw.Stop:
-            raise Refusal("UNKNOWN_PROJECT", f"{project}; {registered}", "name a registered project with --project",
-                          cli_conventions.ERROR) from None
+        return hw.project(ws, project)
     found = hw.infer_project(ws, cwd)
     if found is None and hw.within(cwd, ws.root):
         return hw.root_project(ws)
     if found is None:
-        raise Refusal("UNKNOWN_PROJECT", f"{cwd} is in no registered project; {registered}",
-                      "pass --project NAME (root for the workspace root)", cli_conventions.ERROR)
+        raise Refusal("UNKNOWN_PROJECT", f"{cwd} is in no registered project; registered: "
+                      f"{', '.join(hw.registered(ws))}", "pass --project NAME (root for the workspace root)", cli_conventions.ERROR)
     return found
 
 
@@ -221,11 +209,19 @@ def project_of_task(ws, task_id: str, project: str | None = None):
     if len(found) != 1:
         which = "no repository" if not found else ", ".join(p.name for p in found)
         raise Refusal("UNKNOWN_TASK", f"{which} declares the prefix of {task_id} on main",
-                      "check the ID; atc task list --all lists every task", cli_conventions.ERROR)
+                      UNKNOWN_TASK_HINT, cli_conventions.ERROR)
     if project is not None and project != found[0].name:
         raise Refusal("PROJECT_MISMATCH", f"{task_id} is a task of {found[0].name}, not of {project}",
                       "leave --project out; the ID names the project", cli_conventions.ERROR)
     return found[0]
+
+
+UNKNOWN_TASK_HINT = "check the ID; atc task list --all lists every task"
+
+
+def unknown_task(repo: Path | str, task_id: str) -> Refusal:
+    return Refusal("UNKNOWN_TASK", f"no branch or tag of {repo} holds {TASKS_DIR}/{task_id}.yaml", UNKNOWN_TASK_HINT,
+                   cli_conventions.ERROR)
 
 
 def task_record(repo: Path, task_id: str) -> tuple[str | None, dict]:
@@ -234,8 +230,7 @@ def task_record(repo: Path, task_id: str) -> tuple[str | None, dict]:
     copies = ref_copies(repo, local_branches(repo), tags=True)
     found = copies.get(task_id)
     if not found:
-        raise Refusal("UNKNOWN_TASK", f"no branch or tag of {repo} holds {TASKS_DIR}/{task_id}.yaml",
-                      "check the ID; atc task list --all lists every task", cli_conventions.ERROR)
+        raise unknown_task(repo, task_id)
     own = next((record for ref, record in found.items() if record.get("branch") == ref), None)
     record = own or found.get(MAIN) or next(iter(found.values()))
     branch = record.get("branch")
@@ -394,7 +389,7 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     title = title or fields["title"]
     scope = scope or fields.get("scope") or title
     decisions = fields.get("decisions", [])
-    ws = workspace(root, environ)
+    ws = hw.workspace(root)
     target = project_of(ws, cwd, project)
     repo = Path(target.repo)
     harness = hw.detect_harness(environ)
@@ -491,7 +486,7 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
            tests: str | None, decisions: list[str], file: Path | None) -> list[str]:
     """Apply the changes to the record in the task's worktree in one commit; the changed field names."""
     fields = read_task_file(file) if file is not None else {}
-    ws = workspace(root, environ)
+    ws = hw.workspace(root)
     target = project_of_task(ws, task_id)
     repo = Path(target.repo)
     branch, _ = task_record(repo, task_id)
@@ -656,7 +651,7 @@ def is_finished(repo: Path, task_id: str) -> bool:
 def tasks(name: str, repo: Path) -> list[dict]:
     if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{MAIN}", check=False).returncode != 0:
         raise Refusal("NO_MAIN", f"{repo} has no {MAIN} branch",
-                      f"create {MAIN} in that repository, or fix its path in workspace.yaml", cli_conventions.ERROR)
+                      cli_conventions.NO_MAIN_HINT, cli_conventions.ERROR)
     branches = local_branches(repo)
     integrations = gp.read_integrations(repo)
     invalid: list[str] = []
@@ -679,7 +674,7 @@ def tasks(name: str, repo: Path) -> list[dict]:
             "conflict": len(bound) > 1,
         })
     if invalid:
-        print(f"WARNING INVALID_RECORD {name}: {len(invalid)} record(s) are not a YAML mapping", file=sys.stderr)
+        print(f"WARNING RECORD_INVALID {name}: {len(invalid)} record(s) are not a YAML mapping", file=sys.stderr)
     return rows
 
 
@@ -727,7 +722,7 @@ def render(rows: list[dict], with_project: bool, found: list[dict]) -> list[str]
 
 def resume(root: Path, environ: dict[str, str], task_id: str) -> tuple[Path, int]:
     """The absolute path of the task's worktree, and how many commits `main` is ahead of its branch."""
-    ws = workspace(root, environ)
+    ws = hw.workspace(root)
     target = project_of_task(ws, task_id)
     branch, _ = task_record(Path(target.repo), task_id)
     try:

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import git_history
+import cli_conventions
 import managed_worktree as hw
 
 pytestmark = pytest.mark.integration
@@ -121,12 +122,11 @@ def refusal(call) -> hw.Result:
         return stop.result
 
 
-def stop_result(call) -> hw.Result:
-    try:
+def map_refusal(call) -> cli_conventions.Refusal:
+    with pytest.raises(cli_conventions.Refusal) as stopped_:
         call()
-    except hw.Stop as stop:
-        return stop.result
-    raise AssertionError("expected a refusal")
+    assert stopped_.value.code == cli_conventions.ERROR
+    return stopped_.value
 
 
 def intercept(monkeypatch: pytest.MonkeyPatch, verb: tuple[str, ...], respond) -> None:
@@ -180,22 +180,24 @@ def test_identity_is_harness_plus_task_id() -> None:
 
 def test_malformed_map_is_map_invalid(ws: Workspace) -> None:
     (ws.root / "workspace.yaml").write_text("version: 1\nworkspace_root: 3\n", encoding="utf-8")
-    assert stop_result(lambda: hw.context(ws.root, {}, PROJECT)).code == "MAP_INVALID"
+    assert map_refusal(lambda: hw.context(ws.root, {}, PROJECT)).token == "MAP_INVALID"
 
 
 def test_map_root_that_is_not_this_checkout_is_map_invalid(ws: Workspace, tmp_path: Path) -> None:
     text = (ws.root / "workspace.yaml").read_text(encoding="utf-8").replace(str(ws.root), str(tmp_path / "elsewhere"))
     (ws.root / "workspace.yaml").write_text(text, encoding="utf-8")
-    assert stop_result(lambda: hw.context(ws.root, {}, PROJECT)).code == "MAP_INVALID"
+    assert map_refusal(lambda: hw.context(ws.root, {}, PROJECT)).token == "MAP_INVALID"
 
 
-def test_atc_root_override_pointing_elsewhere_is_map_invalid(ws: Workspace, tmp_path: Path) -> None:
-    assert stop_result(lambda: hw.context(ws.root, {"ATC_ROOT": str(tmp_path)}, PROJECT)).code == "MAP_INVALID"
+def test_the_resolved_root_wins_over_another_atc_root(ws: Workspace, tmp_path: Path) -> None:
+    """`--root` comes before `$ATC_ROOT` (CLI.md § Root resolution): the variable never refuses a named root."""
+    assert hw.context(ws.root, {"ATC_ROOT": str(tmp_path)}, PROJECT).project.name == PROJECT
 
 
 def test_an_unknown_project_is_refused_with_the_registered_names(ws: Workspace) -> None:
-    result = stop_result(lambda: hw.context(ws.root, {}, "missing"))
-    assert (result.code, result.detail) == ("UNKNOWN_PROJECT", f"registered: {PROJECT}")
+    refused = map_refusal(lambda: hw.context(ws.root, {}, "missing"))
+    assert (refused.token, refused.detail) == ("UNKNOWN_PROJECT", "missing is not registered in workspace.yaml")
+    assert refused.hint == f"registered: root, {PROJECT}; atc add NAME registers one"
 
 
 def two_projects(ws: Workspace) -> Path:
@@ -210,7 +212,7 @@ def two_projects(ws: Workspace) -> Path:
 
 def test_project_is_inferred_from_the_repository_and_its_worktrees(ws: Workspace) -> None:
     other = two_projects(ws)
-    workspace = hw.load_workspace(ws.root, {})
+    workspace = hw.workspace(ws.root)
     assert hw.infer_project(workspace, str(ws.repo / "sub")).name == PROJECT
     assert hw.infer_project(workspace, str(ws.worktrees / f"claude+{TASK}")).name == PROJECT
     assert hw.infer_project(workspace, str(other)).name == "other"
@@ -227,7 +229,7 @@ def root_repo(ws: Workspace) -> Path:
 
 def test_root_worktrees_are_inferred_only_under_their_own_root(ws: Workspace) -> None:
     topics = root_repo(ws)
-    workspace = hw.load_workspace(ws.root, {})
+    workspace = hw.workspace(ws.root)
     assert hw.infer_project(workspace, str(topics / f"claude+{TASK}")).name == "root"
     assert hw.infer_project(workspace, str(ws.root)) is None
 
@@ -260,7 +262,7 @@ def test_worktrees_outside_the_workspace_root_are_refused(ws: Workspace) -> None
 
 def test_a_worktrees_root_equal_to_the_workspace_root_is_refused(ws: Workspace) -> None:
     """The map validator rejects this value, so the check is driven with the Project directly."""
-    workspace = hw.load_workspace(ws.root, {})
+    workspace = hw.workspace(ws.root)
     project = hw.Project(PROJECT, str(ws.repo), str(ws.root), None)
     with pytest.raises(hw.Stop) as stop:
         hw.check_target_path(workspace, project, str(ws.root / f"claude+{TASK}"), [])
@@ -277,7 +279,7 @@ def test_another_projects_state_directory_is_protected(ws: Workspace) -> None:
 
 
 def test_the_project_repository_is_never_a_target_path(ws: Workspace) -> None:
-    workspace = hw.load_workspace(ws.root, {})
+    workspace = hw.workspace(ws.root)
     project = workspace.projects[PROJECT]
     with pytest.raises(hw.Stop) as stop:
         hw.check_target_path(workspace, project, str(ws.repo), [])
@@ -313,7 +315,7 @@ def test_claude_native_root_overlapping_the_worktrees_is_refused(ws: Workspace) 
 
 
 def test_external_roots_record_their_evidence_level(ws: Workspace, tmp_path: Path) -> None:
-    workspace = hw.load_workspace(ws.root, {})
+    workspace = hw.workspace(ws.root)
     missing = {"CODEX_HOME": str(tmp_path / "codex-missing")}
     roots = hw.external_roots(workspace, missing, str(ws.home))
     assert [(r.tool, r.evidence) for r in roots] == [("codex-app", "DOCUMENTED"), ("claude-code", "DOCUMENTED"),
@@ -507,7 +509,7 @@ def test_git_refusing_a_dirty_removal_is_dirty_and_restores_the_lock(ws: Workspa
     intercept(monkeypatch, ("worktree", "remove"),
               failing(f"fatal: '{path}' contains modified or untracked files, use --force to delete it\n"))
     result = refusal(lambda: hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK))
-    assert (result.code, result.detail) == ("DIRTY", "git refused removal")
+    assert (result.code, result.detail) == ("WORKTREE_DIRTY", "git refused removal")
     assert result.evidence["lock_restored"] is True
     assert ws.locked(path) == LOCK
 
@@ -538,7 +540,7 @@ def test_lock_restored_comes_from_the_read_back_not_the_command(ws: Workspace, m
 
 @pytest.mark.parametrize("stderr, code, detail", [
     ("error: simulated busy directory\n", "PERMISSION_DENIED", "remove failed"),
-    ("fatal: 'x' contains modified or untracked files, use --force to delete it\n", "DIRTY", "git refused removal"),
+    ("fatal: 'x' contains modified or untracked files, use --force to delete it\n", "WORKTREE_DIRTY", "git refused removal"),
 ], ids=["busy", "dirty"])
 def test_unobservable_read_back_is_null_and_keeps_the_removal_result(ws: Workspace, monkeypatch: pytest.MonkeyPatch,
                                                                      stderr: str, code: str, detail: str) -> None:
@@ -634,7 +636,7 @@ def test_branch_is_kept_when_git_refuses_to_delete_it(ws: Workspace) -> None:
 def test_removal_of_another_harness_identity_finds_nothing(ws: Workspace) -> None:
     path = merged_task(ws)
     result = refusal(lambda: hw.remove(ws.ctx(), f"codex+{TASK}", task_id=TASK))
-    assert result.code == "NOT_FOUND"
+    assert result.code == "NO_WORKTREE"
     assert path.is_dir() and ws.locked(path) == LOCK
 
 
@@ -650,13 +652,13 @@ def test_resume_reports_how_far_main_moved(ws: Workspace) -> None:
 
 
 def test_resume_of_a_missing_task_never_creates(ws: Workspace) -> None:
-    assert stopped(lambda: hw.resume(ws.ctx(), f"claude+{TASK}")) == "NOT_FOUND"
+    assert stopped(lambda: hw.resume(ws.ctx(), f"claude+{TASK}")) == "NO_WORKTREE"
     assert not ws.worktrees.exists()
 
 
 def test_resume_of_another_harness_identity_finds_nothing(ws: Workspace) -> None:
     hw.create(ws.ctx(), "claude", TASK)
-    assert stopped(lambda: hw.resume(ws.ctx(), f"dsh+{TASK}")) == "NOT_FOUND"
+    assert stopped(lambda: hw.resume(ws.ctx(), f"dsh+{TASK}")) == "NO_WORKTREE"
     assert ws.locked(ws.worktrees / f"claude+{TASK}") == LOCK
 
 
@@ -689,7 +691,7 @@ def test_remove_keeps_an_unmerged_worktree(ws: Workspace) -> None:
     target = ws.worktrees / f"claude+{TASK}"
     commit(target, "work.txt", "work\n")
     result = hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK)
-    assert result.code == "UNMERGED"
+    assert result.code == "NOT_MERGED"
     assert target.is_dir() and ws.branch_exists(f"claude+{TASK}")
 
 
@@ -698,7 +700,7 @@ def test_remove_keeps_a_dirty_worktree(ws: Workspace) -> None:
     target = ws.worktrees / f"claude+{TASK}"
     (target / "scratch.txt").write_text("unsaved\n", encoding="utf-8")
     result = hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK)
-    assert result.code == "DIRTY"
+    assert result.code == "WORKTREE_DIRTY"
     assert target.is_dir()
 
 
@@ -1025,7 +1027,7 @@ def test_abandon_refuses_a_dirty_worktree(ws: Workspace) -> None:
     commit(path, "work.txt", "work\n")
     (path / "uncommitted.txt").write_text("x", encoding="utf-8")
     result = refusal(lambda: hw.remove(ws.ctx(), f"claude+{TASK}", abandon=True, task_id=TASK))
-    assert result.code == "DIRTY"
+    assert result.code == "WORKTREE_DIRTY"
     assert path.is_dir() and (path / "uncommitted.txt").exists()
     assert run_git(ws.repo, "tag", "--list", f"archive/{TASK}") == ""
 
@@ -1101,3 +1103,9 @@ def test_readiness_names_contract_2_and_refuses_an_unverified_root(ws: Workspace
     assert status == "READY" and detail.startswith(f"contract {hw.CONTRACT};")
     status, detail = hw.readiness(ws.root, codex_home(tmp_path, "[desktop\n"), str(ws.home))
     assert status == "ERROR" and "codex-app root unverified" in detail
+
+
+def test_readiness_names_a_map_that_cannot_be_used(ws: Workspace) -> None:
+    (ws.root / "workspace.yaml").write_text("projects: [\n", encoding="utf-8")
+    status, detail = hw.readiness(ws.root, {}, str(ws.home))
+    assert status == "ERROR" and detail.startswith(f"contract {hw.CONTRACT}; MAP_INVALID: ")

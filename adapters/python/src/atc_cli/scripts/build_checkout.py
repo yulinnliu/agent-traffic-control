@@ -14,7 +14,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -61,13 +60,15 @@ def build_parser() -> argparse.ArgumentParser:
 def resolve(repo: str, sha: str, task: tuple[str, str | None] | None = None) -> str:
     """The full SHA of ``sha`` when it is a commit in the history of ``repo``'s `main`, or of the task's branch when
     ``task`` (ID, branch) is given; a STOP otherwise."""
-    if not re.fullmatch(r"[0-9a-fA-F]{7,40}", sha):
-        raise cli_conventions.Refusal("SHA_INVALID", f"{sha!r} is not 7 to 40 hex characters",
-                                      "name a commit SHA", cli_conventions.ERROR)
+    sha = cli_conventions.commit_sha(sha, "SHA")
     found = _git(repo, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}").stdout.strip()
+    # A ref whose name is hex wins over an abbreviated ID.
+    if not found.startswith(sha):
+        raise cli_conventions.Refusal("SHA_NOT_FOUND", f"{sha} names no commit of {repo}", "name a commit of the "
+                                      "project's repository; git fetch there when it is new")
     branch = task[1] if task else None
     refs = [MAIN, *([f"refs/heads/{branch}"] if branch else [])]
-    if found and any(not _git(repo, "merge-base", "--is-ancestor", found, ref).returncode for ref in refs):
+    if any(not _git(repo, "merge-base", "--is-ancestor", found, ref).returncode for ref in refs):
         return found
     if task is None:
         raise cli_conventions.Refusal("NOT_ON_MAIN", f"{sha} is not a commit in the history of {repo}'s main",
@@ -155,11 +156,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         build_parser().error("--task requires --no-git")
     environ = dict(os.environ) if environ is None else environ
     try:
-        workspace = managed_worktree.load_workspace(root, environ)
-        project = managed_worktree.project_named(workspace, args.project)
-    except managed_worktree.Stop as stop:
-        return cli_conventions.refuse(managed_worktree.refusal(stop.result), args.json)
-    try:
+        project = managed_worktree.project(managed_worktree.workspace(root), args.project)
         task = task_of(project.repo, args.task) if args.task is not None else None
         commit = resolve(project.repo, args.sha, task)
         tmp = locations.locate(environ).tmp

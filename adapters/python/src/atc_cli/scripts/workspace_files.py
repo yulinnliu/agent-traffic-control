@@ -1,13 +1,15 @@
 """The two files a workspace is read from: `workspace.yaml` and a project's `.atc/atc.lock` (docs/LAYOUT.md)."""
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 import posixpath
 import re
 import subprocess
 
 import yaml
+
+import cli_conventions
 
 FAILURES: list[str] = []
 ROOT_TOPICS_NAME = "root"
@@ -21,6 +23,51 @@ TOOL_KEYS = {".claude": "claude", ".agents": "codex", ".dsh": "dsh"}
 # workspace.yaml's top-level map: project name -> the tools (TOOL_KEYS values) or `all` (docs/LAYOUT.md).
 SKILL_HARNESSES = "skill_harnesses"
 ALL_TOOLS = "all"
+MAP_HINT = "fix or restore workspace.yaml in that directory, or name another workspace with --root"
+
+
+def map_invalid(detail: str, hint: str = MAP_HINT) -> cli_conventions.Refusal:
+    return cli_conventions.Refusal("MAP_INVALID", detail, hint, cli_conventions.ERROR)
+
+
+def read_map(path: Path, text: str | None = None) -> dict:
+    """The `workspace.yaml` at ``path``, or ``text``, its content before it is written there, as a mapping whose
+    `projects`, when present, is one too: MAP_INVALID otherwise. An empty file is `{}`, and a bare `projects:` line
+    registers no project. The entries' own shape is `load_and_check_workspace_yaml`'s to check."""
+    try:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text)
+    except FileNotFoundError:
+        raise map_invalid(f"{path}: missing") from None
+    except OSError as exc:
+        raise map_invalid(f"{path}: cannot be read ({exc.strerror or exc})") from None
+    except UnicodeError as exc:
+        raise map_invalid(f"{path}: not UTF-8 ({exc})") from None
+    except yaml.YAMLError as exc:
+        raise map_invalid(f"{path}: not valid YAML ({' '.join(str(exc).split())})") from None
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        raise map_invalid(f"{path}: top level must be a mapping")
+    if "projects" in doc:
+        doc["projects"] = {} if doc["projects"] is None else doc["projects"]
+        if not isinstance(doc["projects"], dict):
+            raise map_invalid(f"{path}: 'projects' must be a mapping")
+    return doc
+
+
+def map_or_empty(path: Path, text: str | None = None) -> dict:
+    """`read_map` for a setting that has a default: `{}` for a map that cannot be used."""
+    try:
+        return read_map(path, text)
+    except cli_conventions.Refusal:
+        return {}
+
+
+def unknown_project(name: str, registered: Iterable[str]) -> cli_conventions.Refusal:
+    """The refusal of a project name `workspace.yaml` does not hold; ``registered`` are the names the command takes."""
+    return cli_conventions.Refusal(
+        "UNKNOWN_PROJECT", f"{name} is not registered in workspace.yaml",
+        f"registered: {', '.join(registered) or 'none'}; atc add NAME registers one", cli_conventions.ERROR)
 
 
 def tool_dirs_for(value: object) -> tuple[str, ...]:
@@ -57,11 +104,7 @@ def load_skill_harnesses(path: Path, text: str | None = None) -> dict[str, tuple
     """{project: tool directories} for every project ``skill_harnesses`` in ``path`` names, or in ``text``, the
     map's content before it is written there; an unlisted project gets every tool directory. Shape problems are
     load_and_check_workspace_yaml's to report."""
-    try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text) or {}
-    except (OSError, yaml.YAMLError):
-        return {}
-    value = doc.get(SKILL_HARNESSES) if isinstance(doc, dict) else None
+    value = map_or_empty(path, text).get(SKILL_HARNESSES)
     if not isinstance(value, dict):
         return {}
     return {name: tool_dirs_for(tools) for name, tools in value.items()}
@@ -125,16 +168,10 @@ def load_and_check_workspace_yaml(path: Path, text: str | None = None) -> tuple[
     (workspace_root value or None, {name: entry} for every project entry
     that passed all shape checks).
     """
-    if text is None and not path.exists():
-        fail(f"{path}: missing")
-        return None, {}
     try:
-        doc = yaml.safe_load(path.read_text(encoding="utf-8") if text is None else text) or {}
-    except yaml.YAMLError as e:
-        fail(f"{path}: not valid YAML ({e})")
-        return None, {}
-    if not isinstance(doc, dict):
-        fail(f"{path}: top level must be a mapping")
+        doc = read_map(path, text)
+    except cli_conventions.Refusal as refusal:
+        fail(refusal.detail)
         return None, {}
 
     if doc.get("version") != 1:
@@ -153,10 +190,7 @@ def load_and_check_workspace_yaml(path: Path, text: str | None = None) -> tuple[
     if "projects" not in doc:
         fail(f"{path}: missing top-level key 'projects'")
         return root_val, {}
-    projects = doc.get("projects")
-    if not isinstance(projects, dict):
-        fail(f"{path}: 'projects' must be a mapping")
-        return root_val, {}
+    projects = doc["projects"]
 
     safe_projects: dict[str, dict] = {}
     for name, entry in projects.items():
@@ -235,14 +269,9 @@ def workspace_env_problems(root: Path, environ: Mapping[str, str]) -> dict[str, 
 def governance_source(root: Path) -> str:
     """The locked source name: workspace.yaml's governance_source, else the
     origin remote's owner/repo, else ``unknown``."""
-    workspace_file = root / "workspace.yaml"
-    if workspace_file.is_file():
-        try:
-            doc = yaml.safe_load(workspace_file.read_text(encoding="utf-8")) or {}
-        except yaml.YAMLError:
-            doc = {}
-        if isinstance(doc, dict) and isinstance(doc.get("governance_source"), str):
-            return doc["governance_source"]
+    named = map_or_empty(root / "workspace.yaml").get("governance_source")
+    if isinstance(named, str):
+        return named
     try:
         url = subprocess.check_output(["git", "-C", str(root), "remote", "get-url", "origin"], text=True, stderr=subprocess.DEVNULL).strip()
     except (subprocess.CalledProcessError, FileNotFoundError):

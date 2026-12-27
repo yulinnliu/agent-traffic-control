@@ -428,7 +428,7 @@ def test_uninferable_cwd_lists_the_registered_names(ws: Workspace, tmp_path: Pat
                                                     capsys: pytest.CaptureFixture[str]) -> None:
     status = task_command.main(["list"], root=ws.root, environ=dict(HARNESS), cwd=str(tmp_path))
     err = capsys.readouterr().err
-    assert status == 2 and "UNKNOWN_PROJECT" in err and f"registered: {PROJECT}" in err
+    assert status == 2 and "UNKNOWN_PROJECT" in err and f"registered: root, {PROJECT}" in err
 
 
 def test_list_derives_each_status(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
@@ -528,9 +528,9 @@ def test_list_folds_invalid_record_warnings_per_repository(ws: Workspace, capsys
                      ".atc/tasks/DEMO-0003.yaml": "just a string\n"})
     status, out, err = ws.cli(capsys, "list", "--all", cwd=ws.root)
     assert status == 0
-    assert err.splitlines() == [f"WARNING INVALID_RECORD {PROJECT}: 2 record(s) are not a YAML mapping"]
+    assert err.splitlines() == [f"WARNING RECORD_INVALID {PROJECT}: 2 record(s) are not a YAML mapping"]
     status, out, err = ws.cli(capsys, "list", "--project", PROJECT, "--json", cwd=ws.root)
-    assert err.count("WARNING INVALID_RECORD") == 1
+    assert err.count("WARNING RECORD_INVALID") == 1
     assert [row["task_id"] for row in json.loads(out)["tasks"]] == ["DEMO-0001"]
 
 

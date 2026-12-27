@@ -927,7 +927,7 @@ def test_g46_g47_g48_g80_install_and_reset_refuse_a_doubtful_main(workspace, hom
         git(p, "update-ref", "refs/remotes/origin/main", side)
         git(p, "reset", "-q", "--hard", "HEAD~1")
         commit(p, {"w": "1"}, "rewritten")
-        token = "MAIN_DIVERGED"
+        token = "MAIN_DIVERGED_FROM_ORIGIN"
     before = _no_writes(workspace, home)
     capsys.readouterr()
     assert install(workspace, home) == 1
@@ -956,6 +956,28 @@ def test_install_and_reset_name_a_main_that_is_only_behind(workspace, home, caps
     assert _no_writes(workspace, home) == before
     git(p, "merge", "-q", "--ff-only", "origin/main")
     assert install(workspace, home) == 0
+
+
+def test_install_and_reset_refuse_when_git_cannot_compare_main_with_origin(workspace, home, tmp_path, capsys):
+    """origin/main names a commit whose parent is missing, as after an interrupted fetch: it resolves, and
+    `git rev-list` on it fails."""
+    assert install(workspace, home) == 0
+    p = workspace.parent / "projects" / "p"
+    body = tmp_path / "commit"
+    who = "t <t@example.invalid> 1700000000 +0000"
+    body.write_text(f"tree {git(p, 'rev-parse', 'main^{tree}')}\nparent {'1' * 40}\nauthor {who}\ncommitter {who}\n\nx\n",
+                    encoding="utf-8", newline="\n")
+    broken = git(p, "hash-object", "-t", "commit", "-w", str(body))
+    (p / ".git" / "refs" / "remotes" / "origin").mkdir(parents=True, exist_ok=True)
+    (p / ".git" / "refs" / "remotes" / "origin" / "main").write_text(broken + "\n", encoding="utf-8", newline="\n")
+    before = _no_writes(workspace, home)
+    capsys.readouterr()
+    for argv in (["--install"], ["--reset", "--yes"]):
+        assert guard.main(argv, root=workspace.parent, home=home) == 2
+        line, *_, hint = capsys.readouterr().err.splitlines()
+        assert line.startswith("ERROR GIT_FAILED ") and str(p) in line and "rev-list" in line
+        assert hint == "hint: fix what Git's message names, then run it again"
+    assert _no_writes(workspace, home) == before
 
 
 def test_a_behind_main_beside_another_refusal_keeps_both_steps(workspace, home, capsys):
@@ -1154,9 +1176,35 @@ def test_guard_reports_a_table_that_does_not_compose(workspace, home, capsys):
     assert line.status == "ERROR" and line.detail.startswith("POLICY_INVALID")
 
 
+@pytest.mark.parametrize("old, new, cause", [
+    ("workspace_root: ", "workspace_root: relative/", "workspace_root must be an absolute path"),
+    ("  - ~/.atc\n", "  - 3\n", "agent_write_roots holds a non-string"),
+    ("  - ~/.atc\n", "  - ' '\n", "agent_write_roots holds a non-string or empty entry"),
+    ("version: 1\n", "version: &v 1\n", "anchor"),
+], ids=["root", "write root", "empty write root", "an anchor"])
+@pytest.mark.parametrize("action", [[], ["--install"]], ids=["check", "install"])
+def test_a_map_the_table_cannot_take_is_map_invalid(workspace, home, capsys, action, old, new, cause):
+    if not action:
+        assert install(workspace, home) == 0
+    text = workspace.read_text(encoding="utf-8")
+    assert old in text
+    workspace.write_text(text.replace(old, new, 1), encoding="utf-8")
+    capsys.readouterr()
+    assert guard.main(action, root=workspace.parent, home=home) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("ERROR MAP_INVALID ") and cause in err.splitlines()[0]
+    assert paths(workspace, home)["baseline"].exists() is (not action)
+
+
+def test_a_map_the_hook_cannot_read_is_map_invalid(workspace, home):
+    workspace.unlink()
+    failure = hook_report.compose(workspace, home, atc_home(home))["failure"]
+    assert failure["token"] == "MAP_INVALID" and f"{workspace} cannot be read" in failure["detail"]
+
+
 def test_guard_refuses_a_missing_workspace_and_a_bare_yes(tmp_path, home, capsys):
-    assert guard.main([], root=tmp_path, home=home) == 1
-    assert capsys.readouterr().err.startswith("STOP WORKSPACE_MISSING: ")
+    assert guard.main([], root=tmp_path, home=home) == 2
+    assert capsys.readouterr().err.startswith("ERROR MAP_INVALID ")
     with pytest.raises(SystemExit) as stopped:
         guard.main(["--yes"], root=tmp_path, home=home)
     assert stopped.value.code == 2 and "error: --yes goes with --reset" in capsys.readouterr().err

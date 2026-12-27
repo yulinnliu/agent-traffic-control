@@ -53,7 +53,7 @@ def run_count(runs: Path) -> int:
 
 def verify(repo: Path, reviewed: str, *extra: str, capsys: pytest.CaptureFixture[str] | None = None) -> int:
     """`atc verify`; with ``capsys``, its output is read and dropped so the next command's output stands alone."""
-    code = gi.run_candidate(task_at(repo, reviewed), reviewed, root=repo.parent, cwd=str(repo.parent),
+    code = gi.run_candidate(task_at(repo, reviewed), reviewed, root=repo.parent,
                             as_json="--json" in extra)
     if capsys is not None:
         captured = capsys.readouterr()
