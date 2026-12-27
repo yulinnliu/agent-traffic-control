@@ -264,7 +264,8 @@ def test_g34_a_project_without_main_fails_closed(workspace, home):
     git(p, "checkout", "-q", "-b", "other")
     git(p, "branch", "-q", "-D", "main")
     result = ge.compose_result(workspace, home, atc_home(home))
-    assert result["failure"]["token"] == "MAIN_UNREADABLE" and "projects.p" in result["failure"]["detail"]
+    assert result["failure"]["token"] == "NO_MAIN" and result["failure"]["detail"].startswith("p: ")
+    assert result["failure"]["cached"] is False
 
 
 def test_g28_a_policy_over_the_cap_fails_closed(workspace, home):
@@ -445,6 +446,100 @@ def test_g17_a_rule_deleted_on_main_still_denies(workspace, home):
     assert "gh-secret" in (verdict(workspace, home, "gh secret list") or "")
     found = guard.report(workspace, home, atc_home(home))
     assert len(found["retained"]["rules"]) == 1 and "gh-secret" in found["retained"]["rules"][0]
+
+
+RULE = {"argv_prefix": ["git", "push"]}
+
+
+@pytest.mark.parametrize(("new", "old", "covered"), [
+    ({}, {}, True), ({"argv_prefix": ["git", "pull"]}, {}, False),
+    *[case for name in ("with_args", "push_targets") for case in (
+        ({}, {name: ["a"]}, True), ({name: ["a", "b"]}, {name: ["a"]}, True), ({name: ["a"]}, {name: ["a", "b"]}, False),
+        ({name: ["a"]}, {}, False))],
+    ({}, {"unless_args": ["a"]}, True), ({"unless_args": ["a"]}, {"unless_args": ["a", "b"]}, True),
+    ({"unless_args": ["a", "b"]}, {"unless_args": ["a"]}, False), ({"unless_args": ["a"]}, {}, False),
+    ({}, {"background": True}, True), ({"background": True}, {"background": True}, True), ({"background": True}, {}, False),
+], ids=str)
+def test_a_rule_is_covered_when_the_new_one_denies_every_call_it_denies(new: dict, old: dict, covered: bool):
+    fresh, base = {"id": "new", **RULE, **new}, {"id": "old", **RULE, **old}
+    assert hook_state.covers(fresh, base) == covered
+    lists = {"filesystem": [], "worktrees": [], "protected": [], "write_roots": []}
+    merged, kept = hook_state.ratchet({"commands": [base], **lists}, {"commands": [fresh], **lists})
+    assert kept["rules"] == ([] if covered else ["old (policy)"])
+    assert [rule["id"] for rule in merged["commands"]] == (["new"] if covered else ["new", "old"])
+
+
+@pytest.mark.parametrize(("limit", "denied"), [("with_args: [--force]", "gh secret list"),
+                                               ("push_targets: [main]", "git push origin topic")])
+def test_a_rule_without_a_limit_stays_beside_a_new_one_that_has_it(workspace, home, limit, denied):
+    prefix = "[gh, secret]" if denied.startswith("gh") else "[git, push]"
+    old = PROJECT_POLICY.replace("[gh, secret]", prefix)
+    p = workspace.parent / "projects" / "p"
+    commit(p, {"policies/hard-deny.yaml": old})
+    assert install(workspace, home) == 0
+    commit(p, {"policies/hard-deny.yaml": old.replace(f"argv_prefix: {prefix}", f"argv_prefix: {prefix}\n      {limit}")})
+    assert "gh-secret" in (verdict(workspace, home, denied) or "")
+    assert len(guard.report(workspace, home, atc_home(home))["retained"]["rules"]) == 1
+
+
+def test_an_upgrade_that_widens_a_rule_leaves_one_warning_and_one_reset_clears_it(workspace, home):
+    """docs/MIGRATION.md § Upgrade: a map without `agent_write_roots`, and a policy whose rule got wider."""
+    text = workspace.read_text(encoding="utf-8")
+    block = text[text.index("agent_write_roots:"):text.index("projects:")]
+    p = workspace.parent / "projects" / "p"
+    narrow = PROJECT_POLICY.replace("[gh, secret]", "[gh, secret]\n      with_args: [--install]")
+    workspace.write_text(text.replace(block, ""), encoding="utf-8")
+    commit(p, {"policies/hard-deny.yaml": narrow})
+    assert install(workspace, home) == 0
+    commit(p, {"policies/hard-deny.yaml": narrow.replace("[--install]", "[--install, --reset]")})
+    workspace.write_text(text, encoding="utf-8")
+    retained = guard.report(workspace, home, atc_home(home))["retained"]
+    assert retained["rules"] == [] and norm(atc_home(home)) in retained["write_roots"]
+    assert guard.main(["--reset", "--yes"], root=workspace.parent, home=home) == 0
+    assert guard.report(workspace, home, atc_home(home))["retained"] == {"rules": [], "write_roots": []}
+
+
+def test_a_project_on_its_way_to_a_repository_is_never_answered_from_the_cache(workspace, home):
+    assert install(workspace, home) == 0
+    q = workspace.parent / "projects" / "q"
+    q.rename(workspace.parent / "moved")
+    assert "NOT_INITIALIZED: q: " in (verdict(workspace, home, "git status") or "")
+    q.mkdir()
+    git(q, "init", "-q", "-b", "trunk")
+    commit(q, {"a": "1"})
+    assert "NO_MAIN: q: " in (verdict(workspace, home, "git status") or "")
+    git(q, "branch", "main")
+    assert verdict(workspace, home, "git status") is None
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside a repository", "inside none"])
+def test_a_project_whose_git_folder_is_damaged_never_loses_its_rules_silently(workspace, home, inside):
+    if inside:
+        new_repo(workspace.parent)
+    (workspace.parent / "projects" / "p" / ".git" / "HEAD").unlink()
+    failure = ge.compose_result(workspace, home, atc_home(home))["failure"]
+    assert (failure["token"], failure["cached"]) == ("NOT_A_REPOSITORY", False) and failure["detail"].startswith("p: ")
+
+
+def test_a_main_whose_commit_is_not_there_is_unreadable_and_not_cached(workspace, home):
+    (workspace.parent / "projects" / "p" / ".git" / "refs" / "heads" / "main").write_text("1" * 40 + "\n", encoding="ascii")
+    failure = ge.compose_result(workspace, home, atc_home(home))["failure"]
+    assert (failure["token"], failure["cached"]) == ("MAIN_UNREADABLE", False)
+
+
+def test_a_main_only_the_hook_cannot_read_is_cached(workspace, home, monkeypatch):
+    monkeypatch.setattr(hook_state, "main_sha", lambda repo, home: None)
+    failure = ge.compose_result(workspace, home, atc_home(home))["failure"]
+    assert failure["token"] == "MAIN_UNREADABLE" and "cached" not in failure
+
+
+def test_a_governance_checkout_in_trouble_is_named_root(workspace, home):
+    governance = new_repo(workspace.parent / "gov")
+    git(governance, "branch", "-m", "main", "trunk")
+    text = workspace.read_text(encoding="utf-8")
+    workspace.write_text(text.replace("projects:\n", "governance_checkout: gov\nprojects:\n", 1), encoding="utf-8")
+    failure = ge.compose_result(workspace, home, atc_home(home))["failure"]
+    assert failure["token"] == "NO_MAIN" and failure["detail"].startswith("root: ")
 
 
 def test_g18_a_write_root_added_to_the_map_waits_for_a_reset(workspace, home, tmp_path):
@@ -1252,14 +1347,14 @@ def test_g53_retained_rules_are_a_warning(workspace, home, capsys):
     capsys.readouterr()
     assert guard.main([], root=workspace.parent, home=home) == 0
     out = capsys.readouterr().out
-    assert out.startswith("CURRENT guard") and "WARN 1 rules kept from earlier inputs" in out
+    assert out.startswith("CURRENT guard") and "WARN 1 rules that the policies no longer have still deny (" in out
 
 
 def test_a_retained_rule_and_a_waiting_write_root_have_a_line_each():
     lines = hook_report.warnings({"retained": {"rules": ["a", "b"], "write_roots": ["c:\\x"]}})
     assert lines == [
-        "2 rules kept from earlier inputs (a, b); the Owner runs atc guard --reset to drop them",
-        "write roots not in effect: c:\\x; the Owner runs atc guard --reset to put them in effect"]
+        "2 rules that the policies no longer have still deny (a, b); to drop them, the Owner runs: atc guard --reset",
+        "write roots not in effect: c:\\x; to put them in effect, the Owner runs: atc guard --reset"]
     assert hook_report.warnings({"retained": {"rules": [], "write_roots": []}}) == []
 
 

@@ -149,7 +149,7 @@ def _norm(path: str | Path, base: Path) -> str:
 
 ENV_REFERENCE = re.compile(r"%(\w+)%|\$\{(\w+)\}|\$(\w+)")
 ROOT_LABEL = "policies/hard-deny.yaml"
-SKEW_HINT = (" If atc doctor reports the installed atc older than main, installing the latest release may be "
+SKEW_HINT = (" If the installed atc is older than main (see atc doctor), installing the latest release may be "
              "the fix; otherwise fix the policy in a topic and integrate it, and if this main is not the reviewed "
              "one, the Owner resets it to its upstream.")
 
@@ -225,20 +225,39 @@ def _public(source: dict) -> dict:
     return {k: v for k, v in source.items() if k != "scopes"}
 
 
+def _unreadable(source: dict, detail: str, cached: bool):
+    """The Failure for a Git source whose `main` or commit cannot be read: the answer every command gives for its
+    repository's state (`managed_worktree.repository_problem`), which the next call asks again, else MAIN_UNREADABLE
+    with ``detail``. The import is here because a table that composes needs none of it."""
+    import hook_state
+    import managed_worktree as hw
+    name = "root" if source["label"] == ROOT_LABEL else source["label"].removeprefix("projects.")
+    problem = hw.repository_problem(name, source["path"], hw.DECLARED if source["label"] == ROOT_LABEL else "")
+    if problem is not None:
+        return hook_state.Failure(problem.token, f"{problem.detail}; {problem.hint}.", cached=False)
+    return hook_state.Failure("MAIN_UNREADABLE", detail, cached=cached)
+
+
 def _git_texts(source: dict, sha: str, home: Path) -> dict[str, str]:
-    """The policy files of commit ``sha``, read from its Git objects by name; POLICY_TOO_LARGE above the limit."""
+    """The policy files of commit ``sha``, read from its Git objects by name; POLICY_TOO_LARGE above the limit. The
+    commit itself is asked for too: where Git answers for another repository (a damaged `.git` inside one), every
+    name is `missing`, which would read as a project without policies."""
     import hook_state
     repo, where = Path(source["path"]), f"{source['label']} {source['path']}@{sha}"
     names = [f"{sha}:policies/{kind}.yaml" for kind in policies.KINDS]
     try:
-        check = hook_state.git(repo, ["cat-file", "--batch-check"], home, data=("\n".join(names) + "\n").encode())
+        check = hook_state.git(repo, ["cat-file", "--batch-check"], home,
+                               data=("\n".join([sha, *names]) + "\n").encode())
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise hook_state.Failure("MAIN_UNREADABLE", f"{where}: git cat-file failed ({exc}).", cached=False) from None
     if check.returncode:
-        raise hook_state.Failure("MAIN_UNREADABLE", f"{where}: git cat-file failed "
-                                 f"({check.stderr.decode('utf-8', 'replace').strip()}).", cached=False)
+        raise _unreadable(source, f"{where}: git cat-file failed "
+                                  f"({check.stderr.decode('utf-8', 'replace').strip()}).", cached=False)
+    commit, *blobs = check.stdout.decode("utf-8", "replace").splitlines()
+    if commit.endswith(" missing"):
+        raise _unreadable(source, f"{where}: Git has no such commit there.", cached=False)
     wanted: list[tuple[str, str]] = []
-    for kind, line in zip(policies.KINDS, check.stdout.decode("utf-8", "replace").splitlines()):
+    for kind, line in zip(policies.KINDS, blobs):
         parts = line.split()
         if len(parts) != 3 or parts[1] != "blob":
             continue
@@ -310,9 +329,9 @@ def compose_result(workspace: Path, home: Path, atc_home: Path, map_bytes: bytes
         for source, (_, _, _, value) in zip(sources, key["sources"]):
             if source["kind"] == "git":
                 if value is None:
-                    raise hook_state.Failure("MAIN_UNREADABLE", f"{source['label']}: {source['path']} has no "
-                                             "readable refs/heads/main; the Owner repairs the repository or runs "
-                                             "atc remove.")
+                    raise _unreadable(source, f"{source['label']}: {source['path']} has no readable "
+                                              "refs/heads/main; the Owner repairs the repository or runs atc remove.",
+                                      cached=True)
                 where, texts = f"{source['label']} {source['path']}@{value}", _git_texts(source, value, home)
                 inputs[source["label"]] = f"{source['path']}@{value}"
             else:

@@ -182,7 +182,10 @@ reaches its own timeout. The child process tree is killed at the deadline.
 **Ratchet.** A composition never loosens the effective table. On success the
 hook writes baseline ⊕ fresh: the union of `commands`, `filesystem`,
 `worktrees` and `protected`, and the intersection of `write_roots` (a root is
-kept when it lies within a root of the other side). What only the baseline
+kept when it lies within a root of the other side). A command rule of the
+baseline is left out when a fresh one covers it, that is, denies every call it
+does: the same `argv_prefix`, and no condition that lets through a call the old
+one denied. What only the baseline
 holds is `retained`; `atc doctor` and `atc guard` report it, the rules a
 reset drops and the write roots a reset puts in effect in a line each. A failure, a
 missing or invalid baseline or a damaged cache never touches the baseline.
@@ -604,7 +607,8 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 | `MAP_INVALID` | the map cannot be read, or is not a valid map | yes |
 | `POLICY_INVALID` | a policy fails its schema, contradicts itself or uses a YAML alias; names `<label> <repo>@<sha>` | yes |
 | `POLICY_TOO_LARGE` | a policy file over 256 KiB | yes |
-| `MAIN_UNREADABLE` | a repository without a readable `refs/heads/main` | yes |
+| `NOT_INITIALIZED`, `NOT_A_REPOSITORY`, `GOVERNANCE_CHECKOUT_INVALID`, `NO_MAIN`, `GIT_FAILED` | a source's folder is missing, is no checkout, has no `main`, or Git refuses it | no |
+| `MAIN_UNREADABLE` | Git reads `refs/heads/main` and the hook cannot | yes |
 | `MAIN_UNREADABLE` | `git cat-file` failing on the commit `main` names | no |
 | `GOVERNANCE_CHECKOUT_UNSET` | the workspace directory is a governance checkout the map does not declare | yes |
 | `COMPOSE_TIMEOUT`, `COMPOSE_FAILED` | composing took past the deadline, or its process exited without a result | no |
@@ -613,8 +617,9 @@ table: <TOKEN>: <detail>` and the Owner's next step, `atc doctor`:
 | `USAGE` | an entry with both `--workspace` and `--table`, or with neither | no |
 
 A failure cached by key follows from the key's inputs alone, so it denies at
-once until an input changes. A timeout, a killed composing process or a
-failing `git cat-file` is never cached: the next call composes again within
+once until an input changes. A timeout, a killed composing process, a
+source's folder that is missing, no checkout, refused by Git or without `main`,
+or a failing `git cat-file` is never cached: the next call composes again within
 the deadline and denies again if it fails again. A `main` that `git
 rev-parse` fails to read is cached with no SHA in its key, which every call
 recomputes, so the next call that reads `main` composes again. Any other

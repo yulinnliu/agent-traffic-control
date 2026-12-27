@@ -36,7 +36,7 @@ HOOK_ONLY = ("with_args", "unless_args", "push_targets", "background")
 SHA = re.compile(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
 # What a composing git sees of the caller's environment; every GIT_* variable stays out.
 GIT_KEEP = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "LANG")
-FIX = "the Owner runs atc doctor from their own terminal for the cause"
+FIX = "the cause, from the Owner's own terminal: atc doctor"
 
 
 class Failure(Exception):
@@ -146,7 +146,8 @@ def _ref_storage(directory: Path) -> bool:
 
 def main_sha(repo: Path, home: Path) -> str | None:
     """The commit `refs/heads/main` names: the loose ref, else `packed-refs`; `git rev-parse` only for a `gitdir:`
-    file, a declared `extensions.refStorage` or a symbolic ref. None when there is none."""
+    file, a declared `extensions.refStorage` or a symbolic ref. None when there is none, and for a folder without a
+    `.git` of its own, for which Git would answer from the repository around it."""
     directory = git_dir(repo)
     if directory is not None and not _ref_storage(directory):
         try:
@@ -165,7 +166,7 @@ def main_sha(repo: Path, home: Path) -> str | None:
                 if name.strip() == "refs/heads/main" and SHA.fullmatch(sha):
                     return sha.lower()
             return None
-    if not repo.is_dir():
+    if directory is None and not (repo / ".git").exists():
         return None
     try:
         found = git(repo, ["rev-parse", "--verify", "-q", "refs/heads/main^{commit}"], home, timeout=10)
@@ -227,20 +228,35 @@ def filesystem_key(rule: dict) -> str:
     return json.dumps([rule["glob"], rule["modes"], rule["scope"]])
 
 
+def covers(new: dict, old: dict) -> bool:
+    """Whether the command rule ``new`` denies every call ``old`` does. ``with_args`` and ``push_targets`` limit a rule
+    to some calls and an absent one is no limit; ``unless_args`` lets calls through."""
+    if new["argv_prefix"] != old["argv_prefix"]:
+        return False
+    for limit in ("with_args", "push_targets"):
+        if new.get(limit) and not (old.get(limit) and set(new[limit]) >= set(old[limit])):
+            return False
+    if not set(new.get("unless_args") or ()) <= set(old.get("unless_args") or ()):
+        return False
+    return not new.get("background") or bool(old.get("background"))
+
+
 def _within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("\\") + "\\")
 
 
 def ratchet(base: dict | None, fresh: dict) -> tuple[dict, dict]:
     """``base`` ⊕ ``fresh`` and what ``base`` keeps that ``fresh`` lacks. Rule lists and the cd and protected roots
-    are unions (fresh first); the write roots, an allowlist, are an intersection. With no ``base``, ``fresh``."""
+    are unions (fresh first), a command rule that a fresh one covers left out; the write roots, an allowlist, are an
+    intersection. With no ``base``, ``fresh``."""
     if base is None:
         return fresh, {"rules": [], "write_roots": []}
     merged = dict(fresh)
     retained: list[str] = []
     for field, key in (("commands", command_key), ("filesystem", filesystem_key)):
         seen = {key(rule) for rule in fresh[field]}
-        kept = [rule for rule in base[field] if key(rule) not in seen]
+        kept = [rule for rule in base[field] if key(rule) not in seen
+                and not (field == "commands" and any(covers(new, rule) for new in fresh[field]))]
         merged[field] = [*fresh[field], *kept]
         retained += [f"{rule['id']} ({rule.get('source', 'policy')})" for rule in kept]
     for field in ("worktrees", "protected"):

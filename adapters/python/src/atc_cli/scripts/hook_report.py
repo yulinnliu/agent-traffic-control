@@ -15,8 +15,8 @@ import hook_state
 import workspace_files
 from pretooluse_hook import MAINTAIN, returns
 
-INSTALL_HINT = "the Owner runs atc guard --install from their own terminal"
-RESET_HINT = "the Owner runs atc guard --reset from their own terminal"
+INSTALL_HINT = "from the Owner's own terminal: atc guard --install"
+RESET_HINT = "from the Owner's own terminal: atc guard --reset"
 HARNESSES = ("claude", "codex")
 
 
@@ -63,10 +63,12 @@ def compose(workspace: Path, home: Path, atc_home: Path) -> dict:
 
 
 def table_refusal(token: str, detail: str, hint: str) -> cli_conventions.Refusal:
-    """The refusal for a table that does not compose; for `workspace.yaml` itself, the one every command gives."""
+    """The refusal for a table that does not compose, with the exit code every command gives its token; for
+    `workspace.yaml` itself, the one every command gives."""
     if token == "MAP_INVALID":
         return workspace_files.map_invalid(detail)
-    return cli_conventions.Refusal(token, detail, hint)
+    return cli_conventions.Refusal(token, detail, hint, cli_conventions.ERROR if token in ("NO_MAIN", "GIT_FAILED")
+                                   else cli_conventions.STOP)
 
 
 def _table_of(path: Path) -> dict | None:
@@ -127,16 +129,16 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
 def directory_warning(found: dict) -> str | None:
     if found["working_directory"] != "unset":
         return None
-    return ("a cd in a main session stays for its later calls, so one into a worktree is refused; the Owner runs "
-            f"atc guard --install to set {MAINTAIN}=1")
+    return ("a cd in a main session stays for its later calls, so one into a worktree is refused; to set "
+            f"{MAINTAIN}=1, the Owner runs: atc guard --install")
 
 
 def warnings(found: dict) -> list[str]:
     lines, retained = [], found["retained"]
     if retained["rules"]:
-        lines.append(f"{len(retained['rules'])} rules kept from earlier inputs ({', '.join(retained['rules'])}); "
-                     "the Owner runs atc guard --reset to drop them")
+        lines.append(f"{len(retained['rules'])} rules that the policies no longer have still deny "
+                     f"({', '.join(retained['rules'])}); to drop them, the Owner runs: atc guard --reset")
     if retained["write_roots"]:
-        lines.append(f"write roots not in effect: {', '.join(retained['write_roots'])}; the Owner runs atc guard "
-                     "--reset to put them in effect")
+        lines.append(f"write roots not in effect: {', '.join(retained['write_roots'])}; to put them in effect, "
+                     "the Owner runs: atc guard --reset")
     return lines

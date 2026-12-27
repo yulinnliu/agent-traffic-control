@@ -255,7 +255,7 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
     for harness, state in entries(workspace, home, atc_home).items():
         if state != "current":
             return _refuse(ENTRY_TOKENS[state], f"the {harness} hook entry in {settings_files(home)[harness]} is "
-                           f"{state}; a hook with it would not read the table a reset writes", "the Owner runs atc guard --install first", as_json)
+                           f"{state}; a hook with it would not read the table a reset writes", "first, the Owner runs: atc guard --install", as_json)
     result = _composed(workspace, home, atc_home, as_json, "--reset")
     if isinstance(result, int):
         return result
