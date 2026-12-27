@@ -192,6 +192,17 @@ def project_of(ws, cwd: str, project: str | None):
     return found
 
 
+def project_to_open(ws, cwd: str, project: str | None):
+    """The project `atc task create` opens a task in: the one ``project`` names, else the one holding ``cwd``. The
+    root is no fallback here, because its repository is ATC's own in a clone, not the user's."""
+    found = hw.infer_project(ws, cwd) if project is None else hw.project(ws, project)
+    if found is None:
+        raise Refusal("UNKNOWN_PROJECT", f"{cwd} is in no registered project; registered: "
+                      f"{', '.join(hw.registered(ws))}", "pass --project NAME; root is the workspace root's own "
+                      "repository", cli_conventions.ERROR)
+    return found
+
+
 def require_id(task_id: str) -> str:
     """``task_id`` when it has the form of a task ID, else TASK_INVALID."""
     if not RECORD_ID.fullmatch(task_id):
@@ -390,7 +401,7 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     scope = scope or fields.get("scope") or title
     decisions = fields.get("decisions", [])
     ws = hw.workspace(root)
-    target = project_of(ws, cwd, project)
+    target = project_to_open(ws, cwd, project)
     repo = Path(target.repo)
     harness = hw.detect_harness(environ)
     if harness is None:

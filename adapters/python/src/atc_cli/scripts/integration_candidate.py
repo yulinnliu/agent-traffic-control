@@ -105,7 +105,7 @@ def record_candidate(t: Target, verdict: str, expected_main: str, built: Built, 
 def _verify_candidate(
     argv: list[str], candidate_dir: Path, candidate_sha: str, expected_main: str, reviewed: str,
     timeout: float, captures: Path, report_path: Path, built: Built, testkit_inputs: dict[str, str] | None = None,
-    echo: Callable[[str], None] | None = None,
+    echo: Callable[[str], None] | None = None, program: str = "",
 ) -> str | None:
     """Run the verifier in the candidate; return the isolation warning, if any. ``built`` gets the log's path as soon
     as the log is whole, so that a refusal after it names the log. The verifier's stdout goes
@@ -135,7 +135,7 @@ def _verify_candidate(
                                 log=verifier_log(candidate_dir), timeout=timeout, say=echo or _say):
             live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
             returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file,
-                                                               live, echo)
+                                                               live, echo, program)
         gp.memo_invalidate()  # the verifier is another process and may change the candidate or its refs
         queued = host_workers.wait_total(wait_file)
     finally:
@@ -231,13 +231,14 @@ def build_and_verify(
     repo: Path, main_before: str, reviewed: str, verdict: str, argv: list[str], timeout: float, built: Built, *,
     branch: str, records_only: bool, timeout_source: str = "", steps: cli_conventions.Steps | None = None,
     reuse: dict | None = None, reuse_reason: str | None = None, command: str = "integrate",
-    tasks: list[str] | None = None, project: str = "",
+    tasks: list[str] | None = None, project: str = "", program: str = "",
 ):
     """Build the candidate `atc integrate` would build in a detached worktree under `<tmp>/candidates` (the
     reviewed commit on `FF`, the merge on `NO_FF`), verify it with the verifier, or the record check for a
     records-only range, and remove it when the block ends. It takes no slot and creates no ref (`atc test --candidate`,
     governance `VERIFICATION.md` § Independent review). ``steps`` reports the `candidate` and `verify` steps and the
-    verifier's lines as it prints them; ``tasks`` and ``project`` name its stage-time records.
+    verifier's lines as it prints them; ``tasks`` and ``project`` name its stage-time records. ``program`` is the file
+    started for ``argv[0]`` (`integration_target.check_executable`).
 
     With ``reuse``, a passing `atc test --candidate` record of the same candidate stands in for the verifier: an `FF`
     candidate is the reviewed commit and needs no worktree, a `NO_FF` one is built and must hold its tree."""
@@ -315,7 +316,7 @@ def build_and_verify(
             with _verdict_of(built), cli_conventions.timed_step(steps, "verify", start) as outcome:
                 built.warning = _verify_candidate(
                     argv, candidate_dir, candidate_sha, main_before, reviewed, timeout, places.systmp, report_path,
-                    built, testkit_inputs, None if steps is None else _echo,
+                    built, testkit_inputs, None if steps is None else _echo, program,
                 )
                 outcome.value = PASS
             built.report, built.evidence_reason = read_report(report_path)

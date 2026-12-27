@@ -909,6 +909,23 @@ def test_atc_root_override_is_optional_and_checked_when_set(tmp_path: Path, tmp_
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("damage", ["missing", "typo", "another root"])
+def test_doctor_names_a_bad_map_alone(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, damage: str) -> None:
+    root, _ = make_workspace(tmp_path, tmp_path_factory)
+    path = root / "workspace.yaml"
+    if damage == "missing":
+        path.unlink()
+    elif damage == "typo":
+        path.write_text("projects: [\n", encoding="utf-8")
+    else:
+        path.write_text(path.read_text(encoding="utf-8").replace(root.as_posix(), tmp_path.as_posix()), encoding="utf-8")
+    readings: dict = {}
+    checks = doctor.diagnose(root, {}, readings=readings)
+    assert [check.name for check in checks if check.status == "ERROR" and check.name != "atc command"] == ["workspace.yaml"]
+    assert checks[-1].name == "PyYAML" and readings["leftovers"] is None
+
+
+@pytest.mark.unit
 def test_atc_root_must_be_the_workspace_directory(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root = make_env_workspace(tmp_path, tmp_path_factory)
     problems = validator.workspace_env_problems(root, {"ATC_ROOT": str(root / "workspace.yaml")})

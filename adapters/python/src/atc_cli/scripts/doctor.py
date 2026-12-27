@@ -262,6 +262,18 @@ def leftover_checks(found: dict[str, list]) -> list[Check]:
     return checks or [Check("leftovers", "READY", "none")]
 
 
+def write_roots_check(write_roots: list[str], reports: Path) -> Check:
+    """Whether an agent may write its report or review: a map from before `atc init` wrote `agent_write_roots` may
+    leave ``reports`` out."""
+    import generate_enforcement as ge
+    import shell_words
+    if any(shell_words.within(ge._norm(reports, reports), root) for root in write_roots):
+        return Check("pretooluse write roots", "READY", f"agents can write {reports}")
+    return Check("pretooluse write roots", "WARN",
+                 f"agents cannot write {reports}, where a review is saved; add agent_write_roots with ~/.atc to "
+                 "workspace.yaml (workspace.yaml.example shows it), then the Owner runs atc guard --reset")
+
+
 def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     """The PreToolUse hook: its entries, its baseline, whether its table composes, what the baseline keeps
     (docs/ENFORCEMENT.md § PreToolUse hook). Composes in memory; writes nothing."""
@@ -286,6 +298,8 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
                             + ("cached" if table["cached"] else "recomposes on the next call")))
     else:
         checks.append(Check("pretooluse table", "ERROR", f"{table['reason']}: {table['detail']}"))
+    if found["write_roots"] is not None:
+        checks.append(write_roots_check(found["write_roots"], ge.default_atc_home(home) / "reports"))
     checks += [Check("pretooluse retained", "WARN", line) for line in hook_report.warnings(found)]
     stays = hook_report.directory_warning(found)
     if stays:
@@ -477,7 +491,9 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
              record: object = None, readings: dict | None = None) -> list[Check]:
     """``checkout`` is the canonical checkout the guard reads, by default ``root``; ``record`` stands for the
     installed `direct_url.json` in tests. ``readings``, when given, receives the host readings the lines are built
-    from, under their `--json` field names: `worker_pool`, `verifier_turn`, `memory` and `leftovers`."""
+    from, under their `--json` field names: `worker_pool`, `verifier_turn`, `memory` and `leftovers`. A
+    `workspace.yaml` that cannot be used ends the list after the host's own checks: what comes later would read an
+    empty map and name faults that are not there."""
     import content
     import release_pin
     environ = environ if environ is not None else dict(os.environ)
@@ -512,12 +528,12 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     validator.FAILURES.clear()
     configured_root, projects = validator.load_and_check_workspace_yaml(workspace_file)
     if validator.FAILURES:
-        checks.append(Check("workspace.yaml", "ERROR", "; ".join(validator.FAILURES)))
-        projects = {}
+        map_check = Check("workspace.yaml", "ERROR", "; ".join(validator.FAILURES))
     elif configured_root and Path(configured_root).expanduser().resolve() != root.resolve():
-        checks.append(Check("workspace.yaml", "ERROR", "workspace_root does not match the workspace directory"))
+        map_check = Check("workspace.yaml", "ERROR", "workspace_root does not match the workspace directory")
     else:
-        checks.append(Check("workspace.yaml", "READY", f"{len(projects)} registered projects"))
+        map_check = Check("workspace.yaml", "READY", f"{len(projects)} registered projects")
+    checks.append(map_check)
 
     uv_path = shutil.which("uv")
     checks.append(Check("uv", "READY" if uv_path else "ERROR", uv_path or "not found on PATH"))
@@ -530,6 +546,9 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
         )
     )
     checks.append(Check("PyYAML", "READY", f"{yaml.__version__}"))
+    if map_check.status == "ERROR":
+        readings["leftovers"] = None
+        return checks
 
     history = release_pin.history(root)
     installed = release_pin.installed(repo=lambda: history)
@@ -542,8 +561,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
         for name, entry in projects.items():
             checks += project_checks(name, entry, root, installed, history, workspace_file, target)
 
-    if workspace_file.is_file() and not validator.FAILURES:
-        checks += hook_checks(workspace_file)
+    checks += hook_checks(workspace_file)
     readings["leftovers"] = leftover_lists(root, environ)
     checks += leftover_checks(readings["leftovers"])
     return apply_skew(checks, *skew_check(root, record))

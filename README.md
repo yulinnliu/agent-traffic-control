@@ -79,6 +79,10 @@ Know before you use it:
   once it runs: a mistaken command becomes a refusal, but a program written
   to get around it is not stopped. To limit what code can do, run the agents
   in a container or a virtual machine.
+- **The hook confines every agent session on the machine, not only those in
+  the workspace.** An edit outside the workspace folder and the folders
+  `agent_write_roots` in `workspace.yaml` lists is refused, your other
+  checkouts included. Add a folder there, then run `atc guard --reset`.
 - **In other agent tools, your own commands still stop unreviewed work;
   the hook does not run.** The hook installs for Claude Code and Codex. In
   another tool, task records, review, the stop on commits added after the
@@ -175,6 +179,10 @@ atc init                                    # workspace.yaml, projects/ worktree
 atc guard --install                         # the hook, once per machine
 ```
 
+`atc init` lists in `agent_write_roots` the folders outside the workspace an
+agent may write to: the temporary directory, `~/.claude` and `~/.atc`, where
+reports and reviews are saved.
+
 Then prepare the project, in its own checkout. On its `main`, `AGENTS.md` needs
 two sections:
 
@@ -239,7 +247,8 @@ flowchart LR
 Start the coordinator in the workspace folder, the `atc` clone, and tell it
 what you want: "Use the atc-coordinator skill: open a task in my-project to fix
 the date parser." It opens the task, then starts the writer and the reviewer or
-gives you the brief to start each with. The writer works in the worktree
+gives you the brief to start each with. Tasks named `ATC-` in the clone's own
+list are ATC's, not yours. The writer works in the worktree
 `atc task create` prints, `worktrees/my-project/<tool>+<ID>`; the other roles'
 commands run in the workspace folder. A new worktree has no environment: the
 writer first builds it (`uv sync --locked`). The writer commits its change before

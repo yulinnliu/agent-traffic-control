@@ -91,6 +91,12 @@ own terminal:
    name your package in `product_module_prefixes` and your own prefix, which no
    other project of the workspace uses, in `## Task records`.
 
+   In a project that has code and tests of its own, delete the copied
+   `src/my_project/` and `tests/test_dates.py`. Every test needs one semantic
+   marker; list those without one, a line each as `<file>::<test>`, in
+   `tests/unmarked-baseline.txt`, or mark them. Without that the first run
+   stops with `unmarked test is not in the legacy baseline`.
+
 2. Download the testkit's wheel and its record from the release (in PowerShell
    on Windows, write `curl.exe` for `curl`):
 

@@ -142,6 +142,9 @@ environment variable for them. It composes its table from, in order:
 3. the workspace map: each `state` root (an edit/write deny), the
    `worktrees` roots, and the write roots: `workspace_root` plus each
    `agent_write_roots` entry, with `%VAR%`, `$VAR` and `~` expanded.
+   `atc init` writes the entries `%TEMP%`, `~/.claude` and `~/.atc`; without
+   the last one agents cannot save a report or a review under
+   `~/.atc/reports/`, and `atc doctor` warns.
 
 Edits in a worktree, uncommitted edits and topic branches never reach the
 table. Policy files are read from the Git objects of the commit the key names
@@ -180,7 +183,8 @@ reaches its own timeout. The child process tree is killed at the deadline.
 hook writes baseline ⊕ fresh: the union of `commands`, `filesystem`,
 `worktrees` and `protected`, and the intersection of `write_roots` (a root is
 kept when it lies within a root of the other side). What only the baseline
-holds is `retained`, which `atc doctor` and `atc guard` report. A failure, a
+holds is `retained`; `atc doctor` and `atc guard` report it, the rules a
+reset drops and the write roots a reset puts in effect in a line each. A failure, a
 missing or invalid baseline or a damaged cache never touches the baseline.
 Loosening takes the Owner's `atc guard --reset`.
 

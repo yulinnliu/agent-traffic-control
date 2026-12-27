@@ -160,7 +160,9 @@ that finds the turn held prints, as a `  verify: ` line,
 `WAIT verifier turn: held by <project> <task> pid <pid> for <time>; <n> waiting`
 when it starts waiting and every 30 seconds after, and takes the turn when it
 is free; waiters take it in no set order. The wait is outside the verifier's
-timeout, which starts once the turn is held. A run that has waited its
+timeout, which starts once the turn is held. The verifier's program is looked
+up on `PATH` before the candidate is built, and the file found is what starts,
+so a `.cmd` such as `npm` runs on Windows. A run that has waited its
 verifier timeout stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main`
 unchanged) without judging the candidate, and writes no record. A reused
 verification takes no turn, and neither does a verifier run whose own process

@@ -205,7 +205,8 @@ so `atc scratch clean ID` and `atc task close` remove it.
   replaces the file in one step.
 - The prune drops a line more than seven days old whose directory is gone
   (§ Deleting).
-- `atc scratch list` prints one line per scratch and deletes nothing: its name,
+- `atc scratch list` prints one line per scratch and deletes nothing; it reads
+  `workspace.yaml` first, as every command does. A line holds its name,
   its tree relative to the scratch (the full path when the tree lies outside
   it), its age, `missing` when the directory is gone, and its task when the
   row has one; `atc scratch list ID` prints the scratches of one task. A line
@@ -339,7 +340,9 @@ line that old whose directory is gone is dropped (`DROPPED`).
 
 `atc doctor` names, as `WARN` lines that leave its exit code alone, what
 nothing accounts for; it deletes nothing, and the Owner decides entry by
-entry. `--json` lists every entry under `leftovers` with its `path` and
+entry. While `workspace.yaml` cannot be used, `atc doctor` names that and the
+host's own checks alone. `--json` lists every entry under `leftovers`, `null`
+when `workspace.yaml` cannot be used, with its `path` and
 `detail`, and under `errors` a list that could not be read, from the same reading
 as the lines.
 

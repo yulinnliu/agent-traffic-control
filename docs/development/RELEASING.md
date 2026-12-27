@@ -42,6 +42,10 @@ It changes the working tree and commits nothing:
   judgment goes. It never overwrites notes that exist. It deletes every
   other file under `docs/releases/`: the tree holds the notes of its own
   version, and each earlier version's notes are its GitHub Release body.
+- **Closed tasks.** It removes the record and the design of every task that is
+  `closed` or `abandoned`, as `atc task create` does (`docs/TASKS.md`
+  § Closed records), so a clone at the tag shows a user none of them. The
+  release's own task stays: it closes after the tag.
 
 It refuses a version that is not above the last tag, a `min_atc` above the
 new version and notes that exist, and then writes nothing.

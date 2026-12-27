@@ -1571,10 +1571,43 @@ def test_a_verifier_that_cannot_start_is_an_error(repo: Path, capsys: pytest.Cap
     before = main_tip(repo)
     assert integrate(repo, "topic", tip) == 2
     error = capsys.readouterr().err
-    assert refusal(error)[0].startswith("ERROR VERIFIER_NOT_STARTED could not start candidate verifier: ")
+    assert refusal(error)[0].startswith("ERROR VERIFIER_NOT_STARTED could not start candidate verifier "
+                                        "missing/atc-verifier-that-does-not-exist: ")
     assert "Traceback" not in error
     assert main_tip(repo) == before
     assert run_git(repo, "worktree", "list").count("\n") == 0
+
+
+@pytest.mark.integration
+def test_the_verifiers_program_is_the_file_found_on_path(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows starts a `.cmd` by its whole path only."""
+    programs = tmp_path / "programs"
+    programs.mkdir()
+    program = programs / ("atc-check.cmd" if os.name == "nt" else "atc-check")
+    program.write_text(f'@"{sys.executable}" -c "print(\'ran\', 7)"\n' if os.name == "nt" else "#!/bin/sh\necho ran 7\n",
+                       encoding="utf-8")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    declare_verifier(repo, json.dumps(["atc-check"]))
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert run(repo, tip, "--json") == 0
+    captured = capsys.readouterr()
+    assert "ran 7" in captured.err and main_tip(repo) == tip
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.name != "nt", reason="a file that is no program is found on PATH by its extension")
+def test_a_file_on_path_that_is_no_program_is_named_as_declared(
+        repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "atc-broken.exe").write_text("not a program\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    declare_verifier(repo, json.dumps(["atc-broken"]))
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert run(repo, tip) == 2
+    error = capsys.readouterr().err
+    assert "ERROR VERIFIER_NOT_STARTED could not start candidate verifier atc-broken: " in error
+    assert "hint: install atc-broken or correct the argv file AGENTS.md names" in error
 
 
 @pytest.mark.integration

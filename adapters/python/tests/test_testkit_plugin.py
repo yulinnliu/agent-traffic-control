@@ -142,7 +142,8 @@ def test_a_marker_refusal_names_every_test_with_and_without_workers(project: Pat
     assert run.returncode == pytest.ExitCode.USAGE_ERROR, run.stdout + run.stderr
     assert run.stderr.strip().splitlines() == [
         "ERROR: pytest marker contract violations:",
-        *(f"- {test}: unmarked test is not in the legacy baseline"
+        *(f"- {test}: unmarked test is not in the legacy baseline: give it one marker of integration, render, "
+          f"statistical, unit, or list {test} in the unmarked baseline"
           for test in ("tests/test_b.py::test_x", "tests/test_b.py::test_y", "tests/test_c.py::test_z"))]
     assert "INTERNALERROR" not in run.stdout and "passed" not in run.stdout
     assert "OFFERED" not in run.stdout, "a refusing worker's tests reached the scheduler"

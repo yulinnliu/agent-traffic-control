@@ -65,6 +65,10 @@ agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行�
 - **hook 防的是 agent 犯錯，不是惡意程式。** 它讀的是每個工具呼叫的文字，
   看不到程式執行後做了什麼：出錯的指令會變成一次拒絕，但刻意繞過它的程式
   擋不住。要限制程式能做什麼，請把 agent 放在 container 或虛擬機裡跑。
+- **hook 管住這台機器上每一個 agent session，不只 workspace 裡的。** 在
+  workspace 資料夾和 `workspace.yaml` 的 `agent_write_roots` 所列資料夾以外的
+  修改都會被拒絕，包括你的其他 checkout。要放行就把資料夾加進去，再執行
+  `atc guard --reset`。
 - **用其他 agent 工具時，你執行的指令照樣會擋下沒審過的內容，只是沒有
   hook。** hook 只裝給 Claude Code 和 Codex。用其他工具時，任務紀錄、審查、
   `atc integrate` 對審過的 commit 之後才加的 commit 的拒絕和它的整合檢查，
@@ -149,6 +153,9 @@ atc init                                    # 建立 workspace.yaml 和 projects
 atc guard --install                         # 安裝 hook，每台機器一次
 ```
 
+`atc init` 會在 `agent_write_roots` 列出 workspace 以外 agent 可以寫入的
+資料夾：暫存目錄、`~/.claude`，以及存放報告和審查的 `~/.atc`。
+
 接著在專案自己的 checkout 裡準備專案。它的 `main` 上，`AGENTS.md` 要有這兩個
 章節：
 
@@ -209,9 +216,10 @@ flowchart LR
 
 在 workspace 資料夾（也就是 clone 下來的 `atc`）啟動 coordinator，告訴它你要做
 什麼：「用 atc-coordinator skill，在 my-project 開一個任務修日期解析。」它會開
-任務，再啟動 writer 和 reviewer，或把各自的 brief 交給你去啟動。writer 在
-`atc task create` 印出的 worktree（`worktrees/my-project/<tool>+<ID>`）裡工作，
-其他角色的指令都在 workspace 資料夾執行。新的 worktree 沒有執行環境：writer 先建立它
+任務，再啟動 writer 和 reviewer，或把各自的 brief 交給你去啟動。clone 自己的
+任務清單裡，`ATC-` 開頭的任務是 ATC 的，不是你的。writer 在 `atc task create`
+印出的 worktree（`worktrees/my-project/<tool>+<ID>`）裡工作，其他角色的指令都在
+workspace 資料夾執行。新的 worktree 沒有執行環境：writer 先建立它
 （`uv sync --locked`）。writer 要先 commit 變更再跑 `atc test`，因為
 `atc task report` 只列出它所報告的那個 commit 的測試執行。
 

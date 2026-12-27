@@ -83,6 +83,8 @@ An old command or option is a usage error, exit 2.
 | `PROJECT_NOT_A_REPOSITORY`; `REPO_NOT_TOP`, exit 2 | `NOT_A_REPOSITORY`, exit 1 |
 | `SCRATCH_REFUSED`; `WARNING INVALID_RECORD` | `ITEM_REFUSED`; `WARNING RECORD_INVALID` |
 | `atc task list ID` and `atc test --timings --project NAME` of an unknown one print nothing, exit 0 | `UNKNOWN_TASK`, `UNKNOWN_PROJECT`, exit 2 |
+| `atc init --force` with a project registered, or on a `workspace.yaml` that cannot be read, rewrites it | stops with `PROJECTS_REGISTERED`, exit 1, or `MAP_INVALID`, exit 2, and changes nothing |
+| `atc task create` in the workspace root, without `--project`, opens a task of the root | `UNKNOWN_PROJECT`, exit 2; `--project root` opens it |
 | `atc scratch list` where `workspace.yaml` is missing or cannot be used lists, exit 0 | `MAP_INVALID`, exit 2 |
 | `atc --root DIR` is refused with `MAP_INVALID` while `ATC_ROOT` names another directory, except by `sync` | `--root` wins in every command |
 | `USAGE` of `atc integrate` for an ID that a records-only range does not change, exit 2 | `AUTHORITY_REFERENCE_REFUSED`, exit 1 |
@@ -157,6 +159,7 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 | `checkout` | `task` | `task_id` |
 | `scratch list`, before `test --list` | `items[].scratch`, `items[].task` | `scratches[].path`, `scratches[].task_id` |
 | `doctor` | `errors`, `notes`, `not_initialized` | `error_count`, `note_count`, `not_initialized_count` |
+| `doctor`, `workspace.yaml` cannot be used | `leftovers`, an object | `null` |
 | `doctor`, a check reports ERROR | `verdict` `NOT_READY` | `STOP`; `refusal.reason` is `NOT_READY` |
 | `task close`, an item refused | `verdict` `REFUSED` | `STOP` or `PARTIAL`; `refusal.reason` is `ITEM_REFUSED` |
 | `policy render --check`, drift | `verdict` `DRIFT` | `STOP`; `refusal.reason` is `DRIFT` |

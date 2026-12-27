@@ -98,8 +98,10 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
         failure = dict(result["failure"])
         found["table"] = {"composes": False, "reason": failure.pop("token"), **failure}
     else:
+        found["write_roots"] = result["table"]["write_roots"]
         found["table"] = {"composes": True, "rules": len(result["table"]["commands"]) + len(result["table"]["filesystem"]),
                           "inputs": result.get("inputs"), "cached": bool(cached and record.get("table"))}
+    found.setdefault("write_roots", None)
     found["retained"] = (hook_state.ratchet(baseline["table"], result["table"])[1]
                          if baseline is not None and "table" in result else {"rules": [], "write_roots": []})
     return found
@@ -130,12 +132,11 @@ def directory_warning(found: dict) -> str | None:
 
 
 def warnings(found: dict) -> list[str]:
-    lines = []
-    retained = found["retained"]
-    if retained["rules"] or retained["write_roots"]:
-        lines.append(f"{len(retained['rules'])} rules kept from earlier inputs"
-                     + (f" ({', '.join(retained['rules'])})" if retained["rules"] else "")
-                     + (f"; write roots not in effect: {', '.join(retained['write_roots'])}"
-                        if retained["write_roots"] else "")
-                     + "; the Owner runs atc guard --reset to drop them")
+    lines, retained = [], found["retained"]
+    if retained["rules"]:
+        lines.append(f"{len(retained['rules'])} rules kept from earlier inputs ({', '.join(retained['rules'])}); "
+                     "the Owner runs atc guard --reset to drop them")
+    if retained["write_roots"]:
+        lines.append(f"write roots not in effect: {', '.join(retained['write_roots'])}; the Owner runs atc guard "
+                     "--reset to put them in effect")
     return lines

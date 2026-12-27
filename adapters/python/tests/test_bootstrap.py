@@ -48,7 +48,8 @@ def released(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     run_git(root, "rm", "-q", "--cached", "--ignore-unmatch", "workspace.yaml")
     write(root / ".git/info/exclude", "/workspace.yaml\n/worktrees/\n/state/\n")
-    bootstrap.init(root, "owner/repo", force=True)
+    (root / "workspace.yaml").unlink()
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     release_workspace(root)
     return root
 
@@ -69,7 +70,10 @@ def test_init_writes_map_and_directories(tmp_path: Path, capsys: pytest.CaptureF
     root.mkdir()
     assert bootstrap.init(root, "owner/repo", force=False) == 0
     data = yaml.safe_load((root / "workspace.yaml").read_text(encoding="utf-8"))
-    assert data == {"version": 1, "governance_source": "owner/repo", "workspace_root": root.as_posix(), "projects": {}}
+    assert data == {"version": 1, "governance_source": "owner/repo", "workspace_root": root.as_posix(),
+                    "agent_write_roots": ["%TEMP%", "~/.claude", "~/.atc"], "projects": {}}
+    example = (Path(__file__).resolve().parents[3] / "workspace.yaml.example").read_text(encoding="utf-8")
+    assert f"\n\n{bootstrap.WRITE_ROOTS}\n" in example, "the block init writes is the example's"
     for name in ("projects", "worktrees", "state"):
         assert (root / name).is_dir()
     assert capsys.readouterr().out.startswith("INITIALIZED workspace.yaml (governance_source owner/repo)")
@@ -107,6 +111,46 @@ def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:
     assert bootstrap.init(root, "owner/other", force=False) == 1
     assert bootstrap.init(root, "owner/other", force=True) == 0
     assert "owner/other" in (root / "workspace.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("projects", ["projects: {}\n", "projects:\n", ""], ids=["empty", "bare", "absent"])
+def test_init_force_rewrites_a_map_without_a_project(tmp_path: Path, projects: str) -> None:
+    write(tmp_path / "workspace.yaml", f"version: 1\n{projects}")
+    assert bootstrap.init(tmp_path, "owner/other", force=True) == 0
+    assert "governance_source: owner/other" in (tmp_path / "workspace.yaml").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("content", "first", "code"), [
+    (b"projects:\n  b: {}\n  a: {}\n", "STOP PROJECTS_REGISTERED: {path} registers a, b; --force would drop them", 1),
+    (b"projects: [\n", "ERROR MAP_INVALID {path}: not valid YAML", 2),
+    (b"projects: [a]\n", "ERROR MAP_INVALID {path}: 'projects' must be a mapping", 2),
+    (b"- a\n", "ERROR MAP_INVALID {path}: top level must be a mapping", 2),
+    (b"projects: {}\n# \xff\n", "ERROR MAP_INVALID {path}: not UTF-8", 2),
+], ids=["registered", "not YAML", "projects a list", "a list", "not UTF-8"])
+def test_init_force_keeps_a_map_that_registers_or_cannot_be_read(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes, first: str, code: int) -> None:
+    path = tmp_path / "workspace.yaml"
+    path.write_bytes(content)
+    assert bootstrap.init(tmp_path, "owner/other", force=True) == code
+    line, hint = capsys.readouterr().err.splitlines()
+    assert line.startswith(first.format(path=path)) and "move" in hint and "atc init" in hint
+    assert path.read_bytes() == content and [p.name for p in tmp_path.iterdir()] == ["workspace.yaml"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("text", ["projects:\n\nskill_harnesses:\n  other: all\n",
+                                  "projects:\n  old:\n    repo: projects/old\n\nskill_harnesses:\n  other: all\n",
+                                  "skill_harnesses:\n  other: all\nprojects: {}\n", "projects:\n"],
+                         ids=["bare", "one", "empty", "bare and last"])
+def test_a_registration_lands_in_the_projects_section(tmp_path: Path, text: str) -> None:
+    write(tmp_path / "workspace.yaml", text)
+    _, changed = bootstrap.registration(tmp_path, "demo")
+    before, after = yaml.safe_load(text), yaml.safe_load(changed)
+    assert list(after["projects"]) == [*(before["projects"] or {}), "demo"]
+    assert after["projects"]["demo"]["repo"] == "projects/demo"
+    assert after.get("skill_harnesses") == before.get("skill_harnesses")
 
 
 def test_init_without_remote_needs_explicit_source(tmp_path: Path) -> None:
@@ -343,7 +387,8 @@ def test_an_uncommitted_project_is_reported_in_one_line_and_never_by_the_add_of_
 def test_add_rejects_non_repository_and_bad_names(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True)
+    (root / "workspace.yaml").unlink()
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     (root / "projects" / "plain").mkdir(parents=True)
     assert bootstrap.add(root, "plain", None, []) == 1
     assert bootstrap.add(root, "Bad_Name", None, []) == 2
@@ -354,7 +399,8 @@ def test_add_rejects_non_repository_and_bad_names(tmp_path: Path, tmp_path_facto
 def test_add_refuses_the_reserved_root_name_before_writing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True)
+    (root / "workspace.yaml").unlink()
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     project = root / "projects" / "root"
     project.mkdir(parents=True)
     run_git(project, "init", "-q", "-b", "main")
@@ -476,7 +522,8 @@ def test_add_refuses_a_project_whose_main_breaks_the_hook_table(tmp_path: Path, 
     § PreToolUse hook): a policy on its main that does not load leaves workspace.yaml as it was."""
     root, _ = make_workspace(tmp_path, tmp_path_factory, create_project=False)
     shutil.copyfile(bootstrap.ROOT / "workspace.yaml.example", root / "workspace.yaml.example")
-    bootstrap.init(root, "owner/repo", force=True)
+    (root / "workspace.yaml").unlink()
+    assert bootstrap.init(root, "owner/repo", force=False) == 0
     project = root / "projects" / "broken"
     project.mkdir(parents=True)
     run_git(project, "init", "-q", "-b", "main")

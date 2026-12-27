@@ -115,6 +115,7 @@ class Target:
     fetched: str = "none"
     project: str = ""
     verifier: dict | None = None
+    program: str = ""  # what is started for verify_argv[0] (`check_executable`)
 
     def request(self) -> dict:
         """What the run integrates, as the top fields of `--json` (shared/conformance/CLI.md § JSON fields)."""
@@ -211,13 +212,16 @@ def declared_verifier(repo: Path, main: str, main_tip: str) -> tuple[verificatio
         raise Refused("VERIFIER_ARGV_INVALID", f"{names} {declared.argv_file} at {main}: {exc}") from None
 
 
-def check_executable(argv0: str) -> None:
-    """The verifier's executable is on PATH; a path names a file of the candidate."""
+def check_executable(argv0: str) -> str:
+    """The program to start for the verifier's ``argv0``: the file found on PATH, since Windows starts a `.cmd` such
+    as `npm` by its file name only, or ``argv0`` itself when it is a path, which names a file of the candidate."""
     if any(sep and sep in argv0 for sep in (os.sep, os.altsep, "/")):
-        return
-    if shutil.which(argv0) is None:
+        return argv0
+    found = shutil.which(argv0)
+    if found is None:
         raise Refused("VERIFIER_NOT_FOUND", f"the verifier executable {argv0} is not on PATH",
                       hint=program_hint(argv0))
+    return os.path.abspath(found)
 
 
 def resolve_binding(
@@ -290,13 +294,13 @@ def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps |
     if timeout <= 0:
         raise Refused("VERIFY_TIMEOUT_INVALID", f"AGENTS.md at {main} declares a verifier timeout that is not greater than zero")
 
-    check_executable(argv[0])
+    program = check_executable(argv[0])
     verifier = {
         "argv_file": declared.argv_file, "timeout": timeout,
     }
     return Target(
         repo, main, main_tip, branch, branch_source, reviewed, binding,
-        argv, argv_source, timeout, timeout_source, warnings, carried_from, fetched, project, verifier,
+        argv, argv_source, timeout, timeout_source, warnings, carried_from, fetched, project, verifier, program,
     )
 
 

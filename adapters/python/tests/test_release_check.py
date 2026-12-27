@@ -32,6 +32,8 @@ PINNED = {
     ".atc/tasks/ATC-0001.yaml": "task_id: ATC-0001\n",
 }
 
+DESIGNS = f"{release.task_records.DESIGN_DIR}/"
+
 
 def git(root: Path, *args: str) -> str:
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -369,6 +371,34 @@ def test_a_record_removed_after_the_tag_still_lists_its_task(repo: Path) -> None
     release.main(["prepare", "0.9.0"], root=repo)
     filled(repo, "0.9.0")
     assert problems(repo) == []
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("declared", [True, False])
+def test_prepare_removes_the_records_and_designs_of_closed_tasks(
+        repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, declared: bool) -> None:
+    commit(repo, {"AGENTS.md": "# AGENTS.md\n\n## Task records\n\n- Task prefix: ATC\n"
+                               + ("- Closed records: removed\n" if declared else ""),
+                  DESIGNS + "ATC-0002.md": "design\n", DESIGNS + "ATC-0003.md": "design\n"})
+    monkeypatch.setattr(release.task_records, "finished_on_main", lambda _root: ["ATC-0002"])
+    assert release.main(["prepare", "0.9.0"], root=repo) == 0
+    out = capsys.readouterr().out
+    for path in (".atc/tasks/ATC-0002.yaml", DESIGNS + "ATC-0002.md"):
+        assert (repo / path).exists() is not declared and (f"REMOVED {path}" in out) is declared
+    assert (repo / ".atc/tasks/ATC-0003.yaml").is_file() and (repo / f"{DESIGNS}ATC-0003.md").is_file()
+    assert "- ATC-0002: " in (repo / "docs/releases/v0.9.0.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.integration
+def test_prepare_passes_a_closed_record_the_checkout_no_longer_holds(
+        repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    """`main` still holds it; the opening commit of the release's own task removed it."""
+    commit(repo, {"AGENTS.md": "# AGENTS.md\n\n## Task records\n\n- Task prefix: ATC\n- Closed records: removed\n"})
+    monkeypatch.setattr(release.task_records, "finished_on_main", lambda _root: ["ATC-0002", "ATC-0003"])
+    (repo / ".atc/tasks/ATC-0002.yaml").unlink()
+    assert release.main(["prepare", "0.9.0"], root=repo) == 0
+    out = capsys.readouterr().out
+    assert "REMOVED .atc/tasks/ATC-0003.yaml" in out and "ATC-0002.yaml" not in out
 
 
 @pytest.mark.integration

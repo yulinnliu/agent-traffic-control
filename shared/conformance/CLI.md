@@ -177,7 +177,7 @@ refusal can come before a command knows its fields and then lacks them.
 | --- | --- |
 | `task create` | `task_id`, `worktree` |
 | `task update` | `task_id`, `changed` |
-| `task list` | `tasks[].project`, `tasks[].task_id`, `tasks[].status`, `tasks[].branch`, `tasks[].title`, `tasks[].tests`, `tasks[].conflict`, `overlaps[].project`, `overlaps[].task_ids`, `overlaps[].files` |
+| `task list` | `tasks[].project`, `tasks[].task_id`, `tasks[].status`, `tasks[].branch`, `tasks[].title`, `tasks[].tests`, `tasks[].conflict`, `overlaps[].project`, `overlaps[].task_ids`, `overlaps[].files`, `warnings` |
 | `task resume` | `task_id`, `worktree`, `behind_main` |
 | `task report` | `path`, `check_verdict`, `check_reason`, `warnings` |
 | `task close` | `task_id`, `check`, `items[].verdict`, `items[].path`, `items[].detail`, `left` |
@@ -231,7 +231,7 @@ read it, and any version may change it. Among them:
 | `task list -v`, `task report` | `tasks[].worktree_state`, `findings`, `check_line` | detail lines |
 | `integrate`, `test --candidate` | `resolved`, `preflight.evidence`, `push`, `authority`, `records_only`, `reason`, the candidate's parents and message, the paths of records, the recovery fields | how the verdict came about |
 | `sync` | `target.named`, `target.stops`, `checkouts[].summary`, `checkouts[].items[].detail`, `checkouts[].items[].hint` | text, or a repeat of `refusal` |
-| `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `retained`, `inputs`, `against` | the table's sources |
+| `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `write_roots`, `retained`, `inputs`, `against` | the table's sources |
 | `guard`, `guard --install` | `working_directory`, `environment` | the working directory setting of Claude Code's file |
 | `scratch list` | `scratches[].source` | the checkout a tree was copied from |
 
@@ -249,7 +249,7 @@ its own version, and those of `atc-maintain` follow none.
 | Names of exit codes | `OK`, `STOP`, `ERROR`, `PARTIAL`, `GUARD`, `REFUSED`, `TIMEOUT`, `INTERRUPTED` |
 | Verdicts of a command or of one item | `ABSENT`, `ADDED`, `CHECK`, `CHECKOUT`, `CLEAN`, `CLOSED`, `CONSENT`, `CREATED`, `CURRENT`, `DELETE`, `DELETED`, `INITIALIZED`, `INSTALLED`, `KEPT`, `PUSHED`, `READY`, `RECOVERED`, `REMOVED`, `RENDERED`, `RESET`, `RESUMED`, `SKIPPED`, `UPDATED`, `WROTE` |
 | Any command: the workspace, the project, the task, the commit | `CHECKOUT_DIRTY`, `CHECKOUT_NOT_ON_MAIN`, `CHECKOUT_UNREADABLE`, `DECLINED`, `GIT_FAILED`, `ITEM_REFUSED`, `MAP_INVALID`, `MISSING_DEPENDENCY`, `NOT_A_REPOSITORY`, `NOT_ON_MAIN`, `NO_BRANCH`, `NO_MAIN`, `NO_WORKTREE`, `PROJECT_MISMATCH`, `RECORD_INVALID`, `RELEASE_MISMATCH`, `RUNTIME`, `SHA_INVALID`, `SHA_NOT_FOUND`, `TASK_INVALID`, `UNKNOWN_PROJECT`, `UNKNOWN_TASK`, `WORKSPACE_NOT_FOUND`, `WORKTREE_DIRTY`, `WRITE_FAILED` |
-| `init`, `add`, `remove` | `CLONE_FAILED`, `GOVERNANCE_SOURCE_INVALID`, `GOVERNANCE_SOURCE_UNKNOWN`, `NOT_ADDED`, `PROJECT_EXISTS`, `PROJECT_NAME_INVALID`, `PROJECT_NAME_RESERVED`, `PROJECT_PROBLEMS`, `SKILL_UNKNOWN`, `URL_INVALID`, `WORKSPACE_EXISTS`, `WORKTREES_PRESENT` |
+| `init`, `add`, `remove` | `CLONE_FAILED`, `GOVERNANCE_SOURCE_INVALID`, `GOVERNANCE_SOURCE_UNKNOWN`, `NOT_ADDED`, `PROJECTS_REGISTERED`, `PROJECT_EXISTS`, `PROJECT_NAME_INVALID`, `PROJECT_NAME_RESERVED`, `PROJECT_PROBLEMS`, `SKILL_UNKNOWN`, `URL_INVALID`, `WORKSPACE_EXISTS`, `WORKTREES_PRESENT` |
 | `sync`, and the content it reads | `CHECKOUTS_STOPPED`, `CONTENT_CACHE_MISSING`, `CONTENT_FETCH_FAILED`, `CONTENT_SOURCE_UNKNOWN`, `DRIFT`, `EXPORT_FAILED`, `GIT_IDENTITY_MISSING`, `GOVERNANCE_CHECKOUT_INVALID`, `GOVERNANCE_CHECKOUT_UNSET`, `IGNORED_OUTPUT`, `INTEGRATION_BUSY`, `MANIFEST_INVALID`, `MANIFEST_SOURCE_MISSING`, `MANIFEST_TOO_NEW`, `NOT_INITIALIZED`, `NO_MANIFEST`, `NO_RELEASE_TAG`, `RELEASE_NOT_ON_MAIN`, `ROOT_ADAPTER_DRIFT`, `TESTKIT_CONTRACT_FAILED`, `UNMANAGED_CHANGE` |
 | `task` | `ALREADY_EXISTS`, `ARCHIVE_MISMATCH`, `CANDIDATE_IN_USE`, `CANDIDATE_LEFTOVER`, `COST_STORE`, `FILE_INVALID`, `FILE_UNREADABLE`, `HARNESS_UNKNOWN`, `IDENTITY_AMBIGUOUS`, `IDENTITY_MISMATCH`, `NOTHING_TO_UPDATE`, `NOT_INTEGRATED`, `NOT_MERGED`, `NO_COST_RECORD`, `NO_DECLARATION`, `NO_GOVERNANCE_BINDING`, `PATH_UNSAFE`, `PERMISSION_DENIED`, `RECORD_DIRTY`, `REPORT_EXISTS`, `REPORT_TOO_LONG`, `TASK_IDS_EXHAUSTED`, `TESTS_NONE_UNDECIDED`, `TESTS_UNAVAILABLE`, `UNSUPPORTED_ENVIRONMENT` |
 | Signals of `task cost` | `CONTEXT`, `HIGH`, `REWRITE`, `SIGNAL` |

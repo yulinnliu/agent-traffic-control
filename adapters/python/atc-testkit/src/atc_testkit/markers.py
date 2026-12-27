@@ -59,5 +59,6 @@ def marker_contract_violations(
         elif not semantic:
             definition = definition_nodeid(item)
             if definition not in allowed_unmarked:
-                violations.append(f"{item.nodeid}: unmarked test is not in the legacy baseline")
+                violations.append(f"{item.nodeid}: unmarked test is not in the legacy baseline: give it one marker of "
+                                  f"{', '.join(sorted(SEMANTIC_MARKERS))}, or list {definition} in the unmarked baseline")
     return violations

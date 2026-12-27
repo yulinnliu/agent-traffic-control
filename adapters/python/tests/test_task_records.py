@@ -14,6 +14,7 @@ import yaml
 
 import git_history
 import json_fields
+import managed_worktree as hw
 import task_command
 import task_records
 import task_section
@@ -391,6 +392,29 @@ def test_create_refuses_an_unknown_project(ws: Workspace, capsys: pytest.Capture
     assert status == 2 and "ERROR UNKNOWN_PROJECT nope" in err
 
 
+@pytest.mark.parametrize("where", ["root", "folder", "outside"])
+def test_create_outside_a_project_names_what_project_takes(ws: Workspace, capsys: pytest.CaptureFixture[str],
+                                                           where: str) -> None:
+    (ws.root / "docs").mkdir()
+    cwd = {"root": ws.root, "folder": ws.root / "docs", "outside": ws.root.parent}[where]
+    before = run_git(ws.root, "for-each-ref"), run_git(ws.repo, "for-each-ref")
+    status, out, err = ws.cli(capsys, "create", "widget", cwd=cwd)
+    assert (status, out) == (2, "")
+    assert err == (f"ERROR UNKNOWN_PROJECT {cwd} is in no registered project; registered: root, {PROJECT}\n"
+                   "hint: pass --project NAME; root is the workspace root's own repository\n")
+    assert (run_git(ws.root, "for-each-ref"), run_git(ws.repo, "for-each-ref")) == before
+
+
+def test_create_takes_the_project_from_its_folder_and_the_root_from_its_worktrees(ws: Workspace) -> None:
+    space = hw.workspace(ws.root)
+    (ws.repo / "docs").mkdir(exist_ok=True)
+    topic = ws.root / "worktrees" / "root" / "claude+ATC-0001"
+    topic.mkdir(parents=True)
+    assert task_records.project_to_open(space, str(ws.repo / "docs"), None).name == PROJECT
+    assert task_records.project_to_open(space, str(topic), None).name == "root"
+    assert task_records.project_to_open(space, str(ws.root), "root").name == "root"
+
+
 def test_create_refuses_a_missing_harness(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
     status = task_command.main(["create", "widget", "--scope", "s"], root=ws.root, environ={}, cwd=str(ws.repo))
     err = capsys.readouterr().err
@@ -535,6 +559,19 @@ def test_list_folds_invalid_record_warnings_per_repository(ws: Workspace, capsys
     status, out, err = ws.cli(capsys, "list", "--project", PROJECT, "--json", cwd=ws.root)
     assert err.count("WARNING RECORD_INVALID") == 1
     assert [row["task_id"] for row in json.loads(out)["tasks"]] == ["DEMO-0001"]
+
+
+def test_list_all_names_a_project_whose_folder_is_missing(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    commit(ws.root, {".atc/tasks/ATC-0001.yaml": record("ATC-0001", "gone")})
+    assert json.loads(ws.cli(capsys, "list", "--all", "--json", cwd=ws.root)[1])["warnings"] == []
+    ws.repo.rename(ws.repo.with_name("moved"))
+    status, out, err = ws.cli(capsys, "list", "--all", "--json", cwd=ws.root)
+    result = json.loads(out)
+    [warning] = result["warnings"]
+    assert status == 0 and [row["task_id"] for row in result["tasks"]] == ["ATC-0001"]
+    assert warning.startswith(f"NOT_INITIALIZED {PROJECT}: ")
+    assert warning.endswith(f"{ws.repo.name} is missing; its tasks are not listed")
+    assert err.splitlines() == [f"WARNING {warning}"]
 
 
 def test_list_infers_the_project_from_a_worktree(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:

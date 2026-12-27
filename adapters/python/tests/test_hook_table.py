@@ -13,10 +13,12 @@ from pathlib import Path
 
 import pytest
 
+import bootstrap
 import doctor
 import generate_enforcement as ge
 import git_history
 import guard
+import hook_report
 import hook_state
 import json_fields
 import pretooluse_hook as hook
@@ -1149,6 +1151,29 @@ def test_g53_retained_rules_are_a_warning(workspace, home, capsys):
     assert guard.main([], root=workspace.parent, home=home) == 0
     out = capsys.readouterr().out
     assert out.startswith("CURRENT guard") and "WARN 1 rules kept from earlier inputs" in out
+
+
+def test_a_retained_rule_and_a_waiting_write_root_have_a_line_each():
+    lines = hook_report.warnings({"retained": {"rules": ["a", "b"], "write_roots": ["c:\\x"]}})
+    assert lines == [
+        "2 rules kept from earlier inputs (a, b); the Owner runs atc guard --reset to drop them",
+        "write roots not in effect: c:\\x; the Owner runs atc guard --reset to put them in effect"]
+    assert hook_report.warnings({"retained": {"rules": [], "write_roots": []}}) == []
+
+
+def test_an_agent_can_save_a_report_on_a_map_init_wrote_and_doctor_warns_on_one_that_leaves_it_out(
+        workspace, home, monkeypatch):
+    monkeypatch.setenv("TEMP", str(home.parent / "temp"))
+    report = atc_home(home) / "reports" / "DEMO-0001-abc-review.md"
+    text = workspace.read_text(encoding="utf-8")
+    block = text[text.index("agent_write_roots:"):text.index("projects:")]
+    for roots, allowed in ((bootstrap.WRITE_ROOTS, True), ("", False)):
+        workspace.write_text(text.replace(block, roots), encoding="utf-8")
+        paths(workspace, home)["baseline"].unlink(missing_ok=True)
+        assert install(workspace, home) == 0
+        assert (edit_verdict(workspace, home, str(report), "claude") is None) is allowed
+        line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse write roots"]
+        assert line.status == ("READY" if allowed else "WARN") and str(report.parent) in line.detail
 
 
 def test_g79_doctor_reports_the_baseline(workspace, home):

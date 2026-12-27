@@ -47,7 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--tests", choices=task_records.TESTS, help="the test level (docs/TASKS.md § Test levels)")
         p.add_argument("--file", type=Path, metavar="FILE",
                        help="Markdown with # title, ## Scope, ## Decisions (a list) and ## Tests")
-    cli_conventions.add_project(create_parser, " (default: the working directory's project)")
+    cli_conventions.add_project(create_parser, " (default: the one whose folder holds the working directory; none is "
+                                "UNKNOWN_PROJECT)")
     list_parser = sub.add_parser("list", allow_abbrev=False, help="list tasks with their status",
                                  **cli_conventions.form("List tasks from the records on main, every local branch "
                                                         "and the archive tags, with their status.",
@@ -173,10 +174,15 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
 
 def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd: str) -> int:
     ws = hw.workspace(root)
+    warnings: list[str] = []
     if args.task is not None:
         projects = [task_records.project_of_task(ws, args.task)]
     elif args.all:
         projects = [hw.root_project(ws), *sorted(ws.projects.values(), key=lambda p: p.name)]
+        warnings = [f"NOT_INITIALIZED {p.name}: {p.repo} is missing; its tasks are not listed" for p in projects
+                    if not Path(p.repo).is_dir()]
+        for warning in warnings:
+            print(f"WARNING {warning}", file=sys.stderr)
         projects = [p for p in projects if Path(p.repo).is_dir()]
     else:
         projects = [task_records.project_of(ws, cwd, args.project)]
@@ -195,7 +201,7 @@ def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd
     if args.json:
         for row in rows:
             row.pop("worktree", None)
-        print(json.dumps({"tasks": rows, "overlaps": found, **({"findings": findings} if args.verbose else {})},
+        print(json.dumps({"tasks": rows, "overlaps": found, "warnings": warnings, **({"findings": findings} if args.verbose else {})},
                          indent=2))
     else:
         print("\n".join([*task_records.render(rows, with_project=len(projects) > 1, found=found), *findings]))

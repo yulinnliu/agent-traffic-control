@@ -36,7 +36,7 @@ workspace_root: /absolute/path/to/this/workspace
 # governance_checkout: .
 
 # Directories outside workspace_root an agent may write to; %VAR%, $VAR and ~
-# expand when `atc-maintain guard --hook-out` composes the PreToolUse hook's table.
+# expand when the PreToolUse hook composes its table (docs/ENFORCEMENT.md).
 # Optional; workspace_root is always one.
 agent_write_roots:
   - "%TEMP%"

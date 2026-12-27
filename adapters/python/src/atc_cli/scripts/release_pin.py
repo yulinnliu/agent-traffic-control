@@ -187,7 +187,7 @@ def targets(command: str, rest: list[str], ws, cwd: str) -> list:
         return [ws.projects[name] for name in args.names if name in ws.projects]
     try:
         if command == "task" and head[:1] == ["create"]:
-            return [task_records.project_of(ws, cwd, args.project)]
+            return [task_records.project_to_open(ws, cwd, args.project)]
         task_id = getattr(args, "task", None)
         if isinstance(task_id, str) and task_records.RECORD_ID.fullmatch(task_id):
             return [task_records.project_of_task(ws, task_id)]

@@ -454,7 +454,7 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
                 repo, main_before, reviewed, report.verdict, t.verify_argv, t.timeout, built,
                 branch=branch, records_only=t.binding.records_only, timeout_source=t.timeout_source,
                 steps=steps, reuse=reuse, reuse_reason=None if reuse else reuse_reason,
-                tasks=t.binding.tasks, project=t.project,
+                tasks=t.binding.tasks, project=t.project, program=t.program,
             ):
                 built.fill(result)
                 with cli_conventions.timed_step(steps, "fast-forward") as outcome:
@@ -758,7 +758,7 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
         with build_and_verify(
             t.repo, main_before, t.reviewed, report.verdict, t.verify_argv, t.timeout, built,
             branch=t.branch, records_only=t.binding.records_only, timeout_source=t.timeout_source, steps=steps,
-            command="verify", tasks=t.binding.tasks, project=t.project,
+            command="verify", tasks=t.binding.tasks, project=t.project, program=t.program,
         ):
             pass
     except Refused as refusal:

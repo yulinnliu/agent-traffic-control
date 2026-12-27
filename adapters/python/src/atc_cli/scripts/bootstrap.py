@@ -42,6 +42,16 @@ MAP_HEADER = """# Machine-specific root map for this checkout. Absolute paths li
 # independent lifecycles; `repo` and `state` are never nested in one another.
 """
 
+# The block of `workspace.yaml.example`: without it the hook refuses an agent's report under `~/.atc/reports/`.
+WRITE_ROOTS = """# Directories outside workspace_root an agent may write to; %VAR%, $VAR and ~
+# expand when the PreToolUse hook composes its table (docs/ENFORCEMENT.md).
+# Optional; workspace_root is always one.
+agent_write_roots:
+  - "%TEMP%"
+  - ~/.claude
+  - ~/.atc
+"""
+
 
 def origin_slug(root: Path) -> str | None:
     try:
@@ -67,8 +77,18 @@ def init(root: Path, governance_source: str | None, force: bool, as_json: bool =
 
 def _init(root: Path, governance_source: str | None, force: bool) -> dict:
     target = root / "workspace.yaml"
-    if target.exists() and not force:
-        raise _stop("WORKSPACE_EXISTS", f"{target} exists", "pass --force to rewrite it")
+    if target.exists():
+        if not force:
+            raise _stop("WORKSPACE_EXISTS", f"{target} exists", "this directory is a workspace already, nothing to do; "
+                        "--force rewrites workspace.yaml while no project is registered")
+        try:
+            registered = sorted(map(str, workspace_files.read_map(target).get("projects", {})))
+        except Refusal as unreadable:
+            unreadable.hint = "fix workspace.yaml, or move it away and run atc init"
+            raise
+        if registered:
+            raise _stop("PROJECTS_REGISTERED", f"{target} registers {', '.join(registered)}; --force would drop them",
+                        "run atc remove NAME for each, or move workspace.yaml away, then run atc init again")
     source = governance_source or origin_slug(root)
     if not source:
         raise _error("GOVERNANCE_SOURCE_UNKNOWN", "cannot infer governance_source from the origin remote",
@@ -80,7 +100,7 @@ def _init(root: Path, governance_source: str | None, force: bool) -> dict:
     # Git objects (docs/LAYOUT.md § The manifest).
     checkout = "\ngovernance_checkout: .\n" if is_governance_checkout(root) else ""
     text = (f"{MAP_HEADER}\nversion: 1\n\ngovernance_source: {source}\n{checkout}\n"
-            f"workspace_root: {root.as_posix()}\n\nprojects: {{}}\n")
+            f"workspace_root: {root.as_posix()}\n\n{WRITE_ROOTS}\nprojects: {{}}\n")
     target.write_text(text, encoding="utf-8", newline="\n")
     for name in ("projects", "worktrees", "state"):
         (root / name).mkdir(exist_ok=True)
@@ -144,7 +164,10 @@ def registration(root: Path, name: str) -> tuple[dict, str | None]:
     if re.search(r"^projects:\s*\{\}\s*$", text, re.MULTILINE):
         text = re.sub(r"^projects:\s*\{\}\s*$", "projects:\n" + block.rstrip("\n"), text, flags=re.MULTILINE)
     elif re.search(r"^projects:\s*$", text, re.MULTILINE):
-        text = text.rstrip("\n") + "\n" + block
+        lines = text.rstrip("\n").split("\n")
+        top = next(i for i, line in enumerate(lines) if re.match(r"^projects:\s*$", line))
+        end = _block_end(lines, top)
+        text = "\n".join([*lines[:end], *block.rstrip("\n").split("\n"), *lines[end:]]) + "\n"
     else:
         text = text.rstrip("\n") + "\nprojects:\n" + block
     return entry, text
@@ -348,10 +371,11 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     if command == "init":
         parser = argparse.ArgumentParser(prog="atc init", allow_abbrev=False, **cli_conventions.form(
             "Write workspace.yaml with this checkout as workspace_root and create projects/, worktrees/ and state/.",
-            exit="0 written; 1 workspace.yaml exists (without --force); 2 ERROR", see=see))
+            exit="0 written; 1 workspace.yaml exists (without --force) or registers a project; 2 ERROR", see=see))
         parser.add_argument("--governance-source", metavar="OWNER/REPO",
                             help="the repository governance is read from (default: this checkout's origin)")
-        parser.add_argument("--force", action="store_true", help="overwrite an existing workspace.yaml")
+        parser.add_argument("--force", action="store_true", help="rewrite an existing workspace.yaml while no "
+                            "project is registered")
         cli_conventions.add_json(parser)
         return parser
     if command == "add":

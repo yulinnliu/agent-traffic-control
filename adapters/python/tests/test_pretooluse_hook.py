@@ -182,7 +182,9 @@ def test_a_push_from_an_unresolvable_directory_counts_as_main(tmp_path):
 
 @pytest.mark.parametrize("path", ["C:\\out\\f.txt", "/c/out/f.txt", "C:/out/f.txt", "..\\..\\..\\out\\f"])
 def test_a_file_tool_outside_the_roots_is_refused(path):
-    assert "outside the directories" in decide("Write", file_path=path)
+    reason = decide("Write", file_path=path)
+    assert "outside the directories" in reason
+    assert reason.endswith("The Owner adds a folder under agent_write_roots in workspace.yaml, then runs atc guard --reset.")
 
 
 @pytest.mark.parametrize("path", ["C:\\hami\\a.py", "/c/hami/a.py", "rel\\a.py", "C:\\TmpOK\\q\\a"])

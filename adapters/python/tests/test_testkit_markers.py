@@ -64,5 +64,6 @@ def test_new_unmarked_definition_is_rejected():
     item = _Item("tests/test_example.py::test_new", frozenset(), originalname="test_new")
 
     assert marker_contract_violations([item]) == [
-        "tests/test_example.py::test_new: unmarked test is not in the legacy baseline"
+        "tests/test_example.py::test_new: unmarked test is not in the legacy baseline: give it one marker of integration, render, "
+        "statistical, unit, or list tests/test_example.py::test_new in the unmarked baseline"
     ]

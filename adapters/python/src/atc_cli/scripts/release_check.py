@@ -11,6 +11,7 @@ import subprocess
 import tomllib
 
 import cli_conventions
+import task_records
 
 NOTES = "docs/releases"
 MANIFEST = "atc-manifest.yaml"
@@ -309,6 +310,12 @@ def prepare(root: Path, atc: str, testkit: str | None, min_atc: str | None) -> i
     for earlier in sorted(path for path in notes.parent.iterdir() if path != notes and path.is_file()):
         earlier.unlink()
         print(f"REMOVED {NOTES}/{earlier.name}")
+    # A user's clone starts at the tag: a finished task left there would be the first one their list shows.
+    if task_records.main_removes_closed(root):
+        for path in task_records.closed_paths(root, task_records.finished_on_main(root)):
+            if (root / path).is_file():
+                (root / path).unlink()
+                print(f"REMOVED {path}")
     return cli_conventions.OK
 
 
@@ -320,7 +327,8 @@ def main(argv: list[str], root: Path) -> int:
     prepare_parser = sub.add_parser("prepare", allow_abbrev=False, help="bump the pins, list the tasks, scaffold "
                                     "the notes", **cli_conventions.form(
                                         "Bump every pinned version, list the tasks since the last tag and write "
-                                        "the notes' scaffold; commits nothing.",
+                                        "the notes' scaffold, and remove the closed tasks' records; "
+                                        "commits nothing.",
                                         exit="0 OK; 2 ERROR", see="docs/development/RELEASING.md § Prepare"))
     prepare_parser.add_argument("atc", metavar="VERSION", help="the new atc version, MAJOR.MINOR.PATCH")
     prepare_parser.add_argument("--testkit", metavar="VERSION", help="the new atc-testkit version (default: unchanged)")

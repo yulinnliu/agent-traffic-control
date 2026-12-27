@@ -337,7 +337,8 @@ def path_denial(table: dict, target: str, path: str) -> str | None:
     if not any(g.within(path, root) for root in table["write_roots"]):
         return (f"Refused: {target} is outside the directories an agent may write to "
                 f"({', '.join(table['write_roots'])}). Put scratch copies, basetemps and test output under "
-                f"one of them. Any other location is the Owner's decision: stop and ask.")
+                f"one of them. Any other location is the Owner's decision: stop and ask. The Owner adds a "
+                f"folder under agent_write_roots in workspace.yaml, then runs atc guard --reset.")
     return None
 
 

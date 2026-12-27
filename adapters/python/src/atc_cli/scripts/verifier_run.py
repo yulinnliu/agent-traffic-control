@@ -181,8 +181,10 @@ class _Follow:
 def run_verifier(
     argv: list[str], cwd: Path, env: dict[str, str], timeout: float, captures: Path,
     wait_file: Path | None = None, live: Path | None = None, echo: Callable[[str], None] | None = None,
+    program: str = "",
 ) -> tuple[int | None, str, str, str | None]:
-    """Run the verifier with a bounded wall clock and end its whole process tree.
+    """Run the verifier with a bounded wall clock and end its whole process tree. ``program``, when given, is the
+    file started for ``argv[0]``.
 
     Output goes to files rather than pipes so a descendant that outlives the verifier cannot hold the wait open past
     the timeout: stdout is appended to ``live``, the log `start_verifier_log` began, else to a temporary file in
@@ -205,11 +207,11 @@ def run_verifier(
         try:
             try:
                 process = subprocess.Popen(
-                    argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                    [program or argv[0], *argv[1:]], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                     **tree.popen_kwargs(),
                 )
             except OSError as exc:
-                raise Refused("VERIFIER_NOT_STARTED", f"could not start candidate verifier: {exc}",
+                raise Refused("VERIFIER_NOT_STARTED", f"could not start candidate verifier {argv[0]}: {exc}",
                               hint=program_hint(argv[0])) from exc
             tree.adopt(process)
             started = time.monotonic()
