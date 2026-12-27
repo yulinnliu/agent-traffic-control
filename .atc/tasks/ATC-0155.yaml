@@ -1,0 +1,21 @@
+task_id: ATC-0155
+title: One answer for one state in every command, and the last gaps found by using 1.0.0 by hand
+repository: yulinnliu/agent-traffic-control
+base_sha: 04b5cfe78039956bbc632e7b8170253877bc2f99
+scope: 'A recheck used `main` at 04b5cfe by hand, with an installed stand-in 1.0.0: `~/.atc/reports/recheck-1.0-2026-12-27.md`. The README walk, the upgrade from 0.19.0 and the way back worked. This task fixes the new findings of that report. 1. One state, one answer (N1, N9, N8, N2). A registered project whose folder is missing, a task ID without a record, a `main` that has diverged from its upstream, and a workspace folder that is no Git repository get one token, one exit code and a hint that leads on, in every command that can meet them. The design lists every such state of the workspace, a project, a task and a revision against every command, with the answer each gives today by running it, so that no further state is left; a test holds the table. 2. Hints and results that do not lead on (N7, N10, N11, N4): the three hints, `atc integrate` run again after it succeeded, a failed check named first and its failing test once, the kept folder that `task close` does not mention, a passing run
+  after a reported failing one. 3. Documents (N3, N5, N6): the rows `docs/MIGRATION.md` lacks or has wrong, the rebase in `docs/WORKFLOW.md` § 5, and what the final version of the report adds, such as warnings that stay after an upgrade. N12 is the release task''s: it sets `min_atc` to 1.0.0. The specification, the fixtures, `docs/MIGRATION.md` and the shared skills that name a changed token follow in this task. No version pin and no release notes.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 04b5cfe78039956bbc632e7b8170253877bc2f99
+branch: claude+ATC-0155
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-28: 「開 task 修」, on the coordinator''s proposal to fix all findings of the recheck in one task before 1.0.0, with a design step first.'
+- 'Owner 2026-12-28, design section 4: 略過並警告 (option A): a command over every project (task list --all, bare sync, bare push, push --all) that meets a project whose folder is missing goes on with the others, prints a WARNING and exits 0; a command given that project, or a task of it, stops with exit 1.'
+- 'Coordinator 2026-12-28, not an Owner ruling: in the ruling on design section 4, ''prints a WARNING'' was the coordinator''s summary of option A. Option A as put to the Owner says that sync stays as it is, so bare sync names the missing project with its present NOT_INITIALIZED line and hint.'
