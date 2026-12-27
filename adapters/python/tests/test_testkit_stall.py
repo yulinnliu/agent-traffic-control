@@ -298,8 +298,32 @@ def test_integrate_quotes_the_stall_and_its_log() -> None:
     stderr = "STALL\nparallel stage stalled: no output for 600s; log /w/pytest-parallel.log\nx\nhint: read it\n"
     assert verifier_run.failure_reason("", stderr) == \
         "STALL parallel stage stalled: no output for 600s; log /w/pytest-parallel.log"
-    assert verifier_run.failure_reason("", "TESTS_FAILED\nlast line\n") == "last line"
+    assert verifier_run.failure_reason("", "TESTS_FAILED\nlast line\n") == "TESTS_FAILED: last line"
     assert verifier_run.failure_reason("out\n", "") == "out" and verifier_run.failure_reason("", "") == "no output"
+
+
+KEPT = "working directory kept: /w/verify-1"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("stderr", "reason"), [
+    (f"TESTS_FAILED\nERROR tests/test_a.py - boom\n{KEPT}\n", "TESTS_FAILED: ERROR tests/test_a.py - boom"),
+    (f"LINT_FAILED\n{KEPT}\n", "LINT_FAILED"), (f"Traceback\nValueError: x\n{KEPT}\n", "ValueError: x"),
+    (f"{KEPT}\n", "out")])
+def test_integrate_quotes_the_failed_check_and_never_the_kept_folder(stderr: str, reason: str) -> None:
+    assert verifier_run.failure_reason("out\n", stderr) == reason
+
+
+@pytest.mark.unit
+def test_the_lines_after_a_failed_verification_say_each_thing_once(tmp_path: Path) -> None:
+    log = tmp_path / "verify.log"
+    log.write_text("FAILED tests/test_a.py::x\nERROR tests/test_b.py\nFAILED tests/test_a.py::x\n", encoding="utf-8")
+    after = f"{KEPT}; a later test run removes it after seven days"
+    assert verifier_run.failure_extra(log, "", f"TESTS_FAILED\nx\n{KEPT}\n") == [
+        f"log {log}", "verifier: TESTS_FAILED", "  FAILED tests/test_a.py::x", "  ERROR tests/test_b.py", after]
+    log.write_text(f"one\n{KEPT}\n", encoding="utf-8")  # no failure line: the log's last lines
+    assert verifier_run.failure_extra(log, "", f"TESTS_FAILED\n{KEPT}\n") == [
+        f"log {log}", "verifier: TESTS_FAILED", "  one", after]
 
 
 @pytest.mark.unit

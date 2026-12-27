@@ -146,14 +146,7 @@ def worktree_of(root: Path, environ: dict[str, str], task_id: str) -> Path:
     if project.name == workspace_files.ROOT_TOPICS_NAME:
         raise Refusal("ROOT_POLICY", f"{task_id} is a task of the workspace root, whose policy has no enforcement "
                       "files", "check it with atc-maintain policies check; the hook composes it from main")
-    branch, _ = task_records.task_record(Path(project.repo), task_id)
-    if branch is None:
-        raise Refusal("NO_WORKTREE", f"the record of {task_id} binds no branch",
-                      f"atc task list {task_id} shows its status")
-    found = hw.find(hw.Context(ws, project, []), branch)
-    if found is None:
-        raise Refusal("NO_WORKTREE", f"no worktree has {branch} checked out", f"atc task resume {task_id}")
-    return Path(found["worktree"])
+    return task_records.worktree_of(ws, project, task_id)
 
 
 def build_parser() -> argparse.ArgumentParser:

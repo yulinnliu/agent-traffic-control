@@ -99,7 +99,7 @@ def test_main_diverged_from_origin_stops_with_both_counts(repo: Path, capsys: py
         f"STOP MAIN_DIVERGED_FROM_ORIGIN: local main {short(local)} has 1 commits origin/main lacks, "
         f"and origin/main {short(remote)} has 1 commits local main lacks"
     )
-    assert after.startswith("hint: the owner decides how the local-only main commits reach origin")
+    assert after.startswith("hint: the Owner decides how the local-only main commits reach origin")
     assert main_tip(repo) == local
 
 

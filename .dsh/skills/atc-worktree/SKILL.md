@@ -71,7 +71,7 @@ line with the concrete next step.
 | Code | Next step |
 | --- | --- |
 | `ALREADY_EXISTS` | `atc task resume ID` |
-| `NO_WORKTREE` | `atc task list -v` shows the task's worktree, if any |
+| `NO_WORKTREE` | the task's worktree, if any: `atc task list ID -v` |
 | `HARNESS_UNKNOWN` | run from a harness session; never set its variables by hand |
 | `IDENTITY_MISMATCH` | stop and hand to the user — the directory, branch or lock disagree about who owns it |
 | `IDENTITY_AMBIGUOUS` | stop and hand to the user — the worktree has no lock, so nothing names its holder |

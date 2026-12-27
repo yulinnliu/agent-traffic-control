@@ -106,6 +106,20 @@ def test_a_worktree_outside_the_managed_places_is_named(ws: Workspace, environ: 
     assert found["worktrees"][1]["detail"] == f"a worktree of {PROJECT} outside the managed places"
 
 
+@pytest.mark.parametrize("exists", [False, True], ids=["missing", "plain folder"])
+def test_a_project_without_a_repository_hides_no_worktree_and_adds_none(ws: Workspace, environ: dict[str, str],
+                                                                        tmp_path: Path, exists: bool) -> None:
+    """In a plain folder Git answers for the workspace's own repository around it."""
+    text = (ws.root / "workspace.yaml").read_text(encoding="utf-8")
+    aside = "  aside:\n    repo: projects/aside\n    worktrees: worktrees/aside\n    state: state/aside\n"
+    (ws.root / "workspace.yaml").write_text(text.replace("projects:\n", f"projects:\n{aside}", 1), encoding="utf-8")
+    if exists:
+        (ws.root / "projects" / "aside").mkdir()
+    for repo, name in ((ws.root, "root-stray"), (ws.repo, "stray")):
+        run_git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / name))
+    assert paths(collect(ws.root, environ, NOW), "worktrees") == [str(tmp_path / "root-stray"), str(tmp_path / "stray")]
+
+
 def test_a_list_that_cannot_be_read_leaves_the_others(ws: Workspace, environ: dict[str, str], atc_tmp: Path) -> None:
     (ws.root / "workspace.yaml").write_text("version: 1\n", encoding="utf-8")
     aged(atc_tmp / "0cb")

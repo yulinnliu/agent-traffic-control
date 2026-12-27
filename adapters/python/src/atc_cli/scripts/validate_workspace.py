@@ -38,7 +38,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 import yaml
@@ -485,7 +485,7 @@ def check_project_integration_verifier(project_path: Path, label: str) -> None:
     declared = verification_section.declaration(agents_md.read_text(encoding="utf-8"))
     if declared is None:
         fail(
-            f"{label}: AGENTS.md has no '{VERIFICATION_SECTION}' section naming the atc integrate "
+            f"{label}: AGENTS.md has no '{VERIFICATION_SECTION}' section naming the "
             "verifier argv file (GIT_WORKFLOW.md § Integration verifier source)"
         )
         return
@@ -636,8 +636,8 @@ def check_project_enforcement(project_path: Path, label: str, name: str) -> None
         fail(f"{label}: {refusal.detail}")
         return
     if drift:
-        fail(f"{label}: {', '.join(drift)}: not the render of policies/hard-deny.yaml — run atc policy render "
-             f"<task ID> in a task for {name}")
+        fail(f"{label}: {', '.join(drift)}: not the render of policies/hard-deny.yaml; to render it, "
+             f"in a task for {name}: atc policy render <ID>")
 
 
 def report_state_rules(project_path: Path, label: str, name: str, entry: dict) -> None:
@@ -813,9 +813,9 @@ def check_user_level_duplicates(canonical: dict[str, dict], home: Path) -> None:
 
 def check_projects(canonical: dict[str, dict], project_checkouts: dict[str, Path] | None = None,
                    root_prefix: str | None = None, names: list[str] | None = None,
-                   map_text: str | None = None) -> None:
+                   map_text: str | None = None, unread: Collection[str] = ()) -> None:
     """Local-only: check each configured project's adapters, if it exists. With ``names``, only those projects'
-    uncommitted synced files are reported; ``map_text`` is read in place of `workspace.yaml`."""
+    uncommitted synced files are reported; ``map_text`` is read in place of `workspace.yaml`; ``unread`` are left out."""
     project_checkouts = project_checkouts or {}
     prefixes: dict[str, str | None] = {"workspace root": root_prefix}
     real_workspace_yaml = ROOT / "workspace.yaml"
@@ -848,6 +848,8 @@ def check_projects(canonical: dict[str, dict], project_checkouts: dict[str, Path
     trees: dict[str, Path] = {}
     with tempfile.TemporaryDirectory(prefix="atc-validate-", ignore_cleanup_errors=True) as scratch:
         for name, entry in safe_projects.items():
+            if name in unread:
+                continue
             explicit_candidate = name in project_checkouts
             project_path = project_checkouts.get(name, ROOT / entry["repo"]).expanduser().resolve()
             if not project_path.is_dir():
@@ -937,11 +939,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def project_problems(root: Path, names: list[str] | None = None, tree: Path | None = None,
-                     repo: Path | None = None, map_text: str | None = None) -> list[str]:
+                     repo: Path | None = None, map_text: str | None = None,
+                     unread: Collection[str] = ()) -> list[str]:
     """`atc sync --check`: the problems of each registered project on disk and of user-level skill copies;
     with ``names``, only the problems that name one of them or a user-level copy. Delivered content comes from
     ``tree`` (the sync target) and locks are checked against ``repo`` (the content repository); both default
-    to the workspace directory ``root``. ``map_text`` is the workspace map to check in place of the written one."""
+    to the workspace directory ``root``. ``map_text`` is the workspace map to check in place of the written one, and
+    ``unread`` the projects whose repository no command can work in, which are left out."""
     global ROOT, TREE, CONTENT_REPO
     original = ROOT, TREE, CONTENT_REPO
     FAILURES.clear()
@@ -950,7 +954,7 @@ def project_problems(root: Path, names: list[str] | None = None, tree: Path | No
         TREE, CONTENT_REPO = tree, repo
         canonical = load_canonical_skills()
         check_projects(canonical, root_prefix=check_task_records(ROOT, label="workspace root"), names=names,
-                       map_text=map_text)
+                       map_text=map_text, unread=unread)
         check_user_level_duplicates(canonical, user_home())
         found = [f for f in FAILURES if not names or "user-level" in f or any(name in f for name in names)]
     finally:

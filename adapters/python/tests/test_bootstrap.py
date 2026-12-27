@@ -287,6 +287,21 @@ def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
 
 
 @pytest.mark.integration
+def test_add_of_a_registered_project_uses_the_folder_of_the_map(
+        released: Path, remote: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert bootstrap.add(released, "absent", None, []) == 1
+    assert "STOP NOT_A_REPOSITORY: projects/absent is not a git repository\n" in capsys.readouterr().err
+    path = released / "workspace.yaml"
+    _, text = bootstrap.registration(released, "second")
+    path.write_text(text.replace(" projects/second\n", " projects/elsewhere\n"), encoding="utf-8")
+    assert bootstrap.add(released, "second", None, []) == 1
+    assert capsys.readouterr().err.startswith("STOP NOT_INITIALIZED: second: ")
+    assert bootstrap.add(released, "second", remote.as_posix(), []) == 0
+    assert capsys.readouterr().out.endswith("ADDED second projects/elsewhere\n")
+    assert (released / "projects/elsewhere/.atc/atc.lock").is_file() and not (released / "projects/second").exists()
+
+
+@pytest.mark.integration
 def test_add_sends_a_testkit_older_than_the_oldest_accepted_to_the_upgrade(
         released: Path, capsys: pytest.CaptureFixture[str]) -> None:
     project = released / "projects" / "outdated"

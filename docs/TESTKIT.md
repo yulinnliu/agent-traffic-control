@@ -902,7 +902,9 @@ this order:
   log's last twenty lines follow, and the last line is
   `hint: read the end of <log>; a test that hangs is a test failure`.
   `atc integrate` stops with `VERIFICATION_FAILED` quoting the first two
-  lines, and writes the candidate's FAIL record, as for any failure.
+  lines, and writes the candidate's FAIL record, as for any failure; for
+  another refusal it quotes the token and the last line, which names the
+  failing test.
 - The optional inputs `ATC_TASK`, `ATC_PROJECT` and `ATC_VERSION` name the
   tasks, project and atc version the stage-time records carry
   (§ Stage times). The verifier needs only the four other inputs.
@@ -1337,9 +1339,9 @@ for good the tokens above that mutant's, so one large mutant of a list does
 not hold the pool for the small ones.
 
 - `ID` is checked as `atc test ID` checks it: `TASK_INVALID`. `SHA` must name
-  a commit in the task's worktree (`git rev-parse --verify`): `SHA_NOT_FOUND`
-  (exit 9) before the scratch is touched, then `PYTHON_NOT_FOUND`, the
-  scratch refusals of `atc test ID`, `VENV_MISSING`, `TREE_NOT_FOUND`,
+  a commit of the project's repository: `SHA_NOT_FOUND` (exit 1 from
+  `atc test`, 9 from `python -m atc_testkit.mutant_run`) before the scratch is
+  touched, then `PYTHON_NOT_FOUND`, the scratch refusals of `atc test ID`, `VENV_MISSING`, `TREE_NOT_FOUND`,
   `SCRATCH_TASK_MISMATCH`, `TIME_SLACK_INVALID` and `PRIVATE_DESKTOP_INVALID`
   (exit 9). The private desktop's exclusion line comes first when the runs
   are private.

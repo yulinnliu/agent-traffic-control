@@ -6,11 +6,12 @@ process writes into it, and neither it nor a copy runs auto maintenance.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -160,3 +161,20 @@ def copied(factory: pytest.TempPathFactory, key: str, target: Path, build: Calla
     source, value = _BUILT[session]
     shutil.copytree(source, target, symlinks=True)
     return value  # type: ignore[return-value]
+
+
+def colliding_commits(repos: Iterable[Path], length: int) -> tuple[str, str]:
+    """Write two commit objects whose IDs share their first ``length`` characters into each of ``repos``."""
+    tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # the empty tree
+    seen: dict[str, bytes] = {}
+    for n in range(1 << 20):
+        body = f"tree {tree}\nauthor t <t@example.com> {n} +0000\ncommitter t <t@example.com> {n} +0000\n\nc\n".encode()
+        sha = hashlib.sha1(b"commit %d\x00" % len(body) + body).hexdigest()
+        if sha[:length] in seen:
+            for repo in repos:
+                ids = [subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
+                                      input=content, capture_output=True, check=True).stdout.decode().strip()
+                       for content in (seen[sha[:length]], body)]
+            return ids[0], ids[1]
+        seen[sha[:length]] = body
+    raise AssertionError("no collision")

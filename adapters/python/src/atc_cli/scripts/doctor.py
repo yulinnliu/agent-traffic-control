@@ -76,7 +76,7 @@ def root_adapter_check(root: Path, target: sync_project.Target | None) -> Check:
     source = f"the tip of {sync_project.MAIN}" if checkout else "the sync target"
     pending = [item for item in plan if item.action != "skip"]
     if pending:
-        fix = ("atc-maintain sync --root in a topic, integrated" if checkout else "atc sync")
+        fix = ("in a topic, then integrated: atc-maintain sync --root" if checkout else "atc sync")
         shown = ", ".join(cli_conventions.relative(item.path, root) for item in pending[:3])
         return Check("workspace-managed adapters", "ERROR",
                      f"{len(pending)} differ from {source} ({shown}{', ...' if len(pending) > 3 else ''}); fix: {fix}")
@@ -354,21 +354,22 @@ def skew_check(root: Path, record: object = None) -> tuple[Check, str | None]:
                                               "run atc sync, which fetches, or check the install's source"), None
     tags = sync_project.merged_release_tags(repo, "refs/heads/main")
     latest = tags[0] if tags else None
-    install = (latest and release.install(latest[0])) or "uv tool install of the latest release tag on main"
+    install = latest and release.install(latest[0])
+    owner = f"the Owner runs {install}" if install else "the Owner installs the latest release tag on main"
     if _git(repo, "merge-base", "--is-ancestor", release.commit, main).returncode:
         step = sync_project.main_step(repo, release)
-        why = f"main is only behind it; {step}" if step else f"the Owner runs {install}"
+        why = f"main is only behind it; {step}" if step else owner
         return Check("installed atc", "ERROR", f"RELEASE_NOT_ON_MAIN: {named} is not in the history of main; "
                                                f"{why}"), "RELEASE_NOT_ON_MAIN"
     manifest_text = _git(repo, "show", f"{main}:atc-manifest.yaml").stdout
     minimum = VERSION.search(manifest_text)
     if minimum and _version(version) is not None and _version(version) < tuple(int(p) for p in minimum.groups()):
         return Check("installed atc", "ERROR", f"ATC_BELOW_MIN: {named} is older than main's min_atc "
-                                               f"{'.'.join(minimum.groups())}; the Owner runs {install}"), "ATC_BELOW_MIN"
+                                               f"{'.'.join(minimum.groups())}; {owner}"), "ATC_BELOW_MIN"
     if latest and latest[1] != release.commit and not _git(repo, "merge-base", "--is-ancestor", release.commit,
                                                            latest[1]).returncode:
         return Check("installed atc", "ERROR", f"ATC_BEHIND_RELEASE: {named} is older than the release {latest[0]} "
-                                               f"on main; the Owner runs {install}"), "ATC_BEHIND_RELEASE"
+                                               f"on main; {owner}"), "ATC_BEHIND_RELEASE"
     ahead = _git(repo, "rev-list", "--count", f"{release.commit}..{main}", "--", *SKEW_PATHS).stdout.strip()
     if ahead and ahead != "0":
         return Check("installed atc", "WARN", f"ATC_BEHIND_MAIN: main has {ahead} commits after {named} that change "
@@ -424,20 +425,22 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
                    workspace_file: Path, target: sync_project.Target | None) -> list[Check]:
     """One registered project's lines: its pin, its repo, worktrees and state directories, its testkit contract,
     its task records and what `atc sync` would write from ``target``, no line without one; a project whose
-    repository is missing ends after its directories."""
+    repository no command can work in ends after its directories, its `repo` line naming why."""
     checks: list[Check] = []
     project_path = (root / entry["repo"]).resolve()
-    if project_path.is_dir():
+    problem = None if managed_worktree is None else managed_worktree.repository_problem(name, str(project_path))
+    if problem is None and project_path.is_dir():
         checks.append(pin_check(SimpleNamespace(name=name, repo=str(project_path)), installed, history))
     for field in ("repo", "worktrees", "state"):
         path = (root / entry[field]).resolve()
         exists = path.is_dir()
-        if field == "repo":
-            status = "READY" if exists else "ERROR"
-        else:
-            status = "READY" if exists else "NOT_INITIALIZED"
-        checks.append(Check(f"projects.{name}.{field}", status, str(path)))
-    if not project_path.is_dir():
+        if field == "repo" and problem is not None:
+            checks.append(Check(f"projects.{name}.repo", "ERROR",
+                                f"{problem.token}: {problem.detail}; fix: {problem.hint}"))
+            continue
+        missing = "ERROR" if field == "repo" else "NOT_INITIALIZED"
+        checks.append(Check(f"projects.{name}.{field}", "READY" if exists else missing, str(path)))
+    if problem is not None or not project_path.is_dir():
         return checks
     import testkit_contract
     if testkit_contract.record(project_path) is not None:
@@ -451,8 +454,8 @@ def project_checks(name: str, entry: dict, root: Path, installed, history: Path,
     ahead = sync_project.behind_lock(project_path, root, target)
     if ahead:
         checks.append(Check(f"projects.{name}.integration", "READY",
-                            f"locked at {ahead[:7]}, ahead of {target.tag or target.revision[:7]}; atc sync never "
-                            "moves it back"))
+                            f"locked at {ahead[:7]}, ahead of {target.tag or target.revision[:7]}; sync never moves "
+                            "it back"))
         return checks
     try:
         plan = sync_project.build_plan(project_path, root, target,
@@ -528,7 +531,8 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     validator.FAILURES.clear()
     configured_root, projects = validator.load_and_check_workspace_yaml(workspace_file)
     if validator.FAILURES:
-        map_check = Check("workspace.yaml", "ERROR", "; ".join(validator.FAILURES))
+        fix = "" if workspace_file.exists() else f"; fix: {cli_conventions.NO_WORKSPACE_HINT}"
+        map_check = Check("workspace.yaml", "ERROR", "; ".join(validator.FAILURES) + fix)
     elif configured_root and Path(configured_root).expanduser().resolve() != root.resolve():
         map_check = Check("workspace.yaml", "ERROR", "workspace_root does not match the workspace directory")
     else:

@@ -12,6 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import cli_conventions
 import workspace_files
 
 GOVERNANCE_CHECKOUT = "governance_checkout"
@@ -30,7 +31,7 @@ class ContentError(ValueError):
 
 def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("GIT_")}
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env.update(GIT_TERMINAL_PROMPT="0", LC_ALL="C")
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8",
                           errors="replace", env=env, check=False)
 
@@ -50,6 +51,14 @@ def governance_checkout(root: Path) -> Path | None:
 
 def same(a: Path, b: Path) -> bool:
     return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+
+
+def invalid_checkout(checkout: Path | str, message: str) -> cli_conventions.Refusal:
+    """The refusal of a `governance_checkout` that is not the top of a Git checkout, with Git's message if any."""
+    return cli_conventions.Refusal(
+        "GOVERNANCE_CHECKOUT_INVALID",
+        f"governance_checkout {checkout} is not the top of a Git checkout" + (f" ({message})" if message else ""),
+        cli_conventions.GOVERNANCE_CHECKOUT_HINT)
 
 
 def is_workspace_checkout(root: Path) -> bool:
@@ -89,10 +98,10 @@ def repository(root: Path, environ: dict[str, str] | None = None, *, fetch: bool
     content comes from that checkout, never from a cache of origin."""
     checkout = governance_checkout(root)
     if checkout is not None:
-        found = _git("-C", str(checkout), "rev-parse", "--git-dir")
-        if found.returncode:
-            raise ContentError("GOVERNANCE_CHECKOUT_INVALID",
-                               f"governance_checkout {checkout} is not a Git checkout ({found.stderr.strip()})")
+        found = _git("-C", str(checkout), "rev-parse", "--show-toplevel") if checkout.is_dir() else None
+        if found is None or found.returncode or not same(Path(found.stdout.strip()), checkout):
+            message = "" if found is None else " ".join(found.stderr.split())
+            raise ContentError("GOVERNANCE_CHECKOUT_INVALID", invalid_checkout(checkout, message).detail)
         return checkout
     if holds_governance(root):
         raise ContentError("GOVERNANCE_CHECKOUT_UNSET", f"{root} is a checkout of the governance repository but "
@@ -107,7 +116,7 @@ def repository(root: Path, environ: dict[str, str] | None = None, *, fetch: bool
         return cache
     if not fetch:
         if not (cache / "HEAD").is_file():
-            raise ContentError("CONTENT_CACHE_MISSING", f"{cache} has not been fetched; atc sync fetches it")
+            raise ContentError("CONTENT_CACHE_MISSING", f"{cache} has not been fetched")
         return cache
     if not (cache / "HEAD").is_file():
         cache.parent.mkdir(parents=True, exist_ok=True)

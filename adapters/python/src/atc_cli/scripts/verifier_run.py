@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -22,6 +23,8 @@ WAIT_POLL = 5.0
 ECHO_POLL = 1.0  # seconds between looks at a running verifier's log when its lines are echoed
 LOG_STDOUT, LOG_STDERR = "--- stdout ---", "--- stderr ---"
 TAIL_LINES = 20
+KEPT = "working directory kept: "  # the line `atc-testkit`'s verifier ends a refusal with
+TOKEN_LINE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*")
 
 
 class _ProcessTree:
@@ -292,17 +295,24 @@ def write_verifier_log(
 
 def failure_extra(log: Path | None, stdout: str, stderr: str) -> list[str]:
     """The lines after a verifier stop: the log, the verifier's first stderr line (its refusal token,
-    `docs/TESTKIT.md` § Integration verifier) and the log's last twenty `FAILED` or `ERROR` lines."""
+    `docs/TESTKIT.md` § Integration verifier), each of the log's last twenty `FAILED` or `ERROR` lines once, and the
+    working directory the verifier kept."""
     if log is None:
         return _tails(stdout, stderr)
-    first = stderr.strip().splitlines()[:1]
-    return [f"log {log}", *(f"verifier: {line}" for line in first), *(f"  {line}" for line in stages.failure_lines(log))]
+    said = stderr.strip().splitlines()
+    failures = dict.fromkeys(line for line in stages.failure_lines(log) if not line.startswith(KEPT))
+    return [f"log {log}", *(f"verifier: {line}" for line in said[:1]), *(f"  {line}" for line in failures),
+            *(f"{line}; a later test run removes it after seven days" for line in said if line.startswith(KEPT))]
 
 
 def failure_reason(stdout: str, stderr: str) -> str:
     """What a failed verification's detail quotes: a ``STALL`` refusal's first two stderr lines, which name the
-    stage and its log (docs/TESTKIT.md § Integration verifier); otherwise the last line of stderr, else stdout."""
-    lines = (stderr.strip() or stdout.strip()).splitlines()
-    if stderr.strip() and lines[0].strip() == stages.STALL:
-        return " ".join(line.strip() for line in lines[:2])
+    stage and its log (docs/TESTKIT.md § Integration verifier); else the refusal token of stderr's first line and
+    stderr's last line; without a token the last line of stderr, else stdout. The kept directory's line is neither."""
+    said = [line for line in stderr.strip().splitlines() if not line.startswith(KEPT)]
+    lines = said or stdout.strip().splitlines()
+    if said and said[0].strip() == stages.STALL:
+        return " ".join(line.strip() for line in said[:2])
+    if said and TOKEN_LINE.fullmatch(said[0].strip()):
+        return ": ".join([said[0].strip(), *said[1:][-1:]])
     return lines[-1] if lines else "no output"

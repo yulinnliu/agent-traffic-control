@@ -111,14 +111,12 @@ def main_removes_closed(repo: Path, main: str = MAIN) -> bool:
     return shown.returncode == 0 and task_section.removes_closed(shown.stdout)
 
 
-def declaring(ws, task: str | None) -> list:
-    """The repositories, the workspace root and the registered projects, whose `AGENTS.md` on ``main`` declares
-    the prefix of the record ID ``task``."""
-    record = RECORD_ID.fullmatch(task or "")
-    if not record:
-        return []
-    return [p for p in [hw.root_project(ws), *ws.projects.values()]
-            if Path(p.repo).is_dir() and main_prefix(Path(p.repo)) == record["prefix"]]
+def declaring(ws, prefix: str) -> tuple[list, list[Refusal]]:
+    """The repositories whose `AGENTS.md` on ``main`` declares ``prefix``, and the problem of each one that cannot be
+    read (`managed_worktree.repositories`)."""
+    listed = hw.repositories(ws)
+    return ([p for p, problem in listed if problem is None and main_prefix(Path(p.repo)) == prefix],
+            [problem for _, problem in listed if problem is not None])
 
 
 def prefix_problem(declared: str | None) -> str | None:
@@ -185,11 +183,11 @@ def project_of(ws, cwd: str, project: str | None):
         return hw.project(ws, project)
     found = hw.infer_project(ws, cwd)
     if found is None and hw.within(cwd, ws.root):
-        return hw.root_project(ws)
+        found = hw.root_project(ws)
     if found is None:
         raise Refusal("UNKNOWN_PROJECT", f"{cwd} is in no registered project; registered: "
                       f"{', '.join(hw.registered(ws))}", "pass --project NAME (root for the workspace root)", cli_conventions.ERROR)
-    return found
+    return hw.usable(ws, found)
 
 
 def project_to_open(ws, cwd: str, project: str | None):
@@ -200,7 +198,7 @@ def project_to_open(ws, cwd: str, project: str | None):
         raise Refusal("UNKNOWN_PROJECT", f"{cwd} is in no registered project; registered: "
                       f"{', '.join(hw.registered(ws))}", "pass --project NAME; root is the workspace root's own "
                       "repository", cli_conventions.ERROR)
-    return found
+    return hw.usable(ws, found)
 
 
 def require_id(task_id: str) -> str:
@@ -214,20 +212,30 @@ def require_id(task_id: str) -> str:
 
 def project_of_task(ws, task_id: str, project: str | None = None):
     """The one repository whose `AGENTS.md` on main declares the prefix of ``task_id``; a ``project`` named beside
-    the ID that is another one is refused."""
+    the ID that is another one is refused. When none declares it and one cannot be read, that one's refusal."""
     require_id(task_id)
-    found = declaring(ws, task_id)
-    if len(found) != 1:
-        which = "no repository" if not found else ", ".join(p.name for p in found)
-        raise Refusal("UNKNOWN_TASK", f"{which} declares the prefix of {task_id} on main",
+    found, unread = declaring(ws, RECORD_ID.fullmatch(task_id)["prefix"])
+    if len(found) > 1:
+        raise Refusal("UNKNOWN_TASK", f"{' and '.join(p.name for p in found)} both declare the prefix of {task_id} "
+                      f"on {MAIN}", PREFIX_HINT, cli_conventions.ERROR)
+    if not found and unread:
+        raise Refusal(unread[0].token, f"no repository that can be read declares the prefix of {task_id}; "
+                      f"{'; '.join(problem.detail for problem in unread)}", unread[0].hint, unread[0].code)
+    if not found:
+        raise Refusal("UNKNOWN_TASK", f"no repository declares the prefix of {task_id} on {MAIN}",
                       UNKNOWN_TASK_HINT, cli_conventions.ERROR)
     if project is not None and project != found[0].name:
         raise Refusal("PROJECT_MISMATCH", f"{task_id} is a task of {found[0].name}, not of {project}",
-                      "leave --project out; the ID names the project", cli_conventions.ERROR)
+                      f"the ID names the project: {found[0].name}", cli_conventions.ERROR)
     return found[0]
 
 
-UNKNOWN_TASK_HINT = "check the ID; atc task list --all lists every task"
+UNKNOWN_TASK_HINT = "check the ID; every task: atc task list --all"
+PREFIX_HINT = "a prefix belongs to one repository: change it in AGENTS.md of the others"
+
+
+def status_hint(task_id: str) -> str:
+    return f"the task's status: atc task list {task_id}"
 
 
 def unknown_task(repo: Path | str, task_id: str) -> Refusal:
@@ -237,15 +245,29 @@ def unknown_task(repo: Path | str, task_id: str) -> Refusal:
 
 def task_record(repo: Path, task_id: str) -> tuple[str | None, dict]:
     """The record of ``task_id`` as (branch, record): the copy on the branch it binds, else main's, else an
-    archive tag's."""
-    copies = ref_copies(repo, local_branches(repo), tags=True)
+    archive tag's. With no copy that can be read, RECORD_INVALID names one that cannot, else UNKNOWN_TASK."""
+    invalid: list[str] = []
+    copies = ref_copies(repo, local_branches(repo), invalid, tags=True)
     found = copies.get(task_id)
     if not found:
+        unread = [place for place in invalid if place.endswith(f":{TASKS_DIR}/{task_id}.yaml")]
+        if unread:
+            raise Refusal("RECORD_INVALID", f"{unread[0]} is not a YAML mapping", record_hint(task_id),
+                          cli_conventions.ERROR)
         raise unknown_task(repo, task_id)
     own = next((record for ref, record in found.items() if record.get("branch") == ref), None)
     record = own or found.get(MAIN) or next(iter(found.values()))
     branch = record.get("branch")
     return (branch if isinstance(branch, str) else None), record
+
+
+def worktree_of(ws, project, task_id: str) -> Path:
+    """The folder of the worktree that has the branch of ``task_id``'s record checked out; NO_WORKTREE without one."""
+    branch, _ = task_record(Path(project.repo), task_id)
+    try:
+        return Path(hw.checked_out(hw.Context(ws, project, []), branch))
+    except hw.Stop as stop:
+        raise hw.refusal(stop.result, task_id) from None
 
 
 def test_directory(tree: Path) -> Path | None:
@@ -379,10 +401,11 @@ def read_task_file(path: Path) -> dict:
     return fields
 
 
-def check_tests_level(level: str, decisions: list, testkit: bool, task: str = "<ID>",
+def check_tests_level(level: str, decisions: list, testkit: bool, task: str | None = None,
                       brief: Path | None = None) -> None:
     """A project with the testkit takes every level, `none` only with a decision line; one without takes none.
-    ``brief`` is the `--file` whose `## Tests` gave ``level``."""
+    ``task`` is the one updated, None for one not created yet; ``brief`` is the `--file` whose `## Tests` gave
+    ``level``."""
     if not testkit and level != "none":
         source = f"; the brief's ## Tests names {level} ({brief})" if brief is not None else ""
         raise Refusal("TESTS_UNAVAILABLE", f"the project has no [tool.atc-testkit]; its tasks take tests: none{source}",
@@ -390,7 +413,8 @@ def check_tests_level(level: str, decisions: list, testkit: bool, task: str = "<
                       else "pass --tests none")
     if testkit and level == "none" and not decisions:
         raise Refusal("TESTS_NONE_UNDECIDED", "tests: none needs the Owner's decision line in the record",
-                      f"add it: atc task update {task} --tests none --decision \"<the Owner's words>\"")
+                      f"add it: atc task update {task} --tests none --decision \"<the Owner's words>\"" if task else
+                      "put the Owner's words under ## Decisions in a file and pass it with --file")
 
 
 def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, scope: str | None,
@@ -417,6 +441,10 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     if prefix is None:
         raise Refusal("NO_DECLARATION", f"AGENTS.md on {MAIN} of {target.name} declares no task prefix",
                       f"add a '{task_section.HEADING}' section with 'Task prefix: <PREFIX>'")
+    if problem := prefix_problem(prefix):
+        raise Refusal("NO_DECLARATION", problem, f"declare a valid prefix in AGENTS.md on {MAIN} of {target.name}")
+    if others := [p.name for p in declaring(ws, prefix)[0] if p.name != target.name]:
+        raise Refusal("NO_DECLARATION", f"{' and '.join(others)} declares {prefix} too", PREFIX_HINT)
     testkit = test_directory(repo) is not None
     level = tests or fields.get("tests") or ("standard" if testkit else "none")
     check_tests_level(level, decisions, testkit, brief=file if not tests and "tests" in fields else None)
@@ -506,16 +534,10 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
     ws = hw.workspace(root)
     target = project_of_task(ws, task_id)
     repo = Path(target.repo)
-    branch, _ = task_record(repo, task_id)
-    if branch is None:
-        raise Refusal("NO_WORKTREE", f"the record of {task_id} binds no branch",
-                      f"atc task list {task_id} shows its status")
-    worktree = hw.find(hw.Context(ws, target, []), branch)
-    if worktree is None:
-        raise Refusal("NO_WORKTREE", f"no worktree has {branch} checked out", f"atc task list {task_id} -v")
-    path = Path(worktree["worktree"]) / TASKS_DIR / f"{task_id}.yaml"
+    worktree = worktree_of(ws, target, task_id)
+    path = worktree / TASKS_DIR / f"{task_id}.yaml"
     relative = f"{TASKS_DIR}/{task_id}.yaml"
-    if git(Path(worktree["worktree"]), "status", "--porcelain", "--", relative).stdout.strip():
+    if git(worktree, "status", "--porcelain", "--", relative).stdout.strip():
         raise Refusal("RECORD_DIRTY", f"{relative} has uncommitted changes in the task's worktree",
                       "commit or discard them, then run it again")
     record = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -535,18 +557,18 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
     if new_tests and new_tests != record.get("tests"):
         record["tests"], changed = new_tests, [*changed, "tests"]
     if new_tests:
-        check_tests_level(new_tests, record.get("decisions", []), test_directory(Path(worktree["worktree"])) is not None,
+        check_tests_level(new_tests, record.get("decisions", []), test_directory(worktree) is not None,
                           task_id, brief=file if not tests and "tests" in fields else None)
     if not changed:
         raise Refusal("NOTHING_TO_UPDATE", f"the options change nothing in the record of {task_id}",
                       "pass --title, --scope, --tests, --decision or --file")
     record = {**{k: record[k] for k in ("task_id", "title") if k in record}, **record}
     try:
-        commit_record(Path(worktree["worktree"]), task_id, dump(record, main_prefix(repo)),
+        commit_record(worktree, task_id, dump(record, main_prefix(repo)),
                       f"chore(tasks): update {task_id}, {update_words(changed, len(added))}")
     except Refusal as refusal:
         # The record held no uncommitted edit (RECORD_DIRTY above), so HEAD's copy is the state before the run.
-        if git(Path(worktree["worktree"]), "restore", "--source=HEAD", "--staged", "--worktree", "--", relative,
+        if git(worktree, "restore", "--source=HEAD", "--staged", "--worktree", "--", relative,
                check=False).returncode:
             refusal.detail += "; the changed record is left in the worktree"
         raise
@@ -666,9 +688,6 @@ def is_finished(repo: Path, task_id: str) -> bool:
 
 
 def tasks(name: str, repo: Path) -> list[dict]:
-    if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{MAIN}", check=False).returncode != 0:
-        raise Refusal("NO_MAIN", f"{repo} has no {MAIN} branch",
-                      cli_conventions.NO_MAIN_HINT, cli_conventions.ERROR)
     branches = local_branches(repo)
     integrations = gp.read_integrations(repo)
     invalid: list[str] = []
@@ -743,7 +762,7 @@ def resume(root: Path, environ: dict[str, str], task_id: str) -> tuple[Path, int
     target = project_of_task(ws, task_id)
     branch, _ = task_record(Path(target.repo), task_id)
     try:
-        result = hw.resume(hw.context(root, environ, target.name), branch or "")
+        result = hw.resume(hw.context(root, environ, target.name), branch)
     except hw.Stop as stop:
         result = stop.result
     if result.code != "OK":

@@ -48,7 +48,8 @@ value stays as given.
   tree's packages from another checkout stops with `COPY_IMPORT_MISMATCH`
   (exit 8), naming them.
 - `<sha>` must name a commit of the task's repository: otherwise
-  `SHA_NOT_FOUND` (exit 9) before the scratch is touched, then the scratch
+  `SHA_NOT_FOUND` (exit 1 from `atc test`, 9 from
+  `python -m atc_testkit.mutant_run`) before the scratch is touched, then the scratch
   refusals, `TIME_SLACK_INVALID` and `PRIVATE_DESKTOP_INVALID` (exit 9).
 - The tests run once unmutated first, the default tests together with every
   mutant's own `tests`, in parallel on the host's workers. A red unmutated

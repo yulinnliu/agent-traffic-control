@@ -16,7 +16,7 @@ import managed_worktree as hw
 import task_authority as ta
 import task_records
 import verification_section
-from git_preflight import git, git_ok, is_ancestor, rev, same_path
+from git_preflight import git, is_ancestor, rev, same_path
 from integration_stop import Refused, program_hint, stop
 
 # `--sha`: the full SHA or a unique prefix (governance `GIT_WORKFLOW.md` § Integrate).
@@ -26,35 +26,16 @@ OWNER_RUN_QUOTE = "Owner run: approve integration"  # the authority every run re
 RECORD_CHECK = "record check"
 
 
-def distinguishing(ids: list[str], floor: int) -> list[str]:
-    """``ids`` cut to the shortest common length above ``floor`` that tells them apart, kept below 40."""
-    for length in range(floor + 1, 40):
-        if len({sha[:length] for sha in ids}) == len(ids):
-            return [sha[:length] for sha in ids]
-    return [sha[:39] for sha in ids]
-
-
 def resolve_commit(repo: Path, value: str, flag: str) -> str:
-    """The full SHA of the one commit ``value`` names, resolved once (governance `GIT_WORKFLOW.md` § Integrate); else the stop."""
-    found = git(repo, "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}", check=False).stdout.strip()
-    # A ref whose name is hex wins over an abbreviated ID, and a tag's prefix
-    # peels to its commit; the flag names a commit, so the ID must start with it.
-    if found and found.startswith(value):
-        return found
-    listed = git(repo, "rev-parse", f"--disambiguate={value}", check=False).stdout.split()
-    named = sorted(sha for sha in listed if git_ok(repo, "cat-file", "-t", sha) in ("commit", "tag"))
-    if len(named) > 1:
-        raise stop("AMBIGUOUS_SHA", f"{flag} {value} matches {len(named)} objects: "
-                                    f"{', '.join(distinguishing(named, len(value)))}", evidence={"matches": named})
-    if flag == "--sha":
-        raise stop("SHA_NOT_FOUND", f"{gp.REASONS['SHA_NOT_FOUND']}: {value}")
-    raise stop("SHA_NOT_FOUND", f"the branch tip names no commit in this repository: {value}")
+    """The full SHA of the one commit ``value`` names (`git_preflight.commit_named`), resolved once (governance
+    `GIT_WORKFLOW.md` § Integrate); else the stop, with the matches of an ambiguous prefix as its evidence."""
+    try:
+        return gp.commit_named(repo, value, flag, gp.NEXT["SHA_NOT_FOUND"])
+    except gp.AmbiguousCommit as several:
+        raise stop("AMBIGUOUS_SHA", several.detail, evidence={"matches": several.matches}) from None
 
 
 def check_checkout(repo: Path) -> None:
-    top = git(repo, "rev-parse", "--show-toplevel").stdout.strip()
-    if not same_path(Path(top), repo):
-        raise stop("NOT_A_REPOSITORY", f"the registered repository {repo} is not the top of the checkout: {top}")
     git_dir, common_dir = git(
         repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"
     ).stdout.splitlines()
@@ -152,10 +133,12 @@ def resolve_repo(args: argparse.Namespace, root: Path) -> tuple[str, Path]:
     return project.name, Path(project.repo)
 
 
-def infer_branch(repo: Path, reviewed: str, main: str, main_tip: str) -> tuple[str, str]:
+def infer_branch(repo: Path, reviewed: str, main: str, main_tip: str, task: str | None) -> tuple[str, str]:
     """The branch to integrate from the reviewed SHA, or the stop of `GIT_WORKFLOW.md` § Command results."""
     if is_ancestor(repo, reviewed, main_tip):
-        raise stop("ALREADY_MERGED", f"the reviewed SHA {reviewed} is already reachable from {main}; nothing to integrate")
+        hint = task and f"a further step needs a new commit; to close the task: atc task close {task}"
+        raise stop("ALREADY_MERGED", f"the reviewed SHA {reviewed} is already reachable from {main}; nothing to "
+                                     "integrate", hint=hint or gp.NEXT["ALREADY_MERGED"])
     at = local_branches(repo, main, "--points-at", reviewed)
     if len(at) == 1:
         return at[0], "inferred"
@@ -264,8 +247,6 @@ def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps |
             fetched, fetching.value = gp.REMOTE, "OK"
     main = "main"
     main_tip = rev(repo, main)
-    if main_tip is None:
-        raise Refused("NO_MAIN", f"{repo} has no {main} branch")
     reviewed = resolve_commit(repo, reviewed, "--sha")
     warnings: list[str] = list(getattr(args, "warnings", []))
     carried_from = None
@@ -275,7 +256,7 @@ def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps |
     record_task = args.task if match and task_records.main_prefix(repo, main) == match["prefix"] else None
     branch, branch_source = record_branch(repo, reviewed, main_tip, record_task)
     if branch is None:
-        branch, branch_source = infer_branch(repo, reviewed, main, main_tip)
+        branch, branch_source = infer_branch(repo, reviewed, main, main_tip, args.task)
     try:
         binding = resolve_binding(args, repo, main, main_tip, branch, reviewed)
     except ta.Stop as exc:
@@ -313,12 +294,15 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
     project = task_records.project_of_task(hw.workspace(root), task)
     repo = Path(project.repo)
     warnings: list[str] = []
+    # The record and its branch come before the review: a task without them has none.
+    named = named_branch(task, root) if sha is None else None
     found = close_out.latest_pass_review(task, environ) if sha is None else None
-    if sha is None and found is None:
+    if named is not None and found is None:
         if not check:
             raise stop("NO_PASS_REVIEW", f"no PASS review report for {task} under ~/.atc/reports",
-                       hint=f"the reviewer's PASS comes first; atc integrate {task} --check checks the branch before it")
-        branch, sha = named_branch(task, root)
+                       hint=f"the reviewer's PASS comes first; to check the branch before it: atc integrate {task} "
+                            "--check")
+        branch, sha = named
         warnings.append(f"NO_PASS_REVIEW: no PASS review report names a SHA; checked {branch} at {sha}")
     elif found is not None:
         sha = found[0]
@@ -334,8 +318,8 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
         # The reviewed commit holds no record of the task: nothing to rebase, and `resolve` judges the range.
         task_records.task_record(repo, task)
         return args
-    named = in_reviewed.get("branch")
-    branch = named if isinstance(named, str) and named else None
+    bound = in_reviewed.get("branch")
+    branch = bound if isinstance(bound, str) and bound else None
     tip = rev(repo, f"refs/heads/{branch}") if branch else None
     main_tip = rev(repo, "main")
     if tip is None or tip == reviewed or (main_tip and is_ancestor(repo, reviewed, main_tip)) or (
@@ -343,8 +327,8 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
         return args
     if is_ancestor(repo, reviewed, tip):
         raise stop("UNREVIEWED_COMMITS", f"{branch} at {tip} has commits after the reviewed SHA {reviewed}",
-                   hint=f"review the delta, or re-review; atc integrate {task} --sha {tip} --check checks the tip "
-                        "before that")
+                   hint=f"review the delta, or re-review; to check the tip before that: atc integrate {task} --sha "
+                        f"{tip} --check")
     args.rebased = tip
     return args
 
@@ -360,5 +344,6 @@ def named_branch(task: str, root: Path) -> tuple[str, str]:
     branch, _ = task_records.task_record(repo, task)
     tip = rev(repo, f"refs/heads/{branch}") if branch else None
     if branch is None or tip is None:
-        raise stop("NO_BRANCH", f"the branch {branch} the record of {task} names is no local branch")
+        raise stop("NO_BRANCH", f"the branch {branch} the record of {task} names is no local branch",
+                   hint=task_records.status_hint(task))
     return branch, tip

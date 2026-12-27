@@ -151,6 +151,19 @@ def test_a_run_after_the_report_is_added_once(topic: Topic, capsys: pytest.Captu
     assert capsys.readouterr().out == f"WROTE {topic.reports / f'{TASK}-{topic.tip}-4.md'}\n"
 
 
+def test_a_pass_after_a_reported_failure_needs_no_option(topic: Topic, capsys: pytest.CaptureFixture[str]) -> None:
+    topic.ran("lint")
+    topic.ran("related", "FAIL", failed=1)
+    assert topic.write("--done", "x") == 0
+    assert topic.write() == 1 and capsys.readouterr().err.startswith("STOP REPORT_EXISTS: ")
+    topic.ran("related")
+    assert topic.write() == 0
+    lines = ("Tests: PASS test lint, 5 passed, 0 failed, 1 skipped\n"
+             "Tests: PASS test related, 5 passed, 0 failed, 1 skipped, after 1 failed run(s)\n")
+    assert topic.text("-2") == f"Revision Delivery: {TASK}, the widget\n{lines}"
+    assert topic.write() == 1 and capsys.readouterr().err.startswith("STOP REPORT_EXISTS: ")
+
+
 @pytest.mark.parametrize("option", ["x" * 3000, "\n".join("x" * 41)], ids=["characters", "lines"])
 def test_a_report_too_long_is_not_written(topic: Topic, option: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert topic.write("--done", option) == 1

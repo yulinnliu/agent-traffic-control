@@ -29,7 +29,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -456,15 +456,14 @@ STOP_HINTS = {
     "VERIFICATION_SECTION_MISSING": "add the '## Integration verification' section to the project's AGENTS.md first",
     "IGNORED_OUTPUT": "stop Git ignoring those paths in the project; sync commits every file it writes",
     "ROOT_ADAPTER_DRIFT": "render them with `uv run --locked atc-maintain sync --root` in a topic and integrate it",
-    "NOT_A_REPOSITORY": "fix the project's repo path in workspace.yaml",
     "CHECKOUT_NOT_ON_MAIN": "switch the project's checkout to main",
     "CHECKOUT_DIRTY": "commit or move the project's uncommitted changes first",
     "MAIN_BEHIND_ORIGIN": "fast-forward the project's main to origin/main (git merge --ff-only origin/main), then sync "
                           "again",
-    "MAIN_DIVERGED_FROM_ORIGIN": "the Owner decides how the local-only main commits reach origin, then sync again",
+    "MAIN_DIVERGED_FROM_ORIGIN": gp.NEXT["MAIN_DIVERGED_FROM_ORIGIN"],
     "UNMANAGED_CHANGE": "commit or move the listed changes, then sync again",
     "INTEGRATION_BUSY": "wait for the running integration, then sync again",
-    "SHA_NOT_FOUND": "name a commit of the content repository the line names; git fetch there when it is new",
+    "SHA_NOT_FOUND": "name a commit of the content repository the line names; when it is new, run there: git fetch",
     "NOT_ON_MAIN": "name a commit on the content repository's main",
     "NO_MAIN": cli_conventions.NO_MAIN_HINT,
     "NO_RELEASE_TAG": "fetch the tags, or name a revision with --revision",
@@ -474,15 +473,15 @@ STOP_HINTS = {
     "NO_MANIFEST": "name a revision that carries atc-manifest.yaml",
     "MANIFEST_INVALID": "fix atc-manifest.yaml in a topic of the governance repository",
     "MANIFEST_SOURCE_MISSING": "fix atc-manifest.yaml in a topic of the governance repository",
-    "MANIFEST_TOO_NEW": "install a newer atc release first",
-    "GOVERNANCE_CHECKOUT_INVALID": "point governance_checkout in workspace.yaml at a Git checkout",
+    "MANIFEST_TOO_NEW": "first install a newer release of atc",
+    "GOVERNANCE_CHECKOUT_INVALID": cli_conventions.GOVERNANCE_CHECKOUT_HINT,
     "CONTENT_SOURCE_UNKNOWN": "set governance_source (<owner>/<repo>) or governance_checkout in workspace.yaml",
     "CONTENT_FETCH_FAILED": "check the network and that governance_source names a reachable repository",
     "CONTENT_CACHE_MISSING": "run atc sync, which fetches the content cache",
     "GOVERNANCE_CHECKOUT_UNSET": "add governance_checkout: . to workspace.yaml",
     "GIT_FAILED": "check the project's Git state",
-    "GIT_IDENTITY_MISSING": 'git config --global user.name "<name>" and git config --global user.email "<email>", '
-                            "then run it again",
+    "GIT_IDENTITY_MISSING": 'set both, then run it again: git config --global user.name "<name>"; '
+                            'git config --global user.email "<email>"',
     "TESTKIT_CONTRACT_FAILED": "fix them in the project and commit (docs/TESTKIT.md § Adoption), then run it again",
 }
 # The section the contract's problem names for a testkit older than the oldest accepted (`atc_testkit.check`).
@@ -500,11 +499,13 @@ def summary(plan: list[PlanItem]) -> str:
 
 
 def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, verbose: bool = False,
-                commit: str | None = None, stops: list[SyncStop] | None = None) -> None:
+                commit: str | None = None, stops: Sequence[cli_conventions.Refusal] = (),
+                said: str | None = None) -> None:
     """One line for a checkout, then its collisions and stops with their hints; ``verbose`` lists each changed
-    file by its path relative to the checkout."""
+    file by its path relative to the checkout. ``said`` stands for the plan's summary where none was made."""
+    said = said or summary(plan)
     if EVENTS is not None:
-        event = {"project": name, "repo": str(project_path), "summary": summary(plan),
+        event = {"project": name, "repo": str(project_path), "summary": said,
                  "items": [{"action": item.action, "path": str(item.path), "detail": item.detail,
                             **({"hint": COLLISION_HINT} if item.action == "collision" else {})}
                            for item in plan if verbose or item.action != "skip"]}
@@ -513,7 +514,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
         if stops:
             event["stops"] = [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint} for stop in stops]
         EVENTS.append(event)
-    line = f"{name} {summary(plan)}"
+    line = f"{name} {said}"
     if commit:
         line += f" commit {commit[:7]}"
     print(line)
@@ -523,7 +524,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
                   + (f" ({item.detail})" if item.action == "collision" else ""))
     if any(item.action == "collision" for item in plan):
         print(f"  hint: {COLLISION_HINT}")
-    for stop in stops or []:
+    for stop in stops:
         print(f"  STOP {stop.token}: {stop.detail}")
         print(f"  hint: {stop.hint}")
 
@@ -597,10 +598,8 @@ def root_commit_revision(root: Path, target: Target) -> str:
 
 
 def check_project_checkout(project_path: Path) -> None:
-    """Stop unless the project checkout is the top of its repository, on a clean main, not behind origin/main."""
-    top = _git(project_path, "rev-parse", "--show-toplevel", check=False)
-    if top.returncode or os.path.normcase(os.path.realpath(top.stdout.strip())) != os.path.normcase(os.path.realpath(project_path)):
-        raise SyncStop("NOT_A_REPOSITORY", f"{project_path} is not the top of a Git checkout")
+    """Stop unless the project checkout, a repository commands can work in (`managed_worktree.usable`), is on a clean
+    main, not behind origin/main."""
     branch = _git(project_path, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
     if branch != "main":
         raise SyncStop("CHECKOUT_NOT_ON_MAIN", f"the checkout is on {branch or 'a detached HEAD'}; sync commits land on main")
@@ -853,6 +852,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
     opt-in skills ``adopt`` names included. The checkout's own adapters are reported only when they would
     change; ``render_root`` writes them. The SyncStop of a workspace root a sync commit cannot render from goes on
     to the caller; STOPPED holds the checkouts that stopped or collide."""
+    import managed_worktree as hw  # here, so that `atc doctor` starts and reports it when it is missing
     import testkit_contract
     tools = tools or {}
     STOPPED.clear()
@@ -897,11 +897,16 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
                 CHANGED.append("root")
             apply_plan(root_plan, "sync")
     for name, project_path in targets:
-        if not project_path.is_dir():
+        problem = hw.repository_problem(name, str(project_path))
+        if problem is not None and problem.token == "NOT_INITIALIZED":
             print(f"{name} NOT_INITIALIZED (the registered repo path {project_path} is absent)")
-            print(f"  hint: atc add {name}, or fix its repo path in workspace.yaml")
+            print(f"  hint: {problem.hint}")
             if EVENTS is not None:
                 EVENTS.append({"project": name, "repo": str(project_path), "status": "NOT_INITIALIZED"})
+            continue
+        if problem is not None:
+            report_plan(name, project_path, [], mode, verbose, stops=[problem], said="not read")
+            STOPPED.append(name)
             continue
         ahead = behind_lock(project_path, root, target)
         if ahead:
@@ -914,7 +919,12 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         plan = build_plan(project_path, root, target, tools.get(name, validator.TOOL_DIRS), adopt)
         gate = verification_gate(project_path, target.tree)
         ignored = ignored_outputs(project_path, plan)
-        stops = []
+        stops: list[cli_conventions.Refusal] = []
+        if mode == "check":  # a sync asks it in `sync_and_commit`, where it holds the slot
+            try:
+                check_project_checkout(project_path)
+            except SyncStop as stop:
+                stops.append(stop)
         if gate:
             stops.append(gate)
         if ignored:
@@ -1036,11 +1046,7 @@ def full_revision(root: Path, revision: str | None) -> str | None:
         return None
     revision = cli_conventions.commit_sha(revision, "--revision")
     repo = content_repository(root)
-    found = _git(repo, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}", check=False).stdout.strip()
-    # A ref whose name is hex wins over an abbreviated ID.
-    if not found.startswith(revision):
-        raise SyncStop("SHA_NOT_FOUND", f"{revision} names no commit of the content repository {repo}")
-    return found
+    return gp.commit_named(repo, revision, "--revision", STOP_HINTS["SHA_NOT_FOUND"])
 
 
 def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revision: str | None = None,
@@ -1069,18 +1075,23 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
 
 
 def _run(args: argparse.Namespace, mode: str, root: Path) -> int:
-    import managed_worktree as hw  # here, so that `atc doctor` starts and reports it when it is missing
+    import managed_worktree as hw
     try:
-        projects = hw.workspace(root).projects
+        ws = hw.workspace(root)
+        projects = ws.projects
         for name in args.projects:
             if name not in projects:  # `root` is none of them: atc-maintain sync --root renders its adapters
                 raise workspace_files.unknown_project(name, sorted(projects))
+            hw.usable(ws, projects[name])
         targets = [(name, Path(projects[name].repo).resolve()) for name in args.projects or projects]
 
         def problems(target: Target, code: int) -> int:
             if mode != "check":
                 return code
-            PROBLEMS.extend(validator.project_problems(root, [name for name, _ in targets], target.tree, target.repo))
+            # A repository that cannot be read has its own line; what a checkout lacks would only repeat it.
+            unread = [name for name, path in targets if hw.repository_problem(name, str(path)) is not None]
+            PROBLEMS.extend(validator.project_problems(root, [name for name, _ in targets], target.tree, target.repo,
+                                                       unread=unread))
             for problem in PROBLEMS:
                 print(f"PROBLEM {problem}")
             if PROBLEMS:

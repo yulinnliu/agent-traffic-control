@@ -16,6 +16,7 @@ import pytest
 
 import git_history
 import cli_conventions
+import content
 import managed_worktree as hw
 
 pytestmark = pytest.mark.integration
@@ -89,6 +90,93 @@ def ws(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     home = tmp_path / "home"
     home.mkdir()
     return Workspace(root, home)
+
+
+UNREADABLE = {
+    # case: (the root argument, the answer); {} is the repository's path
+    "no folder": ("", 1, "NOT_INITIALIZED demo: {}, its repo path in workspace.yaml, is missing",
+                  "clone the project there, or fix its repo path in workspace.yaml"),
+    "plain folder": ("", 1, "NOT_A_REPOSITORY demo: {} is not the top of a Git checkout",
+                     "fix its repo path in workspace.yaml, or clone the project there"),
+    "subfolder": ("", 1, "NOT_A_REPOSITORY demo: {} is not the top of a Git checkout",
+                  "fix its repo path in workspace.yaml, or clone the project there"),
+    "bare": ("", 1, "NOT_A_REPOSITORY demo: {} is not the top of a Git checkout",
+             "fix its repo path in workspace.yaml, or clone the project there"),
+    "broken config": ("", 2, "GIT_FAILED demo: fatal: bad config line 1 in file .git/config",
+                      "do what Git's message says, then run it again"),
+    "no main": ("", 2, "NO_MAIN demo: {} has no main branch", cli_conventions.NO_MAIN_HINT),
+    "workspace, plain": (hw.WORKSPACE, 1, "NOT_A_REPOSITORY the workspace folder {} is no Git repository, so root has no "
+                         "tasks", "name a registered project; the tasks of every one: atc task list --all"),
+    "workspace, no main": (hw.WORKSPACE, 2, "NO_MAIN demo: {} has no main branch", cli_conventions.NO_MAIN_HINT),
+    "declared, no folder": (hw.DECLARED, 1, "GOVERNANCE_CHECKOUT_INVALID governance_checkout {} is not the top of a Git "
+                            "checkout", cli_conventions.GOVERNANCE_CHECKOUT_HINT),
+    "declared, subfolder": (hw.DECLARED, 1, "GOVERNANCE_CHECKOUT_INVALID governance_checkout {} is not the top of a Git "
+                            "checkout", cli_conventions.GOVERNANCE_CHECKOUT_HINT),
+    "declared, broken config": (hw.DECLARED, 1, "GOVERNANCE_CHECKOUT_INVALID governance_checkout {} is not the top of a "
+                                "Git checkout (fatal: bad config line 1 in file .git/config)",
+                                cli_conventions.GOVERNANCE_CHECKOUT_HINT),
+    "declared, no main": (hw.DECLARED, 2, "NO_MAIN demo: {} has no main branch", cli_conventions.NO_MAIN_HINT),
+}
+
+
+@pytest.mark.parametrize("case", UNREADABLE)
+def test_each_state_of_a_repository_has_its_own_answer(case: str, ws: Workspace, tmp_path: Path) -> None:
+    root, code, answer, hint = UNREADABLE[case]
+    repo, state = ws.repo, case.split(", ")[-1]
+    if state in ("no folder", "plain folder", "plain"):
+        repo = tmp_path / "other"
+        if state != "no folder":
+            repo.mkdir()
+    elif state == "subfolder":
+        repo = repo / "sub"
+        repo.mkdir()
+    elif state == "bare":
+        repo = tmp_path / "bare.git"
+        run_git(ws.repo, "clone", "-q", "--bare", ".", str(repo))
+    elif state == "broken config":
+        (repo / ".git" / "config").write_text("[core\n", encoding="utf-8")
+    else:
+        run_git(repo, "branch", "-m", "main", "trunk")
+    problem = hw.repository_problem("demo", str(repo), root)
+    assert problem is not None
+    assert (problem.code, f"{problem.token} {problem.detail}", problem.hint) == (code, answer.format(repo), hint)
+
+
+def test_a_repository_with_a_main_has_no_problem(ws: Workspace) -> None:
+    assert [hw.repository_problem("demo", str(ws.repo), root) for root in ("", hw.WORKSPACE, hw.DECLARED)] == [None] * 3
+
+
+def test_git_is_asked_for_its_message_in_english(ws: Workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`NO_REPOSITORY` reads that message."""
+    real, asked = subprocess.run, []
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setattr(subprocess, "run", lambda *args, **more: asked.append(more["env"]) or real(*args, **more))
+    hw.gp.top_and_main(ws.repo)
+    content._git("--version")
+    assert [env["LC_ALL"] for env in asked] == ["C", "C"]
+
+
+def test_root_is_named_as_the_workspace_folder_and_left_out_without_a_repository(ws: Workspace) -> None:
+    write_map(ws.root, other={"repo": "projects/gone", "worktrees": "worktrees/other", "state": "state/other-data"})
+    text = (ws.root / "workspace.yaml").read_text(encoding="utf-8")
+    (ws.root / "workspace.yaml").write_text(text.replace("  other:", "  another:"), encoding="utf-8")
+    workspace = hw.workspace(ws.root)
+    problem = hw.problem_of(workspace, hw.root_project(workspace))
+    assert problem.detail.startswith("the workspace folder ") and "atc task list --all" in problem.hint
+    listed = [(project.name, found and found.token) for project, found in hw.repositories(workspace)]
+    assert listed == [("another", "NOT_INITIALIZED"), (PROJECT, None)]  # by name, not in the map's order
+    root_repo(ws)
+    assert [project.name for project, _ in hw.repositories(workspace)] == ["root", "another", PROJECT]
+
+
+def test_a_worktree_whose_folder_is_gone_is_told_how_to_clear_it(ws: Workspace) -> None:
+    target = hw.create(ws.ctx(), "claude", TASK).target
+    shutil.rmtree(target)
+    detail = (f"registered but the directory is missing; in {ws.repo} run git worktree unlock {target}, then git "
+              "worktree prune")
+    refused, _, _ = hw.assess(ws.ctx(), f"claude+{TASK}")
+    resumed = hw.resume(ws.ctx(), f"claude+{TASK}")
+    assert [(one.code, one.detail) for one in (refused, resumed)] == [("NO_WORKTREE", detail)] * 2
 
 
 def make_link(link: Path, target: Path) -> None:
@@ -197,7 +285,7 @@ def test_the_resolved_root_wins_over_another_atc_root(ws: Workspace, tmp_path: P
 def test_an_unknown_project_is_refused_with_the_registered_names(ws: Workspace) -> None:
     refused = map_refusal(lambda: hw.context(ws.root, {}, "missing"))
     assert (refused.token, refused.detail) == ("UNKNOWN_PROJECT", "missing is not registered in workspace.yaml")
-    assert refused.hint == f"registered: root, {PROJECT}; atc add NAME registers one"
+    assert refused.hint == f"registered: root, {PROJECT}; to register one: atc add NAME"
 
 
 def two_projects(ws: Workspace) -> Path:
@@ -1103,6 +1191,15 @@ def test_readiness_names_contract_2_and_refuses_an_unverified_root(ws: Workspace
     assert status == "READY" and detail.startswith(f"contract {hw.CONTRACT};")
     status, detail = hw.readiness(ws.root, codex_home(tmp_path, "[desktop\n"), str(ws.home))
     assert status == "ERROR" and "codex-app root unverified" in detail
+
+
+def test_readiness_asks_git_in_a_repository_there_is(ws: Workspace) -> None:
+    """Outside a repository Git shows no help of `worktree add`."""
+    status, detail = hw.readiness(ws.root, {}, str(ws.home))
+    assert status == "READY" and "git worktree add --lock --reason: yes; " in detail
+    ws.repo.rename(ws.root / "moved")
+    status, detail = hw.readiness(ws.root, {}, str(ws.home))
+    assert status == "READY" and "git worktree add --lock --reason: not checked: no repository yet; " in detail
 
 
 def test_readiness_names_a_map_that_cannot_be_used(ws: Workspace) -> None:

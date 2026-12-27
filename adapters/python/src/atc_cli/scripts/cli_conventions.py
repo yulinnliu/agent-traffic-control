@@ -53,6 +53,10 @@ def after_change(refusal: Refusal, changed: Sequence[str]) -> Refusal:
 
 
 NO_MAIN_HINT = "create main in that repository, or fix its path in workspace.yaml"
+NO_WORKSPACE_HINT = ("run atc inside a workspace directory, pass --root DIR or set ATC_ROOT; to create one: "
+                     "atc init")
+GOVERNANCE_CHECKOUT_HINT = ("point governance_checkout in workspace.yaml at the top of a Git checkout, or do what Git's "
+                            "message says")
 
 
 def commit_sha(value: str, flag: str, shortest: int = 7, hint: str = "name the commit's SHA") -> str:
@@ -83,7 +87,7 @@ def utc_date(value: str) -> str:
 TESTKIT_HINTS = {
     "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",
     "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
-    "SCRATCH_TREE_EXISTS": "atc scratch clean ID deletes the task's scratches",
+    "SCRATCH_TREE_EXISTS": "to delete the task's scratches: atc scratch clean ID",
     "SHA_NOT_FOUND": "name a commit of the task's repository",
     "MUTANTS_RUNNING": "wait for that run to end; one --mutants run uses a scratch at a time",
     "TREE_NOT_PRISTINE": "atc scratch clean ID, then run again to export the tree anew",
@@ -177,15 +181,15 @@ def form(summary: str, detail: str | None = None, *, exit: str, see: str) -> dic
 
 
 # What a word that is no command of ``atc`` or ``atc task`` was meant for; `{id}` is the task ID of the call.
-MAINTAIN_HINT = "atc-maintain {} runs it, in an ATC worktree only"
+MAINTAIN_HINT = "in an ATC worktree only: atc-maintain {}"
 HINTS: dict[str, dict[str, str]] = {
     "atc": {**{name: MAINTAIN_HINT.format(name) for name in ("validate", "policies", "release")},
-            "tmp": "atc scratch list shows the registered scratches"},
+            "tmp": "the registered scratches: atc scratch list"},
     "atc task": {
-        "show": "atc task list {id} shows the task; its record is .atc/tasks/{id}.yaml on its branch",
-        "check": "atc task update checks the record it writes, and atc integrate {id} --check the one on the branch; "
-                 "in an ATC worktree atc-maintain task check checks every record",
-        "start": "atc task create opens a task, atc task resume {id} finds its worktree",
+        "show": "the task: atc task list {id}; its record is .atc/tasks/{id}.yaml on its branch",
+        "check": "the record on the branch: atc integrate {id} --check; every record, in an ATC worktree: "
+                 "atc-maintain task check",
+        "start": "to open a task: atc task create; to find its worktree: atc task resume {id}",
     },
 }
 TASK_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")

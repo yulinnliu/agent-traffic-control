@@ -67,7 +67,7 @@ def unknown_project(name: str, registered: Iterable[str]) -> cli_conventions.Ref
     """The refusal of a project name `workspace.yaml` does not hold; ``registered`` are the names the command takes."""
     return cli_conventions.Refusal(
         "UNKNOWN_PROJECT", f"{name} is not registered in workspace.yaml",
-        f"registered: {', '.join(registered) or 'none'}; atc add NAME registers one", cli_conventions.ERROR)
+        f"registered: {', '.join(registered) or 'none'}; to register one: atc add NAME", cli_conventions.ERROR)
 
 
 def tool_dirs_for(value: object) -> tuple[str, ...]:

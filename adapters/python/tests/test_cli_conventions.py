@@ -3,20 +3,28 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections.abc import Callable
+from dataclasses import dataclass, field
 import io
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import atc_cli
 import cli_conventions
+import git_history
+import guard
+import integration_target
 import json_fields
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import pytest
+import sync_project
 from test_atc_cli import (  # noqa: F401  (fixtures)
     LEAVES, NOT_CANONICAL, PARSERS, SUBCOMMANDS, _a_workspace_above_nothing, ascii_stdout, call, parsers)
 
-from test_tooling import make_workspace, run_git
+from test_tooling import IDENTITY, RELEASE, make_workspace, run_git
 
 pytestmark = pytest.mark.integration
 CONTRACT = Path(__file__).resolve().parents[3] / "shared" / "conformance" / "CLI.md"
@@ -399,6 +407,60 @@ def test_every_command_a_hint_names_exists() -> None:
         set(maintain.COMMANDS) - set(atc_cli.COMMANDS))
 
 
+# A command in a printed line can be copied (CLI.md § Output)
+
+PACKAGE = Path(atc_cli.__file__).parent
+SUBCOMMAND_WORDS = {word for leaf in SUBCOMMANDS for word in leaf} | {"validate", "policies", "release", "check"}
+NAMED = re.compile(r"\b(?:atc-maintain|atc)(?= (?:" + "|".join(sorted(SUBCOMMAND_WORDS - {"root"})) + r")\b)"
+                   r"((?: [^\s;,:.()`'\"]+)*)")
+FIXED_VALUES = {"none", "root"}  # `--tests none`, `--project root`
+OPERAND = re.compile(r"-.*|[A-Z][A-Z0-9_-]*|<.*|\{.*|\N{REPLACEMENT CHARACTER}.*")  # the last is a value filled in
+PARSER_TEXTS = {"form", "add_argument", "ArgumentParser", "add_parser", "add_mutually_exclusive_group"}
+
+
+def printed_texts(source: str) -> list[tuple[int, str]]:
+    """The strings of ``source`` outside docstrings, regular expressions and parser texts, an f-string's values each
+    one replacement character."""
+    found: list[tuple[int, str]] = []
+
+    def walk(node: ast.AST) -> None:
+        if isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] in PARSER_TEXTS | {"compile"}:
+            return
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            found.append((node.lineno, node.value))
+        elif isinstance(node, ast.JoinedStr):
+            found.append((node.lineno, "".join(part.value if isinstance(part, ast.Constant) else "\N{REPLACEMENT CHARACTER}"
+                                               for part in node.values)))
+        else:
+            for child in ast.iter_child_nodes(node):
+                if not (isinstance(child, ast.Expr) and isinstance(child.value, ast.Constant)):
+                    walk(child)
+    walk(ast.parse(source))
+    return found
+
+
+def running_on(source: str) -> list[tuple[int, str]]:
+    """Each command of `atc` in a printed text of ``source`` whose words run into the sentence around it."""
+    return [(line, f"{command[0]} <- {word}") for line, text in printed_texts(source) if not text.startswith("usage:")
+            for command in NAMED.finditer(text) for given in command[1].partition(" again")[0].split()
+            for word in [given.rstrip("\N{REPLACEMENT CHARACTER}") or "-"]
+            if word not in SUBCOMMAND_WORDS | FIXED_VALUES and not OPERAND.fullmatch(word)]
+
+
+def test_a_command_can_be_copied_from_every_text() -> None:
+    texts = {path.name: path.read_text(encoding="utf-8") for path in PACKAGE.rglob("*.py")}
+    assert sum(len(NAMED.findall(text)) for source in texts.values() for _, text in printed_texts(source)) > 40
+    assert {name: found for name, source in texts.items() if (found := running_on(source))} == {}
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ('f"atc sync {name} pins it"', 2), ('f"atc sync{names}"', 0), ('f"atc sync {name}; then"', 0), ('"run atc add NAME again"', 0),
+    ('"to list: atc task list ID -v"', 0), ('"atc integrate {id} --check the one"', 2), ('"atc doctor (or ask)"', 0),
+    ('"usage: atc init | add"', 0), ('parser.add_argument("x", help="atc sync pins it")', 0)])
+def test_a_command_that_runs_into_its_sentence_is_found(text: str, found: int) -> None:
+    assert len(running_on(f"x = {text}\n")) == found
+
+
 # Every refusal carries its fix (CLI.md § Output)
 
 SCRIPTS = Path(cli_conventions.__file__).parent
@@ -560,77 +622,405 @@ def test_a_commit_is_named_by_hex_characters(value: str, shortest: int, ok: bool
                                      "hint: name the commit's SHA"]
 
 
-# One condition, one token and one exit code (CLI.md § Tokens)
-
-@pytest.fixture
-def tasks_root(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A workspace whose project demo declares the prefix DEMO and holds the record DEMO-0001 on main."""
-    root, project = make_workspace(tmp_path, tmp_path_factory, committed=True)
-    text = (project / "AGENTS.md").read_text(encoding="utf-8")
-    if "## Task records" not in text:
-        (project / "AGENTS.md").write_text(text + "\n## Task records\n\n- Task prefix: DEMO\n", encoding="utf-8")
-    (project / ".atc" / "tasks").mkdir(parents=True)
-    (project / ".atc" / "tasks" / f"{TASK}.yaml").write_text(
-        f"task_id: {TASK}\ntitle: a task\nrepository: demo\nbranch: claude+{TASK}\ntests: strict\n", encoding="utf-8")
-    run_git(project, "add", "-A")
-    run_git(project, "commit", "-q", "-m", "a record")
-    monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.chdir(project)
-    return root
-
+# One state, one token and one exit code in every command (CLI.md § Tokens)
 
 SHA = "0" * 40
-CONDITIONS = {
-    # condition: (token, exit code, the commands)
-    "map": ("MAP_INVALID", 2, [
-        ["task", "create", "t"], ["task", "update", TASK, "--decision", "d"], ["task", "list"], ["task", "list", TASK],
-        ["task", "resume", TASK], ["task", "report", TASK], ["task", "close", TASK], ["task", "cost"], ["test", TASK],
-        ["test", TASK, "--candidate"], ["test", "--timings", "--project", "demo"], ["integrate", TASK, "--check"],
-        ["push"], ["checkout", "demo", SHA], ["sync"], ["policy", "render", TASK], ["scratch", "list"],
-        ["scratch", "clean", TASK], ["add", "other"], ["remove", "demo"], ["guard"]]),
-    "project": ("UNKNOWN_PROJECT", 2, [
-        ["task", "create", "t", "--project", "nope"], ["task", "list", "--project", "nope"],
-        ["task", "cost", "--project", "nope"], ["test", "--timings", "--project", "nope"], ["push", "nope"],
-        ["checkout", "nope", SHA], ["sync", "nope"], ["sync", "root"], ["remove", "nope"]]),
-    "task": ("UNKNOWN_TASK", 2, [
-        [*command, task] for task in ("DEMO-0009", "NOPE-0001") for command in (
-            ["task", "update", "--decision", "d"], ["task", "list"], ["task", "resume"], ["task", "report"],
-            ["task", "close"], ["test"], ["test", "--candidate"], ["integrate", "--check"], ["policy", "render"])]),
-    "sha form": ("SHA_INVALID", 2, [
-        ["integrate", TASK, "--check", "--sha", "HEAD"], ["integrate", TASK, "--check", "--sha", "0" * 11],
-        ["test", TASK, "--sha", "HEAD"], ["test", TASK, "--lint", "--sha", "0" * 6],
-        ["test", TASK, "--candidate", "--sha", "0" * 11], ["checkout", "demo", "main"], ["checkout", "demo", "0" * 6],
-        ["sync", "--revision", "HEAD"], ["sync", "--revision", "0" * 41]]),
-    "task form": ("TASK_INVALID", 2, [
-        [*command, "demo-1x"] for command in (
-            ["scratch", "list"], ["scratch", "clean"], ["task", "resume"], ["task", "close"], ["test"], ["integrate"],
-            ["policy", "render"], ["checkout", "demo", SHA, "--no-git", "--task"])]),
-    "no commit": ("SHA_NOT_FOUND", 1, [
-        ["integrate", TASK, "--check", "--sha", SHA], ["test", TASK, "--candidate", "--sha", SHA],
-        ["checkout", "demo", SHA], ["checkout", "demo", SHA, "--no-git", "--task", TASK], ["sync", "--revision", SHA]]),
-    "no branch": ("NO_BRANCH", 1, [["integrate", TASK, "--check"], ["test", TASK, "--candidate"],
-                                   ["task", "report", TASK]]),
-    "no worktree": ("NO_WORKTREE", 1, [["task", "resume", TASK], ["test", TASK], ["policy", "render", TASK],
-                                       ["task", "update", TASK, "--decision", "d"]]),
-    "no main": ("NO_MAIN", 2, [["push", "demo"], ["task", "list"]]),
+BRANCH = f"claude+{TASK}"
+RECORD = f".atc/tasks/{TASK}.yaml"
+RECORD_TEXT = f"task_id: {TASK}\ntitle: a task\nrepository: demo\nbranch: {BRANCH}\nscope: s\ntests: none\n" \
+              "authority: {edit: true, commit: true, push_topic: false, integrate_main: false, push_main: false, " \
+              "deploy: false}\n"
+# The answers of a call a state does not stop: exit 0, and exit 0 with the state's token in a warning.
+WORKS, WARNS = "works", "warns"
+Answer = tuple[str, int] | str
+
+
+@dataclass(frozen=True)
+class Call:
+    """One form of a command: its arguments and the narrowest thing it is given. ``TASK`` stands for the task of the
+    state, ``SHA`` for the commit of demo and ``REVISION`` for the one of the governance checkout."""
+    argv: tuple[str, ...]
+    takes: str
+
+
+def forms(takes: str, *lines: str) -> dict[str, Call]:
+    return {line: Call(tuple(line.split()), takes) for line in lines}
+
+
+CALLS = {
+    **forms("workspace", "task list", "task list --all", "task list --project root", "task create t --project root",
+            "task cost", "test --timings", "push root --check", "push", "push --check", "push --all", "sync", "sync --check", "doctor", "guard",
+            "scratch list"),
+    **forms("project", "task create t --project demo", "task list --project demo", "task cost --project demo",
+            "test --timings --project demo", "push demo", "push demo --check", "sync demo", "sync demo --check",
+            "add demo", "remove demo --check"),
+    **forms("task", "task update TASK --decision d", "task list TASK", "task resume TASK", "task report TASK --done d",
+            "task close TASK --check", "task close TASK --abandon --check", "task cost TASK", "test TASK",
+            "test TASK --candidate", "policy render TASK --check", "integrate TASK", "integrate TASK --check",
+            "scratch list TASK", "scratch clean TASK"),
+    **forms("commit", "integrate TASK --sha SHA --check", "test TASK --sha SHA", "test TASK --candidate --sha SHA",
+            "checkout demo SHA", "checkout demo SHA --no-git", "checkout demo SHA --no-git --task TASK",
+            "sync --revision REVISION"),
+    **forms("workspace", "init --governance-source owner/repo"),  # last: it writes a missing map
 }
 
 
-@pytest.mark.parametrize("condition", CONDITIONS)
-def test_one_condition_has_one_token_and_one_exit_code(condition: str, tasks_root: Path,
-                                                       capsys: pytest.CaptureFixture[str]) -> None:
-    token, code, commands = CONDITIONS[condition]
-    if condition == "map":
-        (tasks_root / "workspace.yaml").write_text("version: 1\nprojects: [\n", encoding="utf-8")
-    elif condition == "no main":
-        run_git(tasks_root / "projects" / "demo", "branch", "-m", "main", "trunk")
-    head = f"STOP {token}: " if code == 1 else f"ERROR {token} "
+def git_out(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@dataclass
+class World:
+    """The throwaway workspace a state is set up in, and what its calls name."""
+    root: Path
+    demo: Path
+    patch: pytest.MonkeyPatch
+    task: str = TASK
+    sha: str = ""
+    revision: str = ""
+    checkout: Path = NOT_CANONICAL
+    named: bool = True
+
+    @property
+    def worktree(self) -> Path:
+        return self.root / "worktrees" / "demo" / BRANCH
+
+    def map(self, old: str, new: str) -> None:
+        path = self.root / "workspace.yaml"
+        text = path.read_text(encoding="utf-8")
+        assert text.count(old) == 1, text
+        path.write_text(text.replace(old, new), encoding="utf-8")
+
+    def record(self, text: str) -> None:
+        commit_file(self.worktree, RECORD, text)
+
+    def declare(self, old: str, new: str) -> None:
+        text = (self.demo / "AGENTS.md").read_text(encoding="utf-8")
+        assert text.count(old) == 1, text
+        commit_file(self.demo, "AGENTS.md", text.replace(old, new))
+
+    def passed(self) -> None:
+        """The reviewer's PASS on the branch's tip."""
+        tip = git_out(self.demo, "rev-parse", BRANCH)
+        path = self.root.parent / "home" / ".atc" / "reports" / f"{TASK}-{tip}-review.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"PASS {TASK} {tip}\n", encoding="utf-8")
+
+    def moved_origin(self, *, diverged: bool) -> None:
+        """Origin has a commit demo's main lacks; ``diverged`` gives main one of its own too."""
+        commit_file(self.demo, "theirs.txt", "x\n")
+        run_git(self.demo, "push", "-q", "origin", "main")
+        run_git(self.demo, "reset", "-q", "--hard", "HEAD~1")
+        if diverged:
+            commit_file(self.demo, "ours.txt", "x\n")
+
+    def lost(self) -> None:
+        """The calls name no root and start in a folder that is in no workspace."""
+        self.named = False
+        self.patch.delenv("ATC_ROOT", raising=False)
+        self.patch.chdir(self.root.parent / "home")
+
+    def commit(self, name: str) -> None:
+        self.sha = self.revision = name
+
+
+def commit_file(repo: Path, name: str, text: str) -> str:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    run_git(repo, "add", "-f", "--", name)
+    run_git(repo, "commit", "-q", "-m", name)
+    return git_out(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def world(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, atc_tmp: Path) -> World:
+    """A workspace whose project demo is synced, declares the prefix DEMO and has the task DEMO-0001 open in its
+    worktree, with the hook installed in a home of its own."""
+    root, demo = make_workspace(tmp_path, tmp_path_factory, committed=True)
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.chdir(root)
+    text = (demo / "AGENTS.md").read_text(encoding="utf-8")
+    commit_file(demo, "AGENTS.md", text + "\n## Task records\n\n- Task prefix: DEMO\n")
+    world = World(root, demo, monkeypatch)
+    (root / ".gitignore").write_text("projects/\nworktrees/\nworkspace.yaml\n", encoding="utf-8")
+    run_git(root, "rm", "-q", "--cached", "workspace.yaml")
+    run_git(root, "add", ".gitignore")
+    run_git(root, *IDENTITY, "commit", "-q", "--amend", "--no-edit")
+    run_git(root, *IDENTITY, "tag", "-f", "-a", "-m", f"atc {RELEASE}", RELEASE)
+    assert sync_project.main(["demo"], root=root) == 0
+    assert guard.main(["--install"], root=root, home=home) == 0
+    for repo in (root, demo):
+        bare = tmp_path / f"{repo.name}.git"
+        run_git(repo, "clone", "-q", "--bare", ".", str(bare))
+        run_git(repo, "remote", "add", "origin", str(bare))
+    run_git(demo, "worktree", "add", "-q", "-b", BRANCH, str(world.worktree), "main")
+    world.record(RECORD_TEXT)
+    commit_file(world.worktree, "work.txt", "x\n")
+    world.passed()
+    world.sha, world.revision = git_out(demo, "rev-parse", "main"), git_out(root, "rev-parse", "main")
+    return world
+
+
+@dataclass(frozen=True)
+class State:
+    """A state and its answer: ``setup`` makes it of a `World`, ``token`` and ``code`` are what every call says that
+    ``takes`` the thing in that state, or that ``calls`` names; ``others`` holds each call with an answer of its own,
+    `WORKS` for one the state does not stop."""
+    setup: Callable[[World], object]
+    token: str
+    code: int
+    takes: str = "project"
+    others: dict[str, Answer] = field(default_factory=dict)
+    calls: tuple[str, ...] = ()
+
+    def answers(self) -> dict[str, Answer]:
+        def concerned(call: Call) -> bool:
+            return (self.takes in ("workspace", "project") or call.takes == self.takes
+                    or self.takes == "task" and "TASK" in call.argv)
+        labels = self.calls or [label for label, call in CALLS.items() if concerned(call)]
+        assert set(self.others) <= set(labels), set(self.others) - set(labels)
+        return {label: self.others.get(label, (self.token, self.code)) for label in labels}
+
+
+def folder(world: World, name: str, *, exists: bool) -> None:
+    world.map("repo: projects/demo", f"repo: projects/{name}")
+    if exists:
+        (world.root / "projects" / name).mkdir()
+
+
+def off_main(world: World) -> None:
+    run_git(world.root, "checkout", "-q", "-b", "side")
+    world.checkout = world.root
+
+
+def without_verification(world: World) -> None:
+    world.declare("## Integration verification", "## Other")
+    run_git(world.worktree, "rebase", "-q", "main")
+    world.passed()
+
+
+def without_lock(world: World) -> None:
+    run_git(world.demo, "rm", "-q", ".atc/atc.lock")
+    run_git(world.demo, "commit", "-q", "-m", "no lock")
+
+
+def gone_beside_a_healthy_project(world: World) -> None:
+    second_project(world, "TWIN")
+    folder(world, "gone", exists=False)
+
+
+def origin_without_main(world: World) -> None:
+    run_git(world.demo, "init", "-q", "--bare", str(world.root.parent / "empty.git"))
+    run_git(world.demo, "remote", "set-url", "origin", str(world.root.parent / "empty.git"))
+    run_git(world.demo, "update-ref", "-d", "refs/remotes/origin/main")
+
+
+def workspace_no_repository(world: World) -> None:
+    (world.root / ".git").rename(world.root.parent / "moved.git")
+    world.map("governance_checkout: .", "governance_source: owner/repo")
+
+
+def governance_without_main(world: World) -> None:
+    run_git(world.root, "clone", "-q", "--bare", ".", "../gov.git")
+    run_git(world.root, "clone", "-q", "../gov.git", "gov")
+    run_git(world.root / "gov", "branch", "-m", "main", "trunk")
+    world.map("governance_checkout: .", "governance_checkout: gov")
+
+
+def linked(world: World) -> None:
+    run_git(world.demo, "checkout", "-q", "--detach")
+    run_git(world.demo, "worktree", "add", "-q", str(world.root / "projects" / "linked"), "main")
+    world.map("repo: projects/demo", "repo: projects/linked")
+
+
+def second_project(world: World, prefix: str) -> Path:
+    path = world.root / "projects" / "twin"
+    run_git(world.demo, "clone", "-q", ".", str(path))
+    run_git(path, "config", "user.name", "t")
+    run_git(path, "config", "user.email", "t@example.invalid")
+    text = (path / "AGENTS.md").read_text(encoding="utf-8")
+    if prefix != "DEMO":
+        commit_file(path, "AGENTS.md", text.replace("Task prefix: DEMO", f"Task prefix: {prefix}"))
+    with (world.root / "workspace.yaml").open("a", encoding="utf-8") as handle:
+        handle.write("  twin:\n    repo: projects/twin\n    worktrees: worktrees/twin\n    state: state/twin-data\n")
+    return path
+
+
+def twin(world: World) -> None:
+    second_project(world, "DEMO")
+
+
+def other_project(world: World) -> None:
+    second_project(world, "TWIN")
+    world.task = "TWIN-0001"
+
+
+def hex_branch(world: World) -> None:
+    run_git(world.demo, "branch", "abcdefabcdef")
+    run_git(world.root, "branch", "abcdefabcdef")
+    world.commit("abcdefabcdef")
+
+
+def two_commits(world: World) -> None:
+    world.patch.setattr(integration_target, "MIN_PREFIX", 7)
+    world.commit(git_history.colliding_commits((world.demo, world.root), 7)[0][:7])
+
+
+ROOT_CALLS = ("push", "push root --check", "sync", "sync --check", "sync demo", "task list", "task list --all",
+              "task list --project root", "task create t --project root", "doctor", "guard", "add demo")
+CREATE = "task create t --project demo"
+INTEGRATE_CALLS = ("integrate TASK --check", "integrate TASK", "test TASK --candidate")
+CHECKOUT_CALLS = (*INTEGRATE_CALLS, "sync demo", "sync demo --check", "add demo")
+PUSH_CALLS = ("push demo", "push demo --check", "push")
+WORKTREE_CALLS = ("task update TASK --decision d", "task resume TASK", "test TASK", "policy render TASK --check",
+                  "task report TASK --done d")
+BRANCH_CALLS = (*INTEGRATE_CALLS, "task report TASK --done d")
+PREFIX_CALLS = (*(label for label, call_ in CALLS.items() if "TASK" in call_.argv), CREATE)
+REPORTS: dict[str, Answer] = {"task report TASK --done d": WORKS}  # with no folder nothing can be uncommitted
+# A task's scratches are read from their registry, never from its record.
+SCRATCHES: dict[str, Answer] = {"scratch list TASK": WORKS, "scratch clean TASK": WORKS}
+INIT = {"init --governance-source owner/repo": ("WORKSPACE_EXISTS", 1)}
+# A call over every project goes on past one it cannot read, and these read no project's folder.
+OVER_ALL: dict[str, Answer] = {
+    **INIT, "task list": WORKS, "task list --all": WARNS, "task cost": WORKS, "test --timings": WORKS,
+    "scratch list": WORKS, **SCRATCHES, "task list --project root": WORKS, "push root --check": WORKS,
+    "task create t --project root": ("NO_DECLARATION", 1),
+    "remove demo --check": ("WORKTREES_PRESENT", 1)}
+MISSING: dict[str, Answer] = {**OVER_ALL, "push": WARNS, "push --check": WARNS, "push --all": WARNS, "sync": WORKS,
+                              "sync --check": WORKS, "sync --revision REVISION": WORKS}
+
+
+def gone_past(token: str) -> dict[str, Answer]:
+    """`sync` of every project goes on past one that stops, names the token in its line and exits 1 for the run."""
+    return {**OVER_ALL, **{label: (token, 1) for label in ("sync", "sync --check", "sync --revision REVISION")}}
+
+
+STATES: dict[str, State] = {
+    # the workspace
+    "no workspace.yaml": State(lambda w: w.lost(), "WORKSPACE_NOT_FOUND", 1, "workspace",
+                               {"init --governance-source owner/repo": WORKS, "doctor": ("workspace.yaml", 1)}),
+    "bad workspace.yaml": State(lambda w: (w.root / "workspace.yaml").write_text("projects: [\n", encoding="utf-8"),
+                                "MAP_INVALID", 2, "workspace",
+                                {**INIT, "test --timings": WORKS, "doctor": ("workspace.yaml", 1)}),
+    "clone off main": State(off_main, "CHECKOUT_NOT_ON_MAIN", 1, "workspace", {"doctor": ("canonical checkout", 1)}),
+    "governance_checkout missing": State(lambda w: w.map("governance_checkout: .", "governance_checkout: gone"),
+                                         "GOVERNANCE_CHECKOUT_INVALID", 1, "workspace", {"task list --all": WARNS}, ROOT_CALLS),
+    "governance_checkout a subfolder": State(lambda w: w.map("governance_checkout: .", "governance_checkout: shared"),
+                                             "GOVERNANCE_CHECKOUT_INVALID", 1, "workspace", {"task list --all": WARNS}, ROOT_CALLS),
+    "governance_checkout without main": State(governance_without_main, "NO_MAIN", 2, "workspace", {"task list --all": WARNS}, ROOT_CALLS),
+    "workspace no repository": State(
+        workspace_no_repository, "NOT_A_REPOSITORY", 1, "workspace",
+        {"task list --all": WORKS, "push": WORKS},
+        ("task list", "task list --project root", "task create t --project root", "push root --check", "task list --all",
+         "push")),
+    # a project
+    "folder missing": State(lambda w: folder(w, "gone", exists=False), "NOT_INITIALIZED", 1, others=MISSING),
+    "plain folder": State(lambda w: folder(w, "plain", exists=True), "NOT_A_REPOSITORY", 1,
+                          others=gone_past("NOT_A_REPOSITORY")),
+    ".git damaged": State(lambda w: (w.demo / ".git" / "HEAD").unlink(), "NOT_A_REPOSITORY", 1,
+                          others=gone_past("NOT_A_REPOSITORY")),
+    "refused by Git": State(lambda w: (w.demo / ".git" / "config").write_text("[core\n", encoding="utf-8"), "GIT_FAILED", 2,
+                            others=gone_past("GIT_FAILED")),
+    "no main": State(lambda w: run_git(w.demo, "branch", "-m", "main", "trunk"), "NO_MAIN", 2,
+                     others=gone_past("NO_MAIN")),
+    "checkout off main": State(lambda w: run_git(w.demo, "checkout", "-q", "-b", "side"), "CHECKOUT_NOT_ON_MAIN", 1,
+                               calls=CHECKOUT_CALLS),
+    "checkout dirty": State(lambda w: (w.demo / "scripts/integration-verify.json").write_text("[]", encoding="utf-8"), "CHECKOUT_DIRTY", 1,
+                            calls=CHECKOUT_CALLS),
+    "main behind origin": State(lambda w: w.moved_origin(diverged=False), "MAIN_BEHIND_ORIGIN", 1, calls=(*CHECKOUT_CALLS, *PUSH_CALLS)),
+    "main diverged": State(lambda w: w.moved_origin(diverged=True), "MAIN_DIVERGED_FROM_ORIGIN", 1, calls=(*CHECKOUT_CALLS, *PUSH_CALLS)),
+    "origin unreachable": State(lambda w: run_git(w.demo, "remote", "set-url", "origin", str(w.root / "none.git")),
+                                "FETCH_FAILED", 1, calls=(*INTEGRATE_CALLS, *PUSH_CALLS)),
+    "origin without main": State(origin_without_main, "NO_ORIGIN_MAIN", 1, calls=PUSH_CALLS),
+    "a linked worktree": State(linked, "REPO_LINKED_WORKTREE", 2, calls=INTEGRATE_CALLS),
+    "no verification section": State(without_verification, "VERIFICATION_SECTION_MISSING", 1,
+                                     calls=(*INTEGRATE_CALLS, "sync demo", "sync demo --check")),
+    "no lock file": State(without_lock, "NO_GOVERNANCE_BINDING", 1, calls=(CREATE,)),
+    "no prefix declared": State(lambda w: w.declare("- Task prefix: DEMO\n", ""), "UNKNOWN_TASK", 2,
+                                others={**SCRATCHES, CREATE: ("NO_DECLARATION", 1)}, calls=PREFIX_CALLS),
+    "prefix invalid": State(lambda w: w.declare("Task prefix: DEMO", "Task prefix: de-mo"), "UNKNOWN_TASK", 2,
+                            others={**SCRATCHES, CREATE: ("NO_DECLARATION", 1)}, calls=PREFIX_CALLS),
+    "prefix of two projects": State(twin, "UNKNOWN_TASK", 2,
+                                    others={**SCRATCHES, CREATE: ("NO_DECLARATION", 1)}, calls=PREFIX_CALLS),
+    # a task
+    "of a missing project": State(gone_beside_a_healthy_project, "NOT_INITIALIZED", 1, "task", SCRATCHES),
+    "not the form of an ID": State(lambda w: setattr(w, "task", "demo-1x"), "TASK_INVALID", 2, "task"),
+    "no record": State(lambda w: setattr(w, "task", "DEMO-0009"), "UNKNOWN_TASK", 2, "task", SCRATCHES),
+    "no prefix": State(lambda w: setattr(w, "task", "NOPE-0001"), "UNKNOWN_TASK", 2, "task", SCRATCHES),
+    "record no mapping": State(lambda w: w.record("- a list\n"), "RECORD_INVALID", 2, "task", SCRATCHES),
+    "worktree's folder gone": State(lambda w: shutil.rmtree(w.worktree), "NO_WORKTREE", 1, "task",
+                                    REPORTS, WORKTREE_CALLS),
+    "no worktree": State(lambda w: run_git(w.demo, "worktree", "remove", "--force", str(w.worktree)), "NO_WORKTREE", 1,
+                         "task", REPORTS, WORKTREE_CALLS),
+    "branch gone": State(lambda w: w.record(RECORD_TEXT.replace(BRANCH, "claude+gone")), "NO_BRANCH", 1, "task", {},
+                         BRANCH_CALLS),
+    "integrated": State(lambda w: run_git(w.demo, "merge", "-q", "--ff-only", BRANCH), "ALREADY_MERGED", 1, "task", {},
+                        INTEGRATE_CALLS),
+    "another project's task": State(other_project, "PROJECT_MISMATCH", 2, "task", {},
+                                    ("checkout demo SHA --no-git --task TASK",)),
+    # a commit
+    "not the form of a commit": State(lambda w: w.commit("HEAD"), "SHA_INVALID", 2, "commit"),
+    "no commit": State(lambda w: w.commit(SHA), "SHA_NOT_FOUND", 1, "commit"),
+    "a branch with a hexadecimal name": State(hex_branch, "SHA_NOT_FOUND", 1, "commit"),
+    "prefix of two commits": State(two_commits, "AMBIGUOUS_SHA", 1, "commit"),
+}
+
+
+def test_every_command_has_a_call() -> None:
+    called = {call_.argv for call_ in CALLS.values()}
+    assert {leaf for leaf in LEAVES if leaf != (atc_cli.HOOK,)} == {
+        leaf for leaf in LEAVES if any(argv[:len(leaf)] == leaf for argv in called)}
+
+
+def test_a_project_that_cannot_be_read_is_one_line_and_not_a_list_of_what_it_lacks(
+        world: World, capsys: pytest.CaptureFixture[str]) -> None:
+    STATES["plain folder"].setup(world)
+    capsys.readouterr()
+    assert call(["--root", str(world.root), "doctor", "-v"]) == 1
+    named = [line.split()[1] for line in capsys.readouterr().out.splitlines() if " projects.demo." in line]
+    assert named == ["projects.demo.repo:", "projects.demo.worktrees:", "projects.demo.state:"]
+    assert call(["--root", str(world.root), "sync", "--check"]) == 1
+    lines = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    at = lines.index("demo not read")
+    assert lines[at + 1].startswith("STOP NOT_A_REPOSITORY: demo: ")
+    assert [line for line in lines if line.startswith("PROBLEM ") and "demo" in line] == []
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_a_state_has_one_answer(state: str, world: World, monkeypatch: pytest.MonkeyPatch,
+                                capsys: pytest.CaptureFixture[str]) -> None:
+    STATES[state].setup(world)
     wrong = []
-    for command in commands:
-        found = call(["--root", str(tasks_root), *command])
-        printed = capsys.readouterr()  # `push` writes its line per repository to stdout
+    for label, answer in STATES[state].answers().items():
+        argv = [{"TASK": world.task, "SHA": world.sha, "REVISION": world.revision}.get(word, word)
+                for word in CALLS[label].argv]
+        capsys.readouterr()
+        code = call([*(["--root", str(world.root)] if world.named else []), *argv], checkout=world.checkout)
+        printed = capsys.readouterr()  # `push` and `sync` write a repository's lines to stdout
         lines = [line.strip() for line in (printed.out + printed.err).splitlines()]
         at = next((i for i, line in enumerate(lines) if line.startswith(("STOP ", "ERROR "))), None)
-        if found != code or at is None or not lines[at].startswith(head) or not lines[at + 1].startswith("hint: "):
-            wrong.append((" ".join(command), found, lines))
-    assert wrong == []
+        if label == "doctor" and answer != WORKS:
+            right = code == 1 and any(line.startswith("ERROR ") and f" {answer[0]}: " in line for line in lines)
+            if STATES[state].takes == "project":  # the project's own line names it, whatever other checks say
+                right = right and any(line.split()[:3] == ["ERROR", "projects.demo.repo:", f"{answer[0]}:"]
+                                      and "; fix: " in line for line in lines)
+        elif answer == WARNS:
+            right = code == 0 and any(line.startswith(f"WARNING {STATES[state].token} ") for line in lines)
+        elif answer == WORKS:
+            right = code == 0
+        else:
+            token, expected = answer
+            head = f"STOP {token}: " if expected == 1 else f"ERROR {token} "
+            right = (code == expected and at is not None and lines[at].startswith(head)
+                     and any(line.startswith("hint: ") for line in lines[at + 1:]))
+        if not right:
+            said = [line for line in lines if line.startswith(("ERROR ", "WARNING "))] if label == "doctor" else (
+                lines[at:at + 3] if at is not None else lines[-4:])
+            wrong.append(f"{label}: exit {code}, {said}".replace(str(world.root), "ROOT"))
+    if wrong:
+        pytest.fail("\n".join(wrong), pytrace=False)

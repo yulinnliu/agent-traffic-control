@@ -157,9 +157,9 @@ A scratch is the working directory of one isolated test run made through
 `atc test ID --sha SHA` prepares a scratch for a review or a run of one commit
 of the task `ID`.
 
-1. `SHA`, a full SHA or a unique prefix, is resolved in the task's
-   worktree; a commit it does not name stops with `SHA_NOT_FOUND`, a
-   directory outside any working tree with `NOT_IN_REPOSITORY`. `ID` has the
+1. `SHA`, a full SHA or a unique prefix, is resolved in the project's
+   repository; one that names no commit stops with `SHA_NOT_FOUND`, a prefix
+   of two commits with `AMBIGUOUS_SHA`. `ID` has the
    task form `ATC-0008`; another form stops with `TASK_INVALID`.
 2. The scratch is `<ID>-<first seven characters of the commit>`, resolved as
    § Test scratch says. A `tree` already in it is reused, its environment

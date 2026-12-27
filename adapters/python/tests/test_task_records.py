@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -540,7 +541,7 @@ def test_project_beside_an_id_only_confirms_the_project(ws: Workspace, capsys: p
         status, out, err = ws.cli(capsys, *command, "--project", other, cwd=ws.root)
         assert (status, out) == (2, "")
         assert err == (f"ERROR PROJECT_MISMATCH DEMO-0001 is a task of {PROJECT}, not of {other}\n"
-                       "hint: leave --project out; the ID names the project\n")
+                       f"hint: the ID names the project: {PROJECT}\n")
         assert run_git(ws.repo, "for-each-ref") == before and created(ws).is_dir()
         assert not (home / ".atc").exists()
     status, _, err = ws.cli(capsys, *command, "--project", PROJECT, cwd=ws.root)
@@ -570,8 +571,107 @@ def test_list_all_names_a_project_whose_folder_is_missing(ws: Workspace, capsys:
     [warning] = result["warnings"]
     assert status == 0 and [row["task_id"] for row in result["tasks"]] == ["ATC-0001"]
     assert warning.startswith(f"NOT_INITIALIZED {PROJECT}: ")
-    assert warning.endswith(f"{ws.repo.name} is missing; its tasks are not listed")
+    assert warning.endswith("its repo path in workspace.yaml, is missing; its tasks are not listed")
     assert err.splitlines() == [f"WARNING {warning}"]
+
+
+def beside_a_missing_project(ws: Workspace, prefix: str | None = None) -> str:
+    """A second project of the map: missing, or a clone of demo that declares ``prefix``. Its detail when missing."""
+    path = ws.root / "projects" / "aside"
+    with (ws.root / "workspace.yaml").open("a", encoding="utf-8") as handle:
+        handle.write("  aside:\n    repo: projects/aside\n    worktrees: worktrees/aside\n    state: state/aside\n")
+    if prefix is not None:
+        run_git(ws.repo, "clone", "-q", ".", str(path))
+    if prefix not in (None, "DEMO"):
+        text = (path / "AGENTS.md").read_text(encoding="utf-8")
+        commit(path, {"AGENTS.md": text.replace("Task prefix: DEMO", f"Task prefix: {prefix}")})
+    return f"aside: {path}, its repo path in workspace.yaml, is missing"
+
+
+def test_a_healthy_projects_task_is_found_whatever_else_is_missing(ws: Workspace,
+                                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    commit(ws.repo, {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "gone")})
+    detail = beside_a_missing_project(ws)
+    assert ws.cli(capsys, "list", "DEMO-0001", cwd=ws.root)[0] == 0
+    assert ws.cli(capsys, "list", "ASIDE-0001", cwd=ws.root) == (1, "", (
+        f"STOP NOT_INITIALIZED: no repository that can be read declares the prefix of ASIDE-0001; {detail}\n"
+        "hint: clone the project there, or fix its repo path in workspace.yaml\n"))
+
+
+def test_a_prefix_of_two_projects_names_both_and_create_opens_nothing(ws: Workspace,
+                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    beside_a_missing_project(ws, "DEMO")
+    hint = "hint: a prefix belongs to one repository: change it in AGENTS.md of the others\n"
+    status, _, err = ws.cli(capsys, "list", "DEMO-0001", cwd=ws.root)
+    assert status == 2 and err.startswith("ERROR UNKNOWN_TASK ") and "both declare the prefix of DEMO-0001 on main" in err
+    assert "aside" in err and PROJECT in err and err.endswith(hint)
+    status, _, err = ws.cli(capsys, "create", "widget", "--project", PROJECT, cwd=ws.root)
+    assert (status, err) == (1, f"STOP NO_DECLARATION: aside declares DEMO too\n{hint}")
+    assert not created(ws).exists()
+
+
+def test_create_without_tests_asks_for_the_owners_words_in_a_file(ws: Workspace,
+                                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    status, _, err = ws.cli(capsys, "create", "widget", "--tests", "none", cwd=ws.repo)
+    assert status == 1 and err.startswith("STOP TESTS_NONE_UNDECIDED: ")
+    assert err.endswith("hint: put the Owner's words under ## Decisions in a file and pass it with --file\n")
+    assert ws.cli(capsys, "create", "widget", cwd=ws.repo)[0] == 0
+    err = ws.cli(capsys, "update", "DEMO-0001", "--tests", "none", cwd=ws.repo)[2]
+    assert "\nhint: add it: atc task update DEMO-0001 --tests none --decision " in err
+
+
+@pytest.mark.parametrize("command", [["update", "DEMO-0001", "--decision", "d"], ["resume", "DEMO-0001"]],
+                         ids=lambda command: command[0])
+def test_a_task_without_a_usable_worktree_says_which_part_is_missing(ws: Workspace, command: list[str],
+                                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    hint = "\nhint: the task's worktree, if any: atc task list DEMO-0001 -v\n"
+    assert ws.cli(capsys, "create", "widget", cwd=ws.repo)[0] == 0
+    shutil.rmtree(created(ws))
+    status, _, err = ws.cli(capsys, *command, cwd=ws.repo)
+    assert status == 1 and err.startswith("STOP NO_WORKTREE: ") and err.endswith(hint)
+    assert f"registered but the directory is missing; in {ws.repo} run git worktree unlock " in err
+    run_git(ws.repo, "worktree", "unlock", str(created(ws)))
+    run_git(ws.repo, "worktree", "prune")
+    status, _, err = ws.cli(capsys, *command, cwd=ws.repo)
+    assert status == 1 and err.endswith(f"no worktree has claude+DEMO-0001 checked out{hint}")
+
+
+def test_a_record_without_a_branch_has_no_worktree(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    text = "".join(line for line in record("DEMO-0001", "gone").splitlines(True) if not line.startswith("branch:"))
+    tip = commit(ws.repo, {f"{TASKS_DIR}/DEMO-0001.yaml": text})
+    detached = created(ws).with_name("detached")  # Git lists it without a branch, as the record has none
+    run_git(ws.repo, "worktree", "add", "-q", "--detach", str(detached), "main")
+    for command in (["update", "DEMO-0001", "--decision", "d"], ["resume", "DEMO-0001"]):
+        status, _, err = ws.cli(capsys, *command, cwd=ws.repo)
+        assert status == 1 and err.startswith("STOP NO_WORKTREE: ") and "the record binds no branch\nhint: " in err
+    assert run_git(detached, "rev-parse", "HEAD") == tip and run_git(detached, "status", "--porcelain") == ""
+
+
+def test_a_record_that_cannot_be_read_is_not_the_answer_for_another_id(ws: Workspace,
+                                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    commit(ws.repo, {f"{TASKS_DIR}/DEMO-0001.yaml": "- a list\n"})
+    status, _, err = ws.cli(capsys, "resume", "DEMO-0002", cwd=ws.repo)
+    assert status == 2 and err.startswith("ERROR UNKNOWN_TASK ")
+
+
+def test_the_project_of_the_working_directory_is_checked_too(ws: Workspace,
+                                                             capsys: pytest.CaptureFixture[str]) -> None:
+    run_git(ws.repo, "branch", "-m", "main", "trunk")
+    for command in (["create", "widget"], ["list"]):
+        status, _, err = ws.cli(capsys, *command, cwd=ws.repo)
+        assert status == 2 and err.startswith(f"ERROR NO_MAIN {PROJECT}: ")
+
+
+def test_a_record_that_is_no_mapping_is_named_and_a_readable_copy_wins(ws: Workspace,
+                                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    assert ws.cli(capsys, "create", "widget", cwd=ws.repo)[0] == 0
+    path = f"{TASKS_DIR}/DEMO-0001.yaml"
+    good = (created(ws) / path).read_text(encoding="utf-8")
+    commit(created(ws), {path: "- a list\n"})
+    status, _, err = ws.cli(capsys, "list", "DEMO-0001", cwd=ws.repo)
+    assert status == 2 and f"\nERROR RECORD_INVALID claude+DEMO-0001:{path} is not a YAML mapping\nhint: " in err
+    commit(ws.repo, {path: good})
+    assert ws.cli(capsys, "resume", "DEMO-0001", cwd=ws.repo)[0] == 0
 
 
 def test_list_infers_the_project_from_a_worktree(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:

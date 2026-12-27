@@ -390,7 +390,7 @@ def test_a_task_without_a_worktree_is_refused_with_the_sha_hint(workspace: Works
     git(workspace.project, "worktree", "remove", "--force", str(workspace.worktree))
     assert workspace.run(TASK) == 1
     err = capsys.readouterr().err
-    assert err.startswith("STOP NO_WORKTREE: ") and f"hint: atc test {TASK} --sha SHA tests a commit" in err
+    assert err.startswith("STOP NO_WORKTREE: ") and f"hint: to test a commit: atc test {TASK} --sha SHA" in err
     assert calls["run"] == []
 
 
@@ -405,7 +405,7 @@ def test_a_tree_without_testkit_is_refused_with_the_tests_none_hint(workspace: W
 
 def test_a_sha_that_names_no_commit_is_refused_before_any_run(workspace: Workspace, calls: dict[str, list],
                                                               capsys: pytest.CaptureFixture[str]) -> None:
-    assert workspace.run(TASK, "--sha", "0" * 40) == 9
+    assert workspace.run(TASK, "--sha", "0" * 40) == 1
     err = capsys.readouterr().err
     assert err.startswith("STOP SHA_NOT_FOUND: ") and "hint: name a commit of the task's repository" in err
     assert calls["run"] == [] and calls["sync"] == []
@@ -422,8 +422,8 @@ def test_a_missing_venv_names_the_preparation_of_a_worktree_or_the_rebuild_of_a_
     sha = git(workspace.worktree, "rev-parse", "HEAD")
     listing = write_mutants(tmp_path, [{"label": "a", "edits": DEMO_EDIT}])
     rebuild = "hint: atc scratch clean ID, then run again to rebuild the scratch"
-    for argv, hint in (((TASK,), "hint: run uv sync --locked in that directory, or the preparation the project's "
-                                 "AGENTS.md names, then run it again"),
+    for argv, hint in (((TASK,), "hint: in that directory, run: uv sync --locked; or prepare it as the project's "
+                                 "AGENTS.md names; then run it again"),
                        ((TASK, "--sha", sha), rebuild),
                        ((TASK, "--mutants", str(listing), "--", "tests/test_value.py"), rebuild)):
         assert workspace.run(*argv) == 9

@@ -511,7 +511,7 @@ def test_json_names_an_absent_checkout(tmp_path: Path, tmp_path_factory: pytest.
                                        capsys: pytest.CaptureFixture[str]) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
     project.rename(tmp_path / "moved")
-    sync_project.main(["demo", "--json"], root=root)
+    assert sync_project.main(["--json"], root=root) == 0
     result = json.loads(capsys.readouterr().out)
     json_fields.held("sync, an absent checkout", result)
     assert result["checkouts"] == [{"project": "demo", "repo": str(project), "status": "NOT_INITIALIZED"}]
@@ -908,15 +908,12 @@ def test_checkout_dirtied_before_the_slot_is_taken_stops_inside_it(
 
 
 def test_project_that_is_not_its_own_repository_stops(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:
-    root, project = make_workspace(tmp_path, tmp_path_factory)
-    write(root / ".gitignore", "projects/\n")
-    run_git(root, "add", "-A")
-    run_git(root, *COMMIT, "release")
-    run_git(root, "tag", RELEASE)
+    root, project = committed_workspace(tmp_path, tmp_path_factory)
+    (project / ".git").rename(tmp_path / "demo.git")
     without_identity(root)
     head = git_out(root, "rev-parse", "HEAD")
     assert sync_project.main(["demo"], root=root) == 1
-    assert "STOP NOT_A_REPOSITORY:" in capsys.readouterr().out
+    assert capsys.readouterr().err.startswith("STOP NOT_A_REPOSITORY: demo: ")
     assert git_out(root, "rev-parse", "HEAD") == head
     assert not (project / ".atc/atc.lock").exists()
 

@@ -66,8 +66,8 @@ def stray_worktrees(root: Path, environ: dict[str, str], tmp: Path) -> list[dict
                  *(found.path for found in hw.external_roots(ws, environ, os.path.expanduser("~")) if found.path)]
     trees = [row.tree for row in scratch.registered(tmp)]
     found = []
-    for project in (hw.root_project(ws), *ws.projects.values()):
-        if not os.path.lexists(os.path.join(project.repo, ".git")):
+    for project, problem in hw.repositories(ws):
+        if problem is not None:  # `atc doctor`'s line of the project names it
             continue
         for entry in hw.list_worktrees(project.repo)[1:]:
             path = entry["worktree"]

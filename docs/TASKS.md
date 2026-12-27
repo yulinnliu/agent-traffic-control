@@ -153,7 +153,7 @@ assigns work itself.
 | --- | --- |
 | `atc task create [TITLE] [--scope TEXT] [--tests none\|standard\|strict] [--file FILE] [--project P] [--json]` | opens a task in one step: the worktree `<project worktrees>/<harness>+<ID>`, the branch `<harness>+<ID>`, the worktree's lock reason `<harness>:<ID>` and the record `.atc/tasks/<ID>.yaml` (`task_id`, `title`, `repository`, `base_sha`, `scope`, `tests`, `governance_source`, `governance_revision`, `branch`, `authority`, `decisions`), in one commit `chore(tasks): open <ID>, <title>`. The harness comes from the environment (`CLAUDECODE` is `claude`, `CODEX_*` other than `CODEX_HOME` is `codex`, `DSH_*` is `dsh`), else `STOP HARNESS_UNKNOWN`. `--file` is Markdown: `# title`, `## Scope`, `## Decisions` as a list, `## Tests` as the level. The ID is one past the highest on `main` and in its history, every local and remote-tracking branch, the tags and `integrations.jsonl`, so a number is never reused on this machine. `authority` has `edit` and `commit` true, the rest false. Without `--project` the project is the one whose folder holds the working directory; elsewhere in the workspace, its root included, it stops with `UNKNOWN_PROJECT` and names the registered projects and `root`. In a repository that declares `Closed records: removed` the same commit removes the records and designs of closed tasks (§ Closed records) |
 | `atc task update ID [--title T] [--decision TEXT]... [--scope S] [--tests L] [--file F] [--project P] [--json]` | changes the record in one commit; `--decision` appends a line to `decisions`; a commit that fails leaves the record and the index as they were |
-| `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root, and a project whose folder is missing gives `WARNING NOT_INITIALIZED <name>: ...` on stderr and an entry of `warnings` under `--json`; `--json` puts the rows under `tasks` |
+| `atc task list [ID] [--project P \| --all] [--status S] [-v] [--json]` | reads the records on `main` and every local branch without a checkout, one line per task: `task_id`, status, `branch`, the first 60 characters of the title or `scope`. A record on several refs shows the copy on `main` for authority and the copy on its own `branch` for the rest. After the rows, one `OVERLAP <ID> <ID>: <n> files: <first five>` line names each pair of open tasks of one repository whose branches both change a file since their merge base with `main` (task records and designs left out); `--json` adds `overlaps`. `-v` adds the worktree audit: whether each worktree is removable (merged into `main` and clean), and the candidate leftovers (`ATC_HOME.md` § Candidates). Without a target it infers the project from the working directory, and a working directory inside the workspace root that is in no registered project names the root; `--all` covers every registered project and the root, and a repository that cannot be read gives `WARNING <TOKEN> ...` on stderr, such as `NOT_INITIALIZED` for a missing folder or `NO_MAIN`, and an entry of `warnings` under `--json`; `--json` puts the rows under `tasks` |
 | `atc task resume ID [--project P] [--json]` | prints the path of the worktree that has the record's `branch` checked out and how far behind `main` that branch is; it stops with `NO_WORKTREE` when no worktree has the branch or its directory is missing, and with `PATH_UNSAFE` when that worktree is not directly under the project's worktrees root inside the workspace root, that root overlaps another tool's worktree root, the worktree contains a protected directory, or its path passes through a reparse point |
 | `atc task report ID [--done TEXT] [--deviation TEXT]... [--open TEXT]... [--guard TEXT]... [--next TEXT] [--project P] [--json]` | § Step report |
 | `atc task close ID [--check] [--abandon] [-v] [--project P] [--json]` | § Close-out |
@@ -219,9 +219,9 @@ Next action: <--next>
   label. Without `--guard` the `Guards` line is left out; any other option not
   given reads `not stated`, never `none`: the writer says so when there is none.
 - When the file exists, the options given go to `<ID>-<sha>-2.md`, then `-3`,
-  under the same first line, and no check runs. When no report of that `sha`
-  names a run yet and one is recorded now, the new file starts with the
-  `Tests` lines, and no option is needed.
+  under the same first line, and no check runs. When one of the `Tests` lines
+  of the runs recorded now is in no report of that `sha`, as after a run that
+  passes at last, the new file starts with all of them, and no option is needed.
 - Success prints `WROTE <path>`, then the `Tests:` lines, the check's verdict line, when it stops
   its `hint:`, and its `WARNING` lines; exit 0 whatever that verdict is.
   `--json` has `path`, `check_verdict` (`CHECK`, `STOP` or `ERROR`),
@@ -232,9 +232,9 @@ It stops (exit 1) before anything is written:
 
 | Refusal | When | `hint:` |
 | --- | --- | --- |
-| `NO_BRANCH` | the record's branch does not exist here | `atc task list <ID> shows its status` |
+| `NO_BRANCH` | the record's branch does not exist here | `the task's status: atc task list <ID>` |
 | `WORKTREE_DIRTY` | the branch's worktree has changes | `commit or remove the changes in <worktree>, then run it again` |
-| `REPORT_EXISTS` | the file exists, no option is given, and no run is recorded or a report of that `sha` already names one | `<path> is final; give what you add as an option` |
+| `REPORT_EXISTS` | the file exists, no option is given, and no run is recorded or the reports of that `sha` hold every `Tests` line | `<path> is final; give what you add as an option` |
 | `REPORT_TOO_LONG` | past 40 lines or 3,000 characters | `shorten the options: <n> lines, <m> characters` |
 
 ## Close-out
@@ -243,7 +243,8 @@ It stops (exit 1) before anything is written:
 `DELIVERY.md` § Close-out for one task. The project is the repository, the
 workspace root or a registered project, whose `AGENTS.md` on `main` declares
 the task's prefix, as `atc integrate` resolves it; with none or several it
-stops with `UNKNOWN_TASK`. A close that ends with exit 0 also records what the task
+stops with `UNKNOWN_TASK`, or, with none while a repository cannot be read,
+with that repository's token, such as `NOT_INITIALIZED`. A close that ends with exit 0 also records what the task
 cost (§ Cost).
 
 1. It runs only when `integrations.jsonl` names an integration of the task
@@ -329,7 +330,10 @@ stderr, then `hint:`. `-v` lists every item, and without it only the
 `REFUSED` and `CONSENT` lines follow the verdict line. `--json` prints
 `verdict`, `hint`, `task_id`, `check`, the `items` (`verdict`, `path`, `detail`),
 the `counts` and `left` (`worktree` and `branch` a path or name or `null`,
-`scratches`, `runs`, `reports` and `unregistered` lists of paths).
+`scratches`, `runs`, `reports` and `unregistered` lists of paths). The working
+directory a failed verification kept belongs to no task, so the close does not
+name it: the stop of `atc integrate` does, and a later test run removes it after
+seven days.
 
 `--check` rehearses the run: it deletes nothing, writes no ledger line,
 unregisters no scratch and takes no lock. Every item ends on the line the
@@ -447,7 +451,8 @@ be read stops with `ERROR COST_STORE` (exit 2).
   `signals`; the costs weighted, in k. `mean` has no `unsure`: over consecutive
   tasks each coordinator call counts once. No task: `no cost records`, exit 0.
 - With `ID`: one column per role and one line per count, then the signals. A
-  task without lines stops with `STOP NO_COST_RECORD` (exit 1).
+  task without lines stops with `STOP NO_COST_RECORD` (exit 1), an ID without
+  a record either with `ERROR UNKNOWN_TASK` (exit 2).
 - `--json`: `tasks`, each with `task_id`, `total`, `roles` (the stored lines) and
   `signals`, and `mean`.
 

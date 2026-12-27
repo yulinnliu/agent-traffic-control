@@ -25,9 +25,9 @@ NEXT = {
     "REF_DRIFT": _RERUN,
     "VERIFICATION_FAILED": _CORRECT,
     "VERIFICATION_TIMEOUT": _CORRECT,
-    "WORKER_WAIT_TIMEOUT": "run again when the host's test workers are free; atc doctor -v lists the runs holding them",
+    "WORKER_WAIT_TIMEOUT": "run again when the host's test workers are free; the runs holding them: atc doctor -v",
     "VERIFIER_TURN_TIMEOUT": (
-        "run again when the host's other verifier has ended; atc doctor -v names the run holding the verifier turn"
+        "run again when the host's other verifier has ended; the run holding the turn: atc doctor -v"
     ),
     "CANDIDATE_CHANGED": _CORRECT,
     "RECOVERY_REQUIRED": (
@@ -48,10 +48,8 @@ NEXT = {
     "TASK_ID_TAKEN": "take the next free number for the record on the topic, re-review, then run again",
     "AUTHORITY_REFERENCE_REFUSED": "integrate a range that touches .atc/tasks/ under the ID of a record it changes",
     "NO_BRANCH": "restore the record's branch at the reviewed SHA, or correct the record's branch and re-review",
-    "NO_MAIN": cli_conventions.NO_MAIN_HINT,
     "GIT_FAILED": "fix what Git's message names, then run it again",
     "RUNTIME": "fix what the error names, then run it again",
-    "NOT_A_REPOSITORY": "fix the project's repo path in workspace.yaml",
     "REPO_LINKED_WORKTREE": "name the main checkout as the project's repo in workspace.yaml",
     "CANDIDATE_NOT_CREATED": _GIT_MESSAGE,
     "CANDIDATE_MERGE_FAILED": _GIT_MESSAGE,

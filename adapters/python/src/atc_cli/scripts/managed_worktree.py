@@ -38,7 +38,7 @@ PERMISSION_TEXT = re.compile(r"permission denied|access is denied|operation not 
 
 HINTS = {
     "ALREADY_EXISTS": "atc task resume {task}",
-    "NO_WORKTREE": "atc task list -v shows the task's worktree, if any",
+    "NO_WORKTREE": "the task's worktree, if any: atc task list {task} -v",
     "IDENTITY_MISMATCH": "the worktree or branch belongs to something else; ask the Owner",
     "IDENTITY_AMBIGUOUS": "the worktree's lock is missing, so its holder is unknown; ask the Owner",
     "PATH_UNSAFE": "stop and hand to the Owner",
@@ -47,7 +47,7 @@ HINTS = {
     "ARCHIVE_MISMATCH": "the tag archive/{task} exists at another commit; ask the Owner",
     "PERMISSION_DENIED": "sandbox, ACL or a busy directory; leave the directory or get approval, then run it again",
     "UNSUPPORTED_ENVIRONMENT": "a local capability is missing; fix it before running it again",
-    "CANDIDATE_LEFTOVER": "the next atc test prunes it",
+    "CANDIDATE_LEFTOVER": "the next test run prunes it",
     "CANDIDATE_IN_USE": "its run is still going; leave it until that ends",
 }
 ENVIRONMENT_CODES = {"PERMISSION_DENIED", "UNSUPPORTED_ENVIRONMENT"}
@@ -173,11 +173,73 @@ def registered(ws: Workspace) -> list[str]:
 
 
 def project(ws: Workspace, name: str) -> Project:
-    """The registered project ``name``, or `root`; else the refusal UNKNOWN_PROJECT."""
+    """The registered project ``name``, or `root`, with a repository commands can work in (`usable`); else the
+    refusal UNKNOWN_PROJECT."""
     found = root_project(ws) if name == workspace_files.ROOT_TOPICS_NAME else ws.projects.get(name)
     if found is None:
         raise workspace_files.unknown_project(name, registered(ws))
-    return found
+    return usable(ws, found)
+
+
+DECLARED, WORKSPACE = "declared", "workspace"  # where `root`'s repository comes from (`repository_problem`)
+# Git's words for a folder that holds no checkout; any other message is about a repository it refuses.
+NO_REPOSITORY = re.compile(r"not a git repository|must be run in a work tree")
+
+
+def repository_problem(name: str, repo: str, root: str = "") -> cli_conventions.Refusal | None:
+    """Why no command can work in ``repo``, the repository of ``name``: the one answer every command and the hook give
+    for its state (shared/conformance/CLI.md § Tokens). ``root`` is empty for a registered project, DECLARED for a
+    `governance_checkout`, WORKSPACE for the workspace directory without one."""
+    import content
+    is_folder = os.path.isdir(repo)
+    top, sha, message = gp.top_and_main(Path(repo)) if is_folder else ("", "", "")
+    is_top = bool(top) and gp.same_path(Path(top), Path(repo))
+    if root == DECLARED and not is_top:
+        return content.invalid_checkout(repo, message)
+    if not is_folder:
+        return cli_conventions.Refusal(
+            "NOT_INITIALIZED", f"{name}: {repo}, its repo path in workspace.yaml, is missing",
+            "clone the project there, or fix its repo path in workspace.yaml")
+    if not top and not NO_REPOSITORY.search(message):
+        return cli_conventions.Refusal("GIT_FAILED", f"{name}: {message}",
+                                       "do what Git's message says, then run it again", cli_conventions.ERROR)
+    if not is_top and root == WORKSPACE:
+        return cli_conventions.Refusal(
+            "NOT_A_REPOSITORY", f"the workspace folder {repo} is no Git repository, so root has no tasks",
+            "name a registered project; the tasks of every one: atc task list --all")
+    if not is_top:
+        return cli_conventions.Refusal("NOT_A_REPOSITORY", f"{name}: {repo} is not the top of a Git checkout",
+                                       "fix its repo path in workspace.yaml, or clone the project there")
+    if not sha:
+        return cli_conventions.Refusal("NO_MAIN", f"{name}: {repo} has no main branch", cli_conventions.NO_MAIN_HINT,
+                                       cli_conventions.ERROR)
+    return None
+
+
+def problem_of(ws: Workspace, project: Project) -> cli_conventions.Refusal | None:
+    """`repository_problem` of ``project`` as the map names it."""
+    import content
+    if project.name != workspace_files.ROOT_TOPICS_NAME:
+        return repository_problem(project.name, project.repo)
+    declared = content.governance_checkout(Path(ws.root)) is not None
+    return repository_problem(project.name, project.repo, DECLARED if declared else WORKSPACE)
+
+
+def usable(ws: Workspace, project: Project) -> Project:
+    """``project``, or the refusal its repository's state gives."""
+    if (problem := problem_of(ws, project)) is not None:
+        raise problem
+    return project
+
+
+def repositories(ws: Workspace) -> list[tuple[Project, cli_conventions.Refusal | None]]:
+    """What a command over every repository goes through, each with its problem: `root`, left out when the workspace
+    directory is no repository, then the registered projects by name."""
+    root = root_project(ws)
+    problem = problem_of(ws, root)
+    left_out = problem is not None and problem.token == "NOT_A_REPOSITORY"
+    return [*([] if left_out else [(root, problem)]),
+            *((one, problem_of(ws, one)) for _, one in sorted(ws.projects.items()))]
 
 
 def harness_signs(environ: dict[str, str]) -> dict[str, list[str]]:
@@ -504,13 +566,34 @@ def create(ctx: Context, harness: str, task_id: str) -> Result:
     return Result("UNSUPPORTED_ENVIRONMENT", target, "git worktree add failed", evidence)
 
 
-@filesystem_refusal_stops
-def located(ctx: Context, branch: str) -> tuple[str, dict]:
-    """The worktree of ``branch``, checked: registered, directly under the project's worktrees root, safe."""
-    entry = find(ctx, branch)
+def registered_for(ctx: Context, branch: str | None) -> dict:
+    """Git's entry of the worktree that has ``branch``, the one a record binds, checked out; Stop(NO_WORKTREE) for a
+    record without a branch and for a branch checked out nowhere."""
+    entry = find(ctx, branch) if branch else None
     if entry is None:
-        raise Stop(Result("NO_WORKTREE", ctx.project.worktrees, f"no worktree has {branch} checked out",
-                          {"branch_present": branch_present(ctx.project.repo, branch)}))
+        raise Stop(Result("NO_WORKTREE", ctx.project.worktrees,
+                          f"no worktree has {branch} checked out" if branch else "the record binds no branch",
+                          {"branch_present": branch_present(ctx.project.repo, branch) if branch else False}))
+    return entry
+
+
+def folder_gone(ctx: Context, target: str) -> Result:
+    return Result("NO_WORKTREE", target, f"registered but the directory is missing; in {ctx.project.repo} run git "
+                                         f"worktree unlock {target}, then git worktree prune")
+
+
+def checked_out(ctx: Context, branch: str | None) -> str:
+    """The folder of the worktree that has ``branch`` checked out; Stop(NO_WORKTREE) without one."""
+    target = registered_for(ctx, branch)["worktree"]
+    if not os.path.isdir(target):
+        raise Stop(folder_gone(ctx, target))
+    return target
+
+
+@filesystem_refusal_stops
+def located(ctx: Context, branch: str | None) -> tuple[str, dict]:
+    """The worktree of ``branch``, checked: registered, directly under the project's worktrees root, safe."""
+    entry = registered_for(ctx, branch)
     target = entry["worktree"]
     check_target_path(ctx.ws, ctx.project, target, ctx.externals)
     if os.path.lexists(target):
@@ -519,10 +602,10 @@ def located(ctx: Context, branch: str) -> tuple[str, dict]:
 
 
 @filesystem_refusal_stops
-def resume(ctx: Context, branch: str) -> Result:
+def resume(ctx: Context, branch: str | None) -> Result:
     target, entry = located(ctx, branch)
     if not os.path.isdir(target):
-        return Result("NO_WORKTREE", target, "registered but the directory is missing")
+        return folder_gone(ctx, target)
     behind = git_ok(ctx.project.repo, "rev-list", "--count", f"{entry.get('HEAD', '')}..main")
     return Result("OK", target, evidence={"branch": branch, "behind_main": int(behind)})
 
@@ -585,7 +668,7 @@ def assess(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
     """Whether the worktree of ``branch`` may be removed: (refusal or None, target, entry). Changes nothing."""
     target, entry = located(ctx, branch)
     if not os.path.isdir(target):
-        return Result("NO_WORKTREE", target, "registered but the directory is missing"), target, entry
+        return folder_gone(ctx, target), target, entry
     if (problem := lock_problem(target, entry)) is not None:
         return problem, target, entry
     try:
@@ -784,7 +867,8 @@ def readiness(root: Path, environ: dict[str, str], home: str) -> tuple[str, str]
         ws = workspace(root)
         if not git_available(ws.root):
             return "ERROR", f"contract {CONTRACT}; git is not available"
-        lock_reason = supports_lock_reason(ws.root)
+        asked = next((one.repo for one, problem in repositories(ws) if problem is None), None)
+        lock_reason = asked is None or supports_lock_reason(asked)
     except Stop as stop:
         return "ERROR", f"contract {CONTRACT}; {stop.result.code}: {stop.result.detail}"
     except cli_conventions.Refusal as refused:
@@ -793,7 +877,8 @@ def readiness(root: Path, environ: dict[str, str], home: str) -> tuple[str, str]
     overlaps = [f"{r.tool} {r.path} ({r.evidence}) overlaps {p.name}"
                 for p in ws.projects.values() for r in overlapping_roots(p, externals)]
     levels = sorted({f"{r.tool} {r.evidence}" for r in externals})
-    detail = f"contract {CONTRACT}; git worktree add --lock --reason: {'yes' if lock_reason else 'no'}; "
+    answer = "not checked: no repository yet" if asked is None else "yes" if lock_reason else "no"
+    detail = f"contract {CONTRACT}; git worktree add --lock --reason: {answer}; "
     unverified = [f"{r.tool} root unverified (not presumed disjoint)" for r in externals if r.path is None]
     if overlaps or unverified:
         return "ERROR", detail + "; ".join(overlaps + unverified)

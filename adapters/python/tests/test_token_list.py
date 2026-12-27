@@ -19,7 +19,8 @@ WORDS = {
     # environment and platform names
     "ATC_CANDIDATE_DIR", "ATC_EXPECTED_MAIN_SHA", "ATC_INTEGRATION_SHA", "ATC_REVIEWED_SOURCE_SHA", "ATC_ROOT", "ATC_TMP",
     "ATC_VERIFICATION_REPORT", "CDPATH", "CI", "CLAUDECODE", "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
-    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COMSPEC", "CREATE_NO_WINDOW", "HOME", "LANG", "O_BINARY",
+    "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "COMSPEC", "CREATE_NO_WINDOW", "HOME", "LANG", "LC_ALL",
+    "O_BINARY",
     "PATH", "PATHEXT", "PWD", "SIGPIPE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "WINDIR",
     # Git's names
     "GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT", "GIT_COMMON_DIR", "GIT_CONFIG_NOSYSTEM", "GIT_DIR", "GIT_INDEX_FILE",
@@ -50,6 +51,7 @@ RELAYS = {
     ("__init__", "token"): {"__init__", "release_pin"},
     ("bootstrap", "token"): {"bootstrap"},
     ("cli_conventions", "error.token"): {"atc_testkit"},
+    ("generate_enforcement", "problem.token"): {"managed_worktree", "content"},
     ("generate_enforcement", "result['failure']['token']"): {"generate_enforcement", "hook_state"},
     ("git_integrate", "report.reason"): {"git_preflight"},
     ("guard", "ENTRY_TOKENS[state]"): {"hook_report"},
@@ -71,6 +73,7 @@ RELAYS = {
     ("sync_project", "exc.token"): {"content", "manifest"},
     ("sync_project", "stop.token"): {"sync_project"},
     ("sync_project", "token"): {"sync_project"},
+    ("task_records", "unread[0].token"): {"managed_worktree", "content"},
     ("verifier_turn", "TIMEOUT"): {"verifier_turn"},
     ("verifier_turn", "host_workers.POOL_UNSUITABLE"): {"atc_testkit"},
 }

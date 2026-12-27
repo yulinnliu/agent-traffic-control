@@ -27,8 +27,8 @@ import verification_section
 from cli_conventions import Refusal
 
 ROOT = hw.ROOT
-WORKTREE_VENV_HINT = ("run uv sync --locked in that directory, or the preparation the project's AGENTS.md names, then "
-                      "run it again")
+WORKTREE_VENV_HINT = ("in that directory, run: uv sync --locked; or prepare it as the project's AGENTS.md names; "
+                      "then run it again")
 SELECTED_MUTANTS = "mutants-selected.json"
 
 
@@ -127,7 +127,7 @@ def timeout_of(directory: Path) -> list[str]:
 def export(task: Task, sha: str, environ: dict[str, str]) -> tuple[str, str, Path]:
     """The scratch ``<ID>-<sha7>`` holding an export of ``sha`` with its environment built: (name, full SHA,
     the export's test directory)."""
-    commit = checkout.resolve_commit(task.source(), sha)
+    commit = gp.commit_named(task.repo, sha, "--sha", cli_conventions.TESTKIT_HINTS["SHA_NOT_FOUND"])
     name = f"{task.id}-{commit[:checkout.SHORT_SHA]}"
     root = locations.locate(environ).tmp
     tree = root / name / checkout.TREE
@@ -176,7 +176,7 @@ def run_tests(task: Task, args: argparse.Namespace, pytest_args: list[str], envi
         name, _commit, directory = export(task, args.sha, environ)
     else:
         if task.worktree is None:
-            raise Refusal("NO_WORKTREE", f"{task.id} has no worktree", f"atc test {task.id} --sha SHA tests a commit")
+            raise Refusal("NO_WORKTREE", f"{task.id} has no worktree", f"to test a commit: atc test {task.id} --sha SHA")
         name, directory = task.id, test_dir(task.worktree, task)
     # Pytest arguments after -- are an explicit run: exactly those, with no related selection (docs/TESTKIT.md
     # § Commands, step 2).

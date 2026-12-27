@@ -25,7 +25,11 @@ first (<https://github.com/yulinnliu/agent-traffic-control/releases>).
 3. `atc guard`; when it reports an entry as missing or outdated, or warns that a
    `cd` stays, `atc guard --install`. It sets
    `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` for Claude Code, with which a `cd`
-   is good for one call: each call writes the path it needs.
+   is good for one call: each call writes the path it needs. When `atc doctor`
+   warns that agents cannot write `~/.atc/reports`, copy the `agent_write_roots`
+   block of `workspace.yaml.example` into `workspace.yaml`, then run
+   `atc guard --reset`: it lists what changes and asks. The block takes effect
+   only with the reset.
 4. `atc sync`. Until then a project's task commands stop with
    `RELEASE_MISMATCH`. When `atc sync` refuses a project with
    `TESTKIT_CONTRACT_FAILED`, a row marked **first** is still open there. Its
@@ -68,7 +72,7 @@ An old command or option is a usage error, exit 2.
 | `PROJECT_UNKNOWN`; `UNKNOWN_PROJECT` of `atc checkout`, exit 1 | `UNKNOWN_PROJECT`, exit 2 |
 | `WORKSPACE_MISSING`, exit 1; `SYNC` for a bad `workspace.yaml`; `MAP_INVALID` of `atc checkout`, exit 1; the hook's `WORKSPACE_MISSING`, `WORKSPACE_INVALID` | `MAP_INVALID`, exit 2; the hook denies with it |
 | `SYNC` for another fault | `RUNTIME`, exit 2 |
-| `TASK_NOT_FOUND`, exit 2, for an ID without a record | `UNKNOWN_TASK`, exit 2; `TASK_NOT_FOUND`, exit 1, is a reviewed commit without the record |
+| `TASK_NOT_FOUND`, exit 2, or `NO_COST_RECORD` or `NO_PASS_REVIEW`, exit 1, for an ID without a record | `UNKNOWN_TASK`, exit 2; `TASK_NOT_FOUND`, exit 1, is a reviewed commit without the record |
 | `REVIEWED_SHA_INVALID`, exit 1; a usage error of `atc sync --revision` | `SHA_INVALID`, exit 2 |
 | `REVIEWED_SHA_UNKNOWN`; `NOT_ON_MAIN`, `NOT_ON_TASK` or `REVISION_NOT_ON_MAIN` for a SHA that names no commit | `SHA_NOT_FOUND`, exit 1 |
 | `REVISION_NOT_ON_MAIN` | `NOT_ON_MAIN` |
@@ -83,12 +87,18 @@ An old command or option is a usage error, exit 2.
 | `PROJECT_NOT_A_REPOSITORY`; `REPO_NOT_TOP`, exit 2 | `NOT_A_REPOSITORY`, exit 1 |
 | `SCRATCH_REFUSED`; `WARNING INVALID_RECORD` | `ITEM_REFUSED`; `WARNING RECORD_INVALID` |
 | `atc task list ID` and `atc test --timings --project NAME` of an unknown one print nothing, exit 0 | `UNKNOWN_TASK`, `UNKNOWN_PROJECT`, exit 2 |
+| `atc integrate ID --check` without a PASS review: `STOP NO_PASS_REVIEW`, exit 1 | judges the branch's tip and exits as that check does, with `WARNING NO_PASS_REVIEW`: exit 0 no longer means reviewed |
+| a command given a registered project, or a task of it, whose folder is missing, is no repository or has no `main`: a token that differs by command, or exit 0 (`atc sync NAME`) | `NOT_INITIALIZED` or `NOT_A_REPOSITORY`, exit 1; `NO_MAIN`, exit 2 |
+| bare `atc push` and `atc push --all` with a project whose folder is missing: `ERROR GIT_FAILED`, exit 2 | `SKIPPED <name>` with `WARNING NOT_INITIALIZED`, and the exit code of the others |
+| `atc task list --all` with a project that has no `main`: `ERROR NO_MAIN`, exit 2, nothing listed | a `WARNING` with the token, the other projects' tasks, exit 0 |
+| `atc sync --check` exits 0 for a project that `atc sync` would stop on | exit 1 with that stop |
+| `SHA_NOT_FOUND` of `atc test ID --sha`, exit 9 | exit 1 |
 | `atc init --force` with a project registered, or on a `workspace.yaml` that cannot be read, rewrites it | stops with `PROJECTS_REGISTERED`, exit 1, or `MAP_INVALID`, exit 2, and changes nothing |
 | `atc task create` in the workspace root, without `--project`, opens a task of the root | `UNKNOWN_PROJECT`, exit 2; `--project root` opens it |
-| `atc scratch list` where `workspace.yaml` is missing or cannot be used lists, exit 0 | `MAP_INVALID`, exit 2 |
+| `atc test --list` where `workspace.yaml` is missing or cannot be used lists, exit 0 | `MAP_INVALID`, exit 2 |
 | `atc --root DIR` is refused with `MAP_INVALID` while `ATC_ROOT` names another directory, except by `sync` | `--root` wins in every command |
 | `USAGE` of `atc integrate` for an ID that a records-only range does not change, exit 2 | `AUTHORITY_REFERENCE_REFUSED`, exit 1 |
-| `atc scratch list` and `clean` take any word as ID; `--since` any text; `atc test ID --sha` any revision | `TASK_INVALID`; a usage error; `SHA_INVALID` below 7 hex characters or for a name such as `HEAD` |
+| `atc test --list` and `atc test ID --clean` take any word as ID; `--since` any text; `atc test ID --sha` any revision | `TASK_INVALID`; a usage error; `SHA_INVALID` below 7 hex characters or for a name such as `HEAD` |
 | `atc test --private` ignores `--sha`, `--all`, `--project`, `--since`, `-v` | a usage error |
 | `atc push --all NAME` and `atc guard --yes` under `--json` print an object | a usage error, as text |
 | `atc integrate` without an ID prints `ERROR USAGE` | prints the usage line, exit 2 |
@@ -167,7 +177,7 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 | `integrate --check` | `verdict` `OK` | `CHECK` |
 | `integrate`, `test --candidate`, the verifier failed | `verification` `NOT_RUN`, `log` `null` | `FAIL`, the log's path |
 | `task update` | `changed[]` `"decisions +1"` | `"decisions"` |
-| `scratch list` | `""` for no value | `null` |
+| `scratch list`, before `test --list` | `""` for no value | `null` |
 | `test --timings` | `groups[].atc`, `groups[].testkit` | `groups[].atc_version`, `groups[].testkit_version` |
 
 ## Check

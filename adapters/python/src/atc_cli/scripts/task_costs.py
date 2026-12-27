@@ -474,8 +474,9 @@ def mean_of(found: list[dict]) -> dict:
             "calls": round(sum(row["calls"] for one in found for row in one["roles"].values()) / size, 1)}
 
 
-def show(project: str, task: str | None, since: str | None, as_json: bool, environ: dict[str, str]) -> int:
-    """`atc task cost`."""
+def show(project: str, task: str | None, since: str | None, as_json: bool, environ: dict[str, str],
+         repo: Path) -> int:
+    """`atc task cost`; ``repo``, the project's repository, says whether a ``task`` without a cost exists."""
     path = store(environ)
     try:
         found = tasks(records(path), project)
@@ -485,8 +486,9 @@ def show(project: str, task: str | None, since: str | None, as_json: bool, envir
     if task is not None:
         found = [one for one in found if one["task"] == task]
         if not found:
+            task_records.task_record(repo, task)
             raise Refusal("NO_COST_RECORD", f"{task} has no cost record",
-                          f"atc task close {task} records a closed task while its record exists")
+                          f"to record a closed task's cost while its record exists: atc task close {task}")
     elif since:
         found = [one for one in found if one["until"] >= since]
     else:

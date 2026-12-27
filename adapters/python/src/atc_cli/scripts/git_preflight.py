@@ -23,6 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TextIO
 
+import cli_conventions
+
 # Hook-exported variables would redirect every `git -C <repo>` call to the
 # hook's own repository.
 SCRUBBED_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY")
@@ -88,10 +90,10 @@ NEXT = {
     "NO_REVIEWED_SHA": _RUN_WITH_REVIEWED,
     "SHA_INVALID": _RUN_WITH_REVIEWED,
     "SHA_NOT_FOUND": _RUN_WITH_REVIEWED,
-    "AMBIGUOUS_SHA": "run again with a longer prefix or the full SHA the formal review named",
+    "AMBIGUOUS_SHA": "give a longer prefix or the full SHA",
     "REVIEW_REWRITTEN": _REVIEW_DELTA,
     "UNREVIEWED_COMMITS": _REVIEW_DELTA,
-    "ALREADY_MERGED": "nothing to integrate; continue with GIT_WORKFLOW.md § Cleanup trigger",
+    "ALREADY_MERGED": "to close the task: atc task close ID",
     "CHECKOUT_NOT_ON_MAIN": "check out main in the integration checkout, then run again",
     "CHECKOUT_DIRTY": "have the owner of the listed paths commit or remove them, then run again",
     "CONFLICT": _RECONCILE,
@@ -104,8 +106,9 @@ NEXT = {
         "(git merge --ff-only origin/main), then run again; the topic is reassessed against the new main"
     ),
     "MAIN_DIVERGED_FROM_ORIGIN": (
-        "the owner decides how the local-only main commits reach origin "
-        "(each is integrated again onto origin/main); run again once main contains origin/main"
+        "the Owner decides how the local-only main commits reach origin "
+        "(each is integrated again onto origin/main), then run again; "
+        "both sides: git log --oneline --left-right main...origin/main"
     ),
     "REBASE_REQUIRED": _REBASE,
 }
@@ -309,6 +312,47 @@ def git_ok(repo: Path, *args: str) -> str:
 def rev(repo: Path, ref: str, fresh: bool = False) -> str | None:
     result = git(repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", check=False, fresh=fresh)
     return result.stdout.strip() if result.returncode == 0 else None
+
+
+def top_and_main(repo: Path) -> tuple[str, str, str]:
+    """The top of the checkout holding ``repo`` and the commit of its `main`, each empty when there is none, and
+    Git's message on one line, in English."""
+    found = git(repo, "rev-parse", "--show-toplevel", "--verify", "--quiet", "refs/heads/main", check=False,
+                extra_env={"LC_ALL": "C"})
+    top, sha = [*found.stdout.splitlines(), "", ""][:2]
+    return top, sha, " ".join(found.stderr.split())
+
+
+class AmbiguousCommit(cli_conventions.Refusal):
+    """A prefix that several commits share; ``matches`` are their full IDs."""
+
+    def __init__(self, detail: str, matches: list[str]) -> None:
+        super().__init__("AMBIGUOUS_SHA", detail, NEXT["AMBIGUOUS_SHA"])
+        self.matches = matches
+
+
+def distinguishing(ids: list[str], floor: int) -> list[str]:
+    """``ids`` cut to the shortest common length above ``floor`` that tells them apart, kept below 40."""
+    for length in range(floor + 1, 40):
+        if len({sha[:length] for sha in ids}) == len(ids):
+            return [sha[:length] for sha in ids]
+    return [sha[:39] for sha in ids]
+
+
+def commit_named(repo: Path, value: str, where: str, hint: str) -> str:
+    """The full SHA of the one commit whose ID starts with ``value``; AMBIGUOUS_SHA with the matches when several do,
+    else SHA_NOT_FOUND with ``hint``. ``where`` names the argument in the detail."""
+    found = git(repo, "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}", check=False).stdout.strip()
+    # A ref whose name is hex wins over an abbreviated ID, and a tag's prefix peels to its commit; ``value`` names a
+    # commit, so the ID must start with it.
+    if found and found.startswith(value):
+        return found
+    listed = git(repo, "rev-parse", f"--disambiguate={value}", check=False).stdout.split()
+    named = sorted(sha for sha in listed if git_ok(repo, "cat-file", "-t", sha) in ("commit", "tag"))
+    if len(named) > 1:
+        raise AmbiguousCommit(f"{where} {value} matches {len(named)} objects: "
+                              f"{', '.join(distinguishing(named, len(value)))}", named)
+    raise cli_conventions.Refusal("SHA_NOT_FOUND", f"{where} {value} names no commit of {repo}", hint)
 
 
 def is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:

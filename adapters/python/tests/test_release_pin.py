@@ -126,8 +126,7 @@ GUARDED = [
 ]
 
 
-SYNC_HINT = ("atc sync demo pins the installed release; when it refuses, do what the hint under its STOP line says "
-             "first")
+SYNC_HINT = "atc sync demo"
 
 
 @pytest.mark.parametrize("call", GUARDED, ids=" ".join)
@@ -137,6 +136,13 @@ def test_a_task_flow_command_on_a_project_pinned_to_another_release_stops(ws: Ws
     assert refusal.detail == (f"demo pins v0.5.0 ({ws.old[:12]}) in .atc/atc.lock; the installed atc is v0.6.0 "
                               f"({ws.new[:12]})")
     assert refusal.hint == SYNC_HINT
+
+
+@pytest.mark.parametrize("call", [("push",), ("push", "--check"), ("push", "--all"), ("push", "demo")], ids=" ".join)
+def test_a_push_leaves_a_project_whose_folder_is_missing_to_the_command(ws: Ws, call: tuple[str, ...]) -> None:
+    assert ws.check(*call).token == "RELEASE_MISMATCH"
+    ws.project.rename(ws.root / "moved")
+    assert ws.check(*call) is None
 
 
 EXEMPT = [
@@ -221,7 +227,7 @@ def test_a_project_ahead_of_the_installed_release_names_the_install(ws: Ws) -> N
     ws.pin(other)
     refusal = ws.check("integrate", "DEMO-0001")
     assert refusal.detail.startswith(f"demo pins no release ({other[:12]})")
-    assert refusal.hint == (f"the project is ahead of the installed release; the Owner runs uv tool install of "
+    assert refusal.hint == (f"the project is ahead of the installed release; the Owner installs "
                             f"the release tag at {other[:12]}")
     git(ws.root, "tag", "v0.7.0")
     assert ws.check("integrate", "DEMO-0001").hint == (
@@ -343,6 +349,20 @@ def test_g62_an_installed_release_older_than_mains_latest_is_one_error(ws: Ws) -
     check, state = doctor.skew_check(ws.root, record(ws.old, "v0.5.0"))
     assert (check.status, state) == ("ERROR", "ATC_BEHIND_RELEASE")
     assert check.detail.endswith(f'uv tool install --force "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
+
+
+def test_without_a_source_to_install_from_the_owner_is_told_which_release(ws: Ws) -> None:
+    step = "; the Owner installs the latest release tag on main"
+    check, state = doctor.skew_check(ws.root, record(ws.old, "v0.5.0", url=""))
+    assert state == "ATC_BEHIND_RELEASE" and check.detail.endswith(step)
+    put(ws.root, {"atc-manifest.yaml": "version: 1\nmin_atc: 999.0.0\n"})
+    check, state = doctor.skew_check(ws.root, record(ws.old, "v0.5.0", url=""))
+    assert state == "ATC_BELOW_MIN" and check.detail.endswith(step)
+    git(ws.root, "checkout", "-q", "-b", "side", ws.old)
+    side = put(ws.root, {"side.txt": "x\n"})
+    git(ws.root, "checkout", "-q", "main")
+    check, state = doctor.skew_check(ws.root, record(side, url=""))
+    assert state == "RELEASE_NOT_ON_MAIN" and check.detail.endswith(step)
 
 
 def test_g64_g71_an_installed_atc_below_min_atc_comes_first(ws: Ws) -> None:

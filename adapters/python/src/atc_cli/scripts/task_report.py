@@ -99,19 +99,18 @@ def run_check(task: str, sha: str, root: Path) -> Checked:
 
 def target_path(directory: Path, task: str, sha: str, stated: Stated, tests: list[str]) -> tuple[Path, list[str]]:
     """The first free name, and the test lines its report takes: ``tests``, the lines of the runs recorded now, for the
-    first report. A report that adds to one already there takes them when none before it names a run; without them
-    and without an option there is nothing to add."""
+    first report. A report that adds to one already there takes them when one of them is in none before it; without
+    them and without an option there is nothing to add."""
     first = path = directory / f"{task}-{sha}.md"
     number = 2
-    told = False
+    told: set[str] = set()
     while os.path.lexists(path):
-        told = told or any(line.startswith("Tests: ") and not line.startswith(NO_RUN) for line in
-                           path.read_text(encoding="utf-8", errors="replace").splitlines())
+        told.update(path.read_text(encoding="utf-8", errors="replace").splitlines())
         path = directory / f"{task}-{sha}-{number}.md"
         number += 1
     if path == first:
         return path, tests
-    new = [] if told or tests[0].startswith(NO_RUN) else tests
+    new = [] if tests[0].startswith(NO_RUN) or told.issuperset(tests) else tests
     if not new and not stated.lines(addition=True):
         raise Refusal("REPORT_EXISTS", str(first), f"{first} is final; give what you add as an option")
     return path, new
@@ -125,9 +124,9 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
     tip = task_records.git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}", check=False)
     sha = tip.stdout.strip()
     if branch is None or tip.returncode or not sha:
-        raise Refusal("NO_BRANCH", f"{task} has no local branch {branch}", f"atc task list {task} shows its status")
+        raise Refusal("NO_BRANCH", f"{task} has no local branch {branch}", task_records.status_hint(task))
     held = hw.find(hw.context(root, environ, project.name), branch)
-    if held and task_records.git(Path(held["worktree"]), "status", "--porcelain").stdout.strip():
+    if held and os.path.isdir(held["worktree"]) and task_records.git(Path(held["worktree"]), "status", "--porcelain").stdout.strip():
         raise Refusal("WORKTREE_DIRTY", held["worktree"],
                       f"commit or remove the changes in {held['worktree']}, then run it again")
     path, tests = target_path(locations.atc_home(environ) / REPORTS, task, sha, stated,

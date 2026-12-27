@@ -14,6 +14,7 @@ import pytest
 
 from atc_testkit import locations
 import atc_cli
+import cli_conventions
 import git_history
 import git_integrate as gi
 import git_preflight as gp
@@ -304,28 +305,7 @@ def test_a_twelve_character_prefix_integrates_and_the_record_holds_the_full_sha(
 def test_an_unknown_prefix_stops(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", "0" * 12) == 1
-    assert refusal(capsys.readouterr().err)[0] == (
-        "STOP SHA_NOT_FOUND: the reviewed SHA does not resolve to a commit in this repository: 000000000000")
-
-
-def colliding_commits(repo: Path, length: int) -> tuple[str, str]:
-    """Write two commit objects whose IDs share their first ``length`` characters."""
-    import hashlib
-
-    tree = run_git(repo, "rev-parse", "main^{tree}")
-    seen: dict[str, bytes] = {}
-    for n in range(1 << 20):
-        body = f"tree {tree}\nauthor t <t@example.com> {n} +0000\ncommitter t <t@example.com> {n} +0000\n\nc\n".encode()
-        sha = hashlib.sha1(b"commit %d\x00" % len(body) + body).hexdigest()
-        if sha[:length] in seen:
-            ids = []
-            for content in (seen[sha[:length]], body):
-                written = subprocess.run(["git", "-C", str(repo), "hash-object", "-t", "commit", "-w", "--stdin"],
-                                         input=content, capture_output=True, check=True)
-                ids.append(written.stdout.decode().strip())
-            return ids[0], ids[1]
-        seen[sha[:length]] = body
-    raise AssertionError("no collision")
+    assert refusal(capsys.readouterr().err)[0] == f"STOP SHA_NOT_FOUND: --sha 000000000000 names no commit of {repo}"
 
 
 @pytest.mark.integration
@@ -334,7 +314,7 @@ def test_an_ambiguous_prefix_stops_and_lists_the_matches(
     # Git abbreviates no shorter than four characters, so the floor drops to four.
     monkeypatch.setattr(integration_target, "MIN_PREFIX", 4)
     topic(repo, {"a.txt": "a2\n"})
-    first_id, second_id = colliding_commits(repo, 4)
+    first_id, second_id = git_history.colliding_commits((repo,), 4)
     before = main_tip(repo)
     assert integrate(repo, "topic", first_id[:4]) == 1
     line, after = refusal(capsys.readouterr().err)
@@ -342,7 +322,7 @@ def test_an_ambiguous_prefix_stops_and_lists_the_matches(
     shown = line.rsplit(": ", 1)[1].split(", ")
     for full in (first_id, second_id):
         assert [cut for cut in shown if full.startswith(cut) and 4 < len(cut) < 40] != []
-    assert after == "hint: run again with a longer prefix or the full SHA the formal review named"
+    assert after == "hint: give a longer prefix or the full SHA"
     assert integrate(repo, "topic", first_id[:4], "--json") == 1
     matches = json.loads(capsys.readouterr().out)["refusal"]["evidence"]["matches"]
     assert {first_id, second_id} <= set(matches) and len(shown) == len(matches)
@@ -373,7 +353,7 @@ def test_subdirectory_is_refused(repo: Path, capsys: pytest.CaptureFixture[str])
     register(repo / "sub", workspace=repo.parent)
     assert integrate(repo, "topic", tip) == 1
     err = capsys.readouterr().err
-    assert err.startswith("STOP NOT_A_REPOSITORY: ") and "top of the checkout" in err
+    assert err.startswith("STOP NOT_A_REPOSITORY: ") and "is not the top of a Git checkout" in err
 
 
 def test_main_moved_after_preflight_stops(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1370,8 +1350,8 @@ def test_a_branch_past_the_reviewed_sha_is_unreviewed_commits(repo: Path, capsys
     first, after = refusal(capsys.readouterr().err)
     assert first.startswith("STOP UNREVIEWED_COMMITS: topic at ")
     tip = run_git(repo, "rev-parse", "topic")
-    assert after == (f"hint: review the delta, or re-review; atc integrate ATC-0001 --sha {tip[:12]} --check checks "
-                     "the tip before that")
+    assert after == ("hint: review the delta, or re-review; to check the tip before that: atc integrate ATC-0001 --sha "
+                     f"{tip[:12]} --check")
 
 
 @pytest.mark.integration
@@ -1380,7 +1360,10 @@ def test_a_reviewed_sha_on_main_is_already_merged(repo: Path, capsys: pytest.Cap
     assert run(repo, tip) == 1
     first, after = refusal(capsys.readouterr().err)
     assert first.startswith("STOP ALREADY_MERGED: ")
-    assert after == "hint: nothing to integrate; continue with GIT_WORKFLOW.md § Cleanup trigger"
+    assert after == "hint: a further step needs a new commit; to close the task: atc task close ATC-0001"
+    with pytest.raises(integration_stop.Refused) as stopped:
+        integration_target.infer_branch(repo, tip, "main", run_git(repo, "rev-parse", "main"), None)
+    assert stopped.value.hint == gp.NEXT["ALREADY_MERGED"]
 
 
 @pytest.mark.integration
@@ -1459,7 +1442,7 @@ def test_a_failed_verification_repeats_the_last_twenty_failure_lines_of_its_log(
     captured = capsys.readouterr()
     lines = captured.err.splitlines()
     first, after = refusal(captured.err)
-    assert first == f"STOP VERIFICATION_FAILED: candidate verification failed for {tip[:12]} (exit 1): ERROR tests/test_y.py::test_z"
+    assert first == f"STOP VERIFICATION_FAILED: candidate verification failed for {tip[:12]} (exit 1): TESTS_FAILED: ERROR tests/test_y.py::test_z"
     at = lines.index(after)
     assert lines[at + 1].startswith("log ") and lines[at + 1].endswith(".log")
     assert lines[at + 2:] == [
@@ -1659,7 +1642,7 @@ def test_a_project_without_main_is_no_main(repo: Path) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     [name] = integration_target.hw.workspace(repo.parent).projects
     run_git(repo, "branch", "-m", "main", "trunk")
-    with pytest.raises(integration_stop.Refused) as refused:
+    with pytest.raises(cli_conventions.Refusal) as refused:
         integration_target.resolve(SimpleNamespace(project=name, task=None, reviewed=tip, rebased=None), repo.parent)
     assert (refused.value.token, refused.value.code) == ("NO_MAIN", 2)
 
@@ -1960,7 +1943,8 @@ def test_no_sha_and_no_pass_review_stops_with_no_pass_review(repo: Path, unrevie
     assert integrate_task(repo) == 1
     first, after = refusal(capsys.readouterr().err)
     assert first.startswith("STOP NO_PASS_REVIEW: no PASS review report for ATC-0001")
-    assert after == ("hint: the reviewer's PASS comes first; atc integrate ATC-0001 --check checks the branch before it")
+    assert after == ("hint: the reviewer's PASS comes first; to check the branch before it: atc integrate ATC-0001 "
+                     "--check")
     assert main_tip(repo) == before
 
 
@@ -1984,8 +1968,8 @@ def test_a_pass_review_decides_the_sha_of_a_check(repo: Path, unreviewed: Path,
     err = capsys.readouterr().err
     first, after = refusal(err)
     assert first.startswith("STOP UNREVIEWED_COMMITS: topic at ") and "NO_PASS_REVIEW" not in err
-    assert after == (f"hint: review the delta, or re-review; atc integrate ATC-0001 --sha {tip[:12]} --check checks "
-                     "the tip before that")
+    assert after == ("hint: review the delta, or re-review; to check the tip before that: atc integrate ATC-0001 --sha "
+                     f"{tip[:12]} --check")
     capsys.readouterr()
     assert gi.main([task_id("topic"), "--sha", tip[:12], "--check"], root=repo.parent) == 0
 

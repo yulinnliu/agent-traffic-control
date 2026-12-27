@@ -214,7 +214,7 @@ def test_a_task_without_a_worktree_stops(worktree: Path, capsys):
     root = worktree.parents[2]
     git(root / "projects/demo", "worktree", "remove", "--force", str(worktree))
     assert policy_render.main(["render", TASK], root=root, environ={}) == 1
-    assert capsys.readouterr().err.startswith(f"STOP NO_WORKTREE: no worktree has {BRANCH} checked out")
+    assert capsys.readouterr().err.startswith("STOP NO_WORKTREE: ")
 
 
 @pytest.mark.unit
@@ -244,7 +244,7 @@ def test_sync_check_fails_a_drifted_copy_and_names_the_command(tmp_path):
     finally:
         validate_workspace.FAILURES[:] = failures
     assert added == ["projects.demo.enforcement: scripts/git-hooks/pre-commit: not the render of "
-                     "policies/hard-deny.yaml — run atc policy render <task ID> in a task for demo"]
+                     "policies/hard-deny.yaml; to render it, in a task for demo: atc policy render <ID>"]
 
 
 @pytest.mark.unit

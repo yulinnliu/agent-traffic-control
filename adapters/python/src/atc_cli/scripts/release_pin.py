@@ -181,11 +181,11 @@ def targets(command: str, rest: list[str], ws, cwd: str) -> list:
     args = parsed(command, head)
     if args is None:
         return []
-    if command == "push":
-        if not args.names:
-            return [hw.root_project(ws), *ws.projects.values()]
-        return [ws.projects[name] for name in args.names if name in ws.projects]
     try:
+        if command == "push":
+            if not args.names:
+                return [project for project, problem in hw.repositories(ws) if problem is None]
+            return [hw.project(ws, name) for name in args.names]
         if command == "task" and head[:1] == ["create"]:
             return [task_records.project_to_open(ws, cwd, args.project)]
         task_id = getattr(args, "task", None)
@@ -237,16 +237,16 @@ def mismatch(project, release: Release, root: Path) -> cli_conventions.Refusal |
     tag = release_of(root, pinned)
     detail = f"{project.name} pins {tag or 'no release'} ({pinned[:12]}) in .atc/atc.lock; {installed_line}"
     if ahead(root, release.commit, pinned):
-        install = (tag and release.install(tag)) or f"uv tool install of the release tag at {pinned[:12]}"
+        install = tag and release.install(tag)
+        owner = f"the Owner runs {install}" if install else f"the Owner installs the release tag at {pinned[:12]}"
         return cli_conventions.Refusal("RELEASE_MISMATCH", detail,
-                                       f"the project is ahead of the installed release; the Owner runs {install}")
+                                       f"the project is ahead of the installed release; {owner}")
     return cli_conventions.Refusal("RELEASE_MISMATCH", detail, sync_hint(project.name))
 
 
 def sync_hint(name: str) -> str:
-    """The way to the installed release's pin, also when sync refuses the project, which only sync finds out."""
-    return (f"atc sync {name} pins the installed release; when it refuses, do what the hint under its STOP line says "
-            "first")
+    """The way to the installed release's pin; when sync refuses the project, its own hint says what comes first."""
+    return f"atc sync {name}"
 
 
 def ahead(root: Path, installed: str, pinned: str) -> bool:

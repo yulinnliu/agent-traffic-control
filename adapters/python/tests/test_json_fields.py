@@ -111,5 +111,5 @@ def test_held_names_the_row_and_the_field() -> None:
     with pytest.raises(AssertionError, match="has no row 'no such row'"):
         json_fields.held("no such row", {})
     assert [name for name in json_fields.table() if json_fields.ONE_OF.search(name)] == [
-        "push, a refused repository", "sync, a checkout with changes", "sync, a committed checkout",
+        "push, a refused or skipped repository", "sync, a checkout with changes", "sync, a committed checkout",
         "sync, a stopped checkout", "sync, an absent checkout"]

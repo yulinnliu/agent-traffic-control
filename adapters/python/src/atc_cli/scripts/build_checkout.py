@@ -22,6 +22,7 @@ from atc_testkit import checkout as testkit_checkout
 from atc_testkit import locations, scratch
 
 import cli_conventions
+import git_preflight as gp
 import managed_worktree
 import task_records
 
@@ -61,11 +62,8 @@ def resolve(repo: str, sha: str, task: tuple[str, str | None] | None = None) -> 
     """The full SHA of ``sha`` when it is a commit in the history of ``repo``'s `main`, or of the task's branch when
     ``task`` (ID, branch) is given; a STOP otherwise."""
     sha = cli_conventions.commit_sha(sha, "SHA")
-    found = _git(repo, "rev-parse", "--verify", "-q", f"{sha}^{{commit}}").stdout.strip()
-    # A ref whose name is hex wins over an abbreviated ID.
-    if not found.startswith(sha):
-        raise cli_conventions.Refusal("SHA_NOT_FOUND", f"{sha} names no commit of {repo}", "name a commit of the "
-                                      "project's repository; git fetch there when it is new")
+    found = gp.commit_named(Path(repo), sha, "SHA", "name a commit of the project's repository; when it is new, run "
+                                                    "there: git fetch")
     branch = task[1] if task else None
     refs = [MAIN, *([f"refs/heads/{branch}"] if branch else [])]
     if any(not _git(repo, "merge-base", "--is-ancestor", found, ref).returncode for ref in refs):
@@ -75,12 +73,6 @@ def resolve(repo: str, sha: str, task: tuple[str, str | None] | None = None) -> 
                                       "name a commit on the project's main")
     raise cli_conventions.Refusal("NOT_ON_TASK", f"{sha} is not a commit in the history of {branch or 'its branch'} "
                                                  f"or main of {repo}", "name a commit of the task's branch")
-
-
-def task_of(repo: str, task_id: str) -> tuple[str, str | None]:
-    """(ID, branch) of the task record ``task_id`` in ``repo``; TASK_INVALID or UNKNOWN_TASK otherwise."""
-    branch, _record = task_records.task_record(Path(repo), task_records.require_id(task_id))
-    return task_id, branch
 
 
 def worktree_head(path: Path) -> str | None:
@@ -156,8 +148,12 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         build_parser().error("--task requires --no-git")
     environ = dict(os.environ) if environ is None else environ
     try:
-        project = managed_worktree.project(managed_worktree.workspace(root), args.project)
-        task = task_of(project.repo, args.task) if args.task is not None else None
+        ws = managed_worktree.workspace(root)
+        project = managed_worktree.project(ws, args.project)
+        task = None
+        if args.task is not None:
+            task_records.project_of_task(ws, args.task, project.name)
+            task = args.task, task_records.task_record(Path(project.repo), args.task)[0]
         commit = resolve(project.repo, args.sha, task)
         tmp = locations.locate(environ).tmp
         task_id = task[0] if task else ""

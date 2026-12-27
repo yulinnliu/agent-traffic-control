@@ -66,6 +66,26 @@ def test_bare_push_checks_and_reports_current(ws: Path, capsys: pytest.CaptureFi
     assert capsys.readouterr().out.splitlines()[0].startswith("CURRENT root")
 
 
+@pytest.mark.parametrize("argv", [[], ["--check"], ["--all"]], ids=" ".join)
+def test_a_project_whose_folder_is_missing_is_skipped(ws: Path, argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    publish(ws, "main")
+    (ws / "workspace.yaml").write_text(
+        f"version: 1\nworkspace_root: '{ws}'\nprojects:\n  demo:\n    repo: projects/demo\n"
+        "    worktrees: worktrees/demo\n    state: state/demo\n", encoding="utf-8")
+    detail = f"demo: {ws / 'projects/demo'}, its repo path in workspace.yaml, is missing"
+    hint = "clone the project there, or fix its repo path in workspace.yaml"
+    assert push.main(argv, root=ws) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("CURRENT root") and lines[-3:] == [
+        "SKIPPED demo", f"  WARNING NOT_INITIALIZED {detail}", f"  hint: {hint}"]
+    assert push.main([*argv, "--json"], root=ws) == 0
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("push, a refused or skipped repository", result)
+    assert result["repositories"][1] == {
+        "project": "demo", "repo": str(ws / "projects/demo"), "verdict": "SKIPPED", "commit_count": 0, "main_tip": None,
+        "reason": "NOT_INITIALIZED", "detail": detail, "hint": hint}
+
+
 def test_bare_push_lists_unpushed_integrations_and_pushes_nothing(ws: Path,
                                                                   capsys: pytest.CaptureFixture[str]) -> None:
     publish(ws, "main")
@@ -227,7 +247,7 @@ def test_a_refusal_beside_a_push_exits_3_in_both_orders(ws: Path, pushed: str,
     result = json.loads(capsys.readouterr().out)
     assert result["verdict"] == "PARTIAL"
     json_fields.held("push", result)
-    json_fields.held("push, a refused repository", result)
+    json_fields.held("push, a refused or skipped repository", result)
     rows = {row["project"]: row for row in result["repositories"]}
     refused = rows["p" if pushed == "root" else "root"]
     assert rows[pushed]["verdict"] == "PUSHED"

@@ -23,8 +23,8 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-
 import cli_conventions
+import managed_worktree as hw
 import validate_workspace
 import sync_project
 import workspace_files
@@ -88,7 +88,7 @@ def _init(root: Path, governance_source: str | None, force: bool) -> dict:
             raise
         if registered:
             raise _stop("PROJECTS_REGISTERED", f"{target} registers {', '.join(registered)}; --force would drop them",
-                        "run atc remove NAME for each, or move workspace.yaml away, then run atc init again")
+                        "for each, run: atc remove NAME; or move workspace.yaml away; then run atc init again")
     source = governance_source or origin_slug(root)
     if not source:
         raise _error("GOVERNANCE_SOURCE_UNKNOWN", "cannot infer governance_source from the origin remote",
@@ -186,8 +186,8 @@ def hook_refusal(root: Path, text: str) -> Refusal | None:
     failure = result["failure"]
     return hook_report.table_refusal(failure["token"], "with this project the hook table does not compose: "
                                                        f"{failure['detail']}",
-                                     "fix the project's policies on its main, then run atc add again; "
-                                     "workspace.yaml is unchanged")
+                                     "fix what the line names, then run the same atc add again; workspace.yaml is "
+                                     "unchanged")
 
 
 def register(root: Path, name: str) -> dict:
@@ -235,9 +235,9 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
         raise _error("URL_INVALID", f"--url {url} is not a URL",
                       f"place an existing checkout at projects/{name} and run it without --url")
     # The map and the content repository first: a workspace that cannot sync gets no clone and no registration.
-    workspace_files.read_map(root / "workspace.yaml")
+    _, text = registration(root, name)
     sync_project.content_repository(root)
-    project = root / "projects" / name
+    project = root / "projects" / name if text is not None else Path(hw.workspace(root).projects[name].repo)
     if url:
         if not project.exists():
             run = subprocess.run(["git", "clone", "--quiet", url, str(project)], capture_output=True, text=True)
@@ -246,10 +246,11 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
             cloned.append("clone")
         elif not (project / ".git").exists() or _origin(project) != url:
             raise _stop("PROJECT_EXISTS", f"{project} exists", "drop --url to register it as it is")
-    if not (project / ".git").exists():
+    if text is not None and not project.exists():
         raise _stop("NOT_A_REPOSITORY", f"projects/{name} is not a git repository",
                      "clone it there, or pass --url")
-    _, text = registration(root, name)
+    if (problem := hw.repository_problem(name, str(project))) is not None:
+        raise problem
     if text is not None:
         refusal = hook_refusal(root, text)
         if refusal is not None:
@@ -268,9 +269,10 @@ def _add_from(root: Path, name: str, project: Path, skills: list[str], target, t
     for skill in skills:
         if not (validate_workspace.skills_dir(target.tree) / skill / "SKILL.md").is_file():
             raise _error("SKILL_UNKNOWN", skill, "name a skill under shared/skills/")
-    unchanged = f"workspace.yaml is unchanged and projects/{name} is kept"
-    again = (f"fix what the lines above name; commit and git push any change you make in projects/{name}, then run the "
-             "same atc add again")
+    folder = cli_conventions.relative(project, root)
+    unchanged = f"workspace.yaml is unchanged and {folder} is kept"
+    again = (f"fix what the lines above name; commit and push any change you make in {folder}, then run the same "
+             "atc add again")
     tools = validate_workspace.load_skill_harnesses(root / "workspace.yaml", text)
     if sync_project.run("sync", [(name, project)], root, commit=True, verbose=verbose, target=target, tools=tools,
                         adopt=skills):
@@ -282,7 +284,7 @@ def _add_from(root: Path, name: str, project: Path, skills: list[str], target, t
     entry = register(root, name)
     for key in ("worktrees", "state"):
         (root / entry[key]).mkdir(parents=True, exist_ok=True)
-    print(f"ADDED {name} projects/{name}")
+    print(f"ADDED {name} {folder}")
     return {"verdict": "ADDED", "project": name,
             **{key: str((root / entry[key]).resolve())
                for key in ("repo", "worktrees", "state")}}

@@ -250,8 +250,10 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
         root = resolve_root(explicit_root, dict(os.environ), Path.cwd())
     except WorkspaceNotFound as missing:
         if command not in ROOTLESS and not standalone(command, rest) and not any(arg in ("-h", "--help") for arg in rest):
+            scripts_on_path()
+            import cli_conventions
             return refused(command, rest, "WORKSPACE_NOT_FOUND", f"no workspace.yaml in {missing} or any parent",
-                           "run atc inside a workspace directory, pass --root DIR or set ATC_ROOT; atc init creates one", 1)
+                           cli_conventions.NO_WORKSPACE_HINT, 1)
         root = Path.cwd().resolve()
     code = _guard(command, rest, checkout or GUARDED_CHECKOUT or root)
     if code is None:

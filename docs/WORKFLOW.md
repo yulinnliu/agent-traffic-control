@@ -175,15 +175,16 @@ as `reviewed`, and `main` at or past its `candidate_sha`. An
 integration interrupted after `main` moved has no line yet: the same command,
 run again, writes it and prints `RECOVERED`, and so does the next integration
 of the repository. A stop the Owner shows follows its `hint`;
-`VERIFICATION_FAILED` names the failing tests in the verifier's log, and the
-fix goes back to review.
+`VERIFICATION_FAILED` names the failed check and the failing test in its first
+line, then the verifier's log, and the fix goes back to review.
 
 **When the check command on `main` is broken**, no candidate can pass, a
 repair's included, because the command is read from `main`. The Owner repairs
 it by hand, from their own terminal: commit the corrected argv file, and
 nothing else, on the project's `main`, then `git push origin main` there;
-`atc push` would stop on that commit with `UNRECORDED_COMMITS`. Then run the
-task's `atc integrate` again.
+`atc push` would stop on that commit with `UNRECORDED_COMMITS`. The repair moved
+`main`: rebase the task's branch onto it, then run the task's `atc integrate`
+again; an unchanged patch keeps its review.
 
 ## 6. Coordinator: close
 

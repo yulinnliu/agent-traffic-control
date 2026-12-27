@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+import cli_conventions
 import doctor
 import git_history
 import leftovers
@@ -90,8 +91,12 @@ def built_workspace(built: Path, *, create_project: bool, committed: bool) -> No
     run_git(built, "init", "-q", "-b", "main")
     if create_project:
         project.mkdir(parents=True)
+        run_git(project, "init", "-q", "-b", "main")
+        run_git(project, "config", "user.name", "t")
+        run_git(project, "config", "user.email", "t@example.invalid")
         write(project / "AGENTS.md", "# AGENTS.md\n\nProject intro.\n\n## What this is\n\nDemo.\n\n" + VERIFICATION_SECTION)
         write(project / "scripts/integration-verify.json", '["python", "-c", "pass"]\n')
+        commit_project(project)
     write(built / "CLAUDE.md", "Read AGENTS.md.\n")
     for name in MODULES:
         write(built / "shared/governance" / name, f"# {name}\n")
@@ -111,8 +116,8 @@ def built_workspace(built: Path, *, create_project: bool, committed: bool) -> No
 
 def make_workspace(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, *, create_project: bool = True,
                    committed: bool = False) -> tuple[Path, Path]:
-    """The workspace root and project demo as a copy of the session's build; with ``committed`` as `commit_workspace`
-    leaves them: the ATC checkout tagged RELEASE, the project a repository with one commit."""
+    """The workspace root and project demo, a repository of its own with one commit, as a copy of the session's build;
+    with ``committed`` the ATC checkout is tagged RELEASE (`commit_workspace`)."""
     root = tmp_path / "workspace"
     project = root / "projects" / "demo"
     build = partial(built_workspace, create_project=create_project, committed=committed)
@@ -148,14 +153,14 @@ def rev(repo: Path, name: str) -> str:
 
 
 def commit_workspace(root: Path, project: Path) -> None:
-    """Commit and tag the ATC checkout on main and make the project its own repository on main, as sync commits need."""
+    """Commit and tag the ATC checkout on main and commit the project's files on its main, as sync commits need."""
     release_workspace(root)
-    commit = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m")
-    run_git(project, "init", "-q", "-b", "main")
-    run_git(project, "config", "user.name", "t")
-    run_git(project, "config", "user.email", "t@example.invalid")
+    commit_project(project)
+
+
+def commit_project(project: Path) -> None:
     run_git(project, "add", "-A")
-    run_git(project, *commit, "init")
+    run_git(project, *IDENTITY, "commit", "-q", "--allow-empty", "-m", "init")
 
 
 def changed(plan: list[sync_project.PlanItem]) -> list[sync_project.PlanItem]:
@@ -581,7 +586,7 @@ def test_project_enforcement_must_match_its_policy(tmp_path: Path, tmp_path_fact
     assert check_registered_projects(root, monkeypatch) == []
     write(project / "policies/hard-deny.yaml", "version: 1\ncapabilities:\n  deny: []\nfilesystem:\n  deny:\n    - \"**/.env\"\n")
     assert any(f.startswith("projects.demo.enforcement: generated/enforcement/claude-code/settings.json, ")
-               and "run atc policy render <task ID> in a task for demo" in f
+               and "to render it, in a task for demo: atc policy render <ID>" in f
                for f in check_registered_projects(root, monkeypatch))
     import policy_render
     assert policy_render.render(project, check=False)
@@ -837,7 +842,7 @@ def test_doctor_is_ready_for_a_project_locked_ahead_of_the_installed_release(
     checks, _code = project_verdict(root, monkeypatch, release)
     assert checks["projects.demo.integration"] == doctor.Check(
         "projects.demo.integration", "READY",
-        f"locked at {ahead[:7]}, ahead of {RELEASE}; atc sync never moves it back")
+        f"locked at {ahead[:7]}, ahead of {RELEASE}; sync never moves it back")
 
 
 @pytest.mark.integration
@@ -909,6 +914,16 @@ def test_atc_root_override_is_optional_and_checked_when_set(tmp_path: Path, tmp_
 
 
 @pytest.mark.unit
+def test_doctor_says_how_to_get_a_missing_workspace_map(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
+                                                        capsys: pytest.CaptureFixture[str]) -> None:
+    root, _ = make_workspace(tmp_path, tmp_path_factory)
+    (root / "workspace.yaml").unlink()
+    assert doctor.main([], root=root) == 1
+    assert (f"workspace.yaml: missing; fix: {cli_conventions.NO_WORKSPACE_HINT}"
+            in capsys.readouterr().out.replace("ERROR ", ""))
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("damage", ["missing", "typo", "another root"])
 def test_doctor_names_a_bad_map_alone(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, damage: str) -> None:
     root, _ = make_workspace(tmp_path, tmp_path_factory)
@@ -923,6 +938,8 @@ def test_doctor_names_a_bad_map_alone(tmp_path: Path, tmp_path_factory: pytest.T
     checks = doctor.diagnose(root, {}, readings=readings)
     assert [check.name for check in checks if check.status == "ERROR" and check.name != "atc command"] == ["workspace.yaml"]
     assert checks[-1].name == "PyYAML" and readings["leftovers"] is None
+    [bad] = [check for check in checks if check.name == "workspace.yaml"]
+    assert bad.detail.endswith(cli_conventions.NO_WORKSPACE_HINT) == (damage == "missing")
 
 
 @pytest.mark.unit
@@ -1394,6 +1411,7 @@ def test_adopted_opt_in_drift_check_sync_and_idempotence(tmp_path: Path, tmp_pat
     expected = (root / tool / "skills/bound-skill/SKILL.md").read_text(encoding="utf-8")
     original = expected + "\ncontent drift\n"
     write(target, original)
+    commit_project(project)
     assert sync_project.run("check", [("demo", project)], root) == 1
     assert "STOP DRIFT" in capsys.readouterr().err
     assert target.read_text(encoding="utf-8") == original
@@ -1433,6 +1451,7 @@ def test_adapter_identity_collision_blocks_sync(tmp_path: Path, tmp_path_factory
     old_value = {"managed-by": "agent-traffic-control", "canonical": "bound-skill", "name": "bound-skill"}[field]
     original = text.replace(f"{field}: {old_value}\n", "" if value is None else f"{field}: {value}\n")
     write(target, original)
+    commit_project(project)
     assert sync_project.run("check", [("demo", project)], root) == 1
     assert sync_project.run("sync", [("demo", project)], root) == 1
     assert target.read_text(encoding="utf-8") == original

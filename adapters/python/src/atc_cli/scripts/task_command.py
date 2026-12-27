@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
             ws = hw.workspace(root)
             project = (task_records.project_of(ws, cwd, args.project) if args.task is None
                        else task_records.project_of_task(ws, args.task))
-            return task_costs.show(project.name, args.task, args.since, args.json, environ)
+            return task_costs.show(project.name, args.task, args.since, args.json, environ, Path(project.repo))
         return list_main(args, root, environ, cwd)
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
@@ -178,19 +178,18 @@ def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd
     if args.task is not None:
         projects = [task_records.project_of_task(ws, args.task)]
     elif args.all:
-        projects = [hw.root_project(ws), *sorted(ws.projects.values(), key=lambda p: p.name)]
-        warnings = [f"NOT_INITIALIZED {p.name}: {p.repo} is missing; its tasks are not listed" for p in projects
-                    if not Path(p.repo).is_dir()]
+        listed = hw.repositories(ws)
+        warnings = [f"{problem.token} {problem.detail}; its tasks are not listed" for _, problem in listed if problem]
         for warning in warnings:
             print(f"WARNING {warning}", file=sys.stderr)
-        projects = [p for p in projects if Path(p.repo).is_dir()]
+        projects = [p for p, problem in listed if problem is None]
     else:
         projects = [task_records.project_of(ws, cwd, args.project)]
     rows = [row for p in projects for row in task_records.tasks(p.name, Path(p.repo))]
     if args.task is not None:
         rows = [row for row in rows if row["task_id"] == args.task]
         if not rows:
-            raise task_records.unknown_task(projects[0].repo, args.task)
+            task_records.task_record(Path(projects[0].repo), args.task)  # says why no row holds it
     if args.status:
         rows = [row for row in rows if row["status"] == args.status]
     findings: list[str] = []

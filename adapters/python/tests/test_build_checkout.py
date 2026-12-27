@@ -52,6 +52,7 @@ def built_project(built: Path) -> tuple[str, str]:
     project = built / "projects" / "demo"
     project.mkdir(parents=True)
     git(project, "init", "-q", "-b", "main")
+    commit(project, "AGENTS.md", "# demo\n\n## Task records\n\n- Task prefix: DEMO\n")
     commit(project, "a.txt", "one\n")
     on_main = commit(project, "a.txt", "two\n")
     git(project, "switch", "-q", "-c", "side")
@@ -150,7 +151,7 @@ def test_a_hex_named_branch_does_not_stand_in_for_a_sha(ws: Ws, form: list[str],
     git(ws.project, "branch", "deadbee", ws.on_main)
     assert ws.run("demo", "deadbee", *form) == 1
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err.startswith("STOP SHA_NOT_FOUND: deadbee names no commit of ")
+    assert captured.out == "" and captured.err.startswith("STOP SHA_NOT_FOUND: SHA deadbee names no commit of ")
     assert not (ws.root / "worktrees").exists() and scratch.registered(ws.tmp()) == []
     assert len(git(ws.project, "worktree", "list").splitlines()) == 1
 

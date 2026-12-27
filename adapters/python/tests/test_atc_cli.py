@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import atc_cli
+import cli_conventions
 import git_history
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 from atc_cli import maintain
@@ -104,17 +105,16 @@ def test_a_removed_command_is_an_unknown_command_usage_error(capsys: pytest.Capt
 
 
 HINTED = [
-    (["task", "show", "DEMO-0001"], "atc task list DEMO-0001 shows the task; its record is .atc/tasks/DEMO-0001.yaml on "
-                                    "its branch"),
-    (["task", "show"], "atc task list ID shows the task; its record is .atc/tasks/ID.yaml on its branch"),
-    (["task", "check", "DEMO-0001"], "atc task update checks the record it writes, and atc integrate DEMO-0001 --check "
-                                     "the one on the branch; in an ATC worktree atc-maintain task check checks every "
-                                     "record"),
-    (["task", "start", "DEMO-0001"], "atc task create opens a task, atc task resume DEMO-0001 finds its worktree"),
-    (["validate"], "atc-maintain validate runs it, in an ATC worktree only"),
-    (["policies", "check"], "atc-maintain policies runs it, in an ATC worktree only"),
-    (["release"], "atc-maintain release runs it, in an ATC worktree only"),
-    (["tmp"], "atc scratch list shows the registered scratches"),
+    (["task", "show", "DEMO-0001"], "the task: atc task list DEMO-0001; its record is .atc/tasks/DEMO-0001.yaml on its "
+                                    "branch"),
+    (["task", "show"], "the task: atc task list ID; its record is .atc/tasks/ID.yaml on its branch"),
+    (["task", "check", "DEMO-0001"], "the record on the branch: atc integrate DEMO-0001 --check; every record, in an ATC "
+                                     "worktree: atc-maintain task check"),
+    (["task", "start", "DEMO-0001"], "to open a task: atc task create; to find its worktree: atc task resume DEMO-0001"),
+    (["validate"], "in an ATC worktree only: atc-maintain validate"),
+    (["policies", "check"], "in an ATC worktree only: atc-maintain policies"),
+    (["release"], "in an ATC worktree only: atc-maintain release"),
+    (["tmp"], "the registered scratches: atc scratch list"),
 ]
 
 
@@ -200,7 +200,7 @@ def test_outside_any_workspace_a_command_stops_and_init_doctor_and_help_act_on_t
     assert call(["task", "list", "--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     assert list(result)[:4] == ["command", "verdict", "exit_code", "hint"]
-    assert list(result.values())[:3] == ["atc task list", "STOP", 1] and result["hint"].startswith("run atc inside")
+    assert list(result.values())[:3] == ["atc task list", "STOP", 1] and result["hint"] == cli_conventions.NO_WORKSPACE_HINT
     seen: list[Path] = []
     monkeypatch.setattr(doctor, "main", lambda rest, root: seen.append(root) or 0)
     assert call(["doctor"]) == 0 and seen == [outside.resolve()]

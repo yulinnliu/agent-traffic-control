@@ -16,7 +16,7 @@ import task_command
 import task_costs
 from atc_testkit import workers
 from test_close_out import done, outcomes  # noqa: F401 - the fixture
-from test_task_records import PROJECT, Workspace, git_env, ws  # noqa: F401 - the fixture
+from test_task_records import PROJECT, Workspace, commit, git_env, record, ws  # noqa: F401 - the fixture
 
 pytestmark = pytest.mark.integration
 TASK = "DEMO-0001"
@@ -381,8 +381,11 @@ def test_cost_lists_tasks_and_roles(host: Host, capsys: pytest.CaptureFixture[st
     lines = [line.split() for line in out.splitlines()]
     assert code == 0 and lines[0] == [TASK, "coordinator", "writers"] and ["calls", "3", "1"] in lines
     assert [line[0] for line in lines[2:]] == list(task_costs.COUNTS)
-    code, _, err = cost("DEMO-0009")
-    assert code == 1 and err.startswith("STOP NO_COST_RECORD: ") and "\nhint: atc task close DEMO-0009 " in err
+    assert cost("DEMO-0009")[2].startswith("ERROR UNKNOWN_TASK ")
+    host.store.write_text("", encoding="utf-8")
+    commit(host.ws.repo, {f".atc/tasks/{TASK}.yaml": record(TASK, "gone")})
+    code, _, err = cost(TASK)
+    assert code == 1 and err.startswith("STOP NO_COST_RECORD: ") and err.endswith(f": atc task close {TASK}\n")
     host.store.unlink()
     host.store.mkdir()
     code, _, err = cost()

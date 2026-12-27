@@ -187,7 +187,7 @@ def test_a_workspace_integrates_a_task_of_the_minimal_project(tmp_path: Path, ve
     worktree = root / "worktrees" / "my-project" / "claude+MP-0001"
     missing = atc("test", "MP-0001", env=session)
     assert missing.returncode == 9 and "STOP VENV_MISSING: " in missing.stderr, missing.stdout + missing.stderr
-    assert "hint: run uv sync --locked in that directory" in missing.stderr
+    assert "hint: in that directory, run: uv sync --locked;" in missing.stderr
     good("uv", "sync", "--locked", cwd=worktree, env=session)
     dates = worktree / "src/my_project/dates.py"
     dates.write_text(dates.read_text(encoding="utf-8").replace("(text)", "(text.strip())"), encoding="utf-8")

@@ -24,10 +24,9 @@ import managed_worktree as hw
 
 ROOT = hw.ROOT
 REFUSE_HINTS = {
-    "NO_MAIN": cli_conventions.NO_MAIN_HINT,
     "FETCH_FAILED": "restore access to origin (network, credentials), then run again",
     "MAIN_BEHIND_ORIGIN": "fast-forward local main to origin/main (git merge --ff-only origin/main), then run again",
-    "MAIN_DIVERGED_FROM_ORIGIN": "the Owner decides how the local-only main commits reach origin",
+    "MAIN_DIVERGED_FROM_ORIGIN": gp.NEXT["MAIN_DIVERGED_FROM_ORIGIN"],
     "UNRECORDED_COMMITS": "only integrated or synced commits are pushed; integrate the topic with atc integrate ID; a "
                           "repair of a broken check command follows docs/WORKFLOW.md § 5",
     "GATE_FAILED": "fix what the pre-push hook's output names, integrate the fix, then run again",
@@ -56,8 +55,8 @@ def build_parser() -> argparse.ArgumentParser:
         "Every commit in origin/main..main must be one an integration or sync recorded in the integration\n"
         "ledger in the repository's Git directory, also after main was reset below that integration's\n"
         "candidate (listed as 'candidate off main'). NAME is a project in workspace.yaml, or root. Bare\n"
-        "atc push checks every repository; --all lists each and asks y/N before pushing it. The Owner runs it;\n"
-        "agents run only --check.\n\n"
+        "atc push checks every repository; --all lists each and asks y/N before pushing it. Both skip a project\n"
+        "whose folder is missing, with a warning. The Owner runs it; agents run only --check.\n\n"
         "Progress goes to stderr, also under --json: one line as each step of a repository ends,\n"
         "'STEP <step> <name> <seconds>s <result>', for fetch, ledger (the commits in origin/main..main and\n"
         "how many are recorded), gate (the pre-push hook, run before git connects to origin), push (git push\n"
@@ -75,10 +74,12 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def repositories(root: Path, names: list[str]) -> list[tuple[str, Path]]:
-    """The main checkouts ``names`` select, every registered one (root first) when empty."""
+def repositories(root: Path, names: list[str]) -> list[tuple[str, Path, cli_conventions.Refusal | None]]:
+    """The main checkouts ``names`` select, every registered one (root first) when empty, each with its repository's
+    problem; a named one with a problem is the refusal of the whole call, before anything is fetched or pushed."""
     ws = hw.workspace(root)
-    return [(name, Path(hw.project(ws, name).repo)) for name in (names or [hw.root_project(ws).name, *ws.projects])]
+    found = [(hw.project(ws, name), None) for name in names] if names else hw.repositories(ws)
+    return [(project.name, Path(project.repo), problem) for project, problem in found]
 
 
 def count_commits(n: int) -> str:
@@ -94,10 +95,6 @@ def assess(name: str, repo: Path, steps: cli_conventions.Steps) -> tuple[cli_con
         return cli_conventions.Refusal("FETCH_FAILED", f"{name}: {gp.fetch_report(error).detail}",
                                        REFUSE_HINTS["FETCH_FAILED"]), None
     steps.begin()
-    if gp.rev(repo, "refs/heads/main") is None:
-        steps.done("ledger", "NO_MAIN")
-        return cli_conventions.Refusal("NO_MAIN", f"{name}: {repo} has no main branch", REFUSE_HINTS["NO_MAIN"],
-                                       cli_conventions.ERROR), None
     report, listing = gp.push_state(repo, "main")
     if report.verdict != "PUSH":
         steps.done("ledger", report.reason)
@@ -183,10 +180,16 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
         return cli_conventions.refuse(refusal, args.json)
     code = cli_conventions.OK
     rows = []
-    for name, repo in targets:
+    for name, repo, problem in targets:
+        if problem is not None and problem.token == "NOT_INITIALIZED":  # nothing there to push; `doctor` fails for it
+            rows.append({"project": name, "repo": str(repo), "commit_count": 0, "main_tip": None, "verdict": "SKIPPED",
+                         "reason": problem.token, "detail": problem.detail, "hint": problem.hint})
+            if not args.json:
+                print(f"SKIPPED {name}\n  WARNING {problem.token} {problem.detail}\n  hint: {problem.hint}")
+            continue
         steps = cli_conventions.Steps(name)
         try:
-            refusal, listing = assess(name, repo, steps)
+            refusal, listing = (problem, None) if problem is not None else assess(name, repo, steps)
         except (gp.GitError, OSError) as exc:
             refusal, listing = git_failed(name, exc), None
         commits = listing["commits"] if listing else []

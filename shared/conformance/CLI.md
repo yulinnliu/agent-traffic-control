@@ -49,9 +49,8 @@ records the installed commit, or from PyPI, whose version names the tag
 project whose `.atc/atc.lock` does not pin that release's commit, with
 `STOP RELEASE_MISMATCH` and a hint: `atc sync <project>`, which then targets
 the installed release and moves the pin to it even when no synced file
-changes, when the pin is behind it or missing, with what to do when sync
-refuses the project; the Owner's `uv tool install` of the pinned release
-when the pin is ahead of it. The
+changes, when the pin is behind it or missing; the Owner's `uv tool install`
+of the pinned release when the pin is ahead of it. The
 workspace root is never compared, and an install that records no commit
 (an editable development install) compares nothing (`docs/WORKFLOW.md`
 § Installing a release).
@@ -136,7 +135,9 @@ governance `GIT_WORKFLOW.md` § Command results.
 
 A success prints one verdict line; `-v` adds the detail lines, and detail that
 is long sits in a log file whose path the command prints. A `STOP` or `ERROR`
-line on stderr is followed by `hint: <concrete fix>`. Every command that
+line on stderr is followed by `hint: <concrete fix>`. A command in a line `atc`
+prints ends at the end of the line, at a punctuation mark or before `again`, so
+it can be copied; what it is for stands before it. Every command that
 prints a verdict or a report takes `--json` and then prints one JSON object on
 stdout:
 
@@ -193,7 +194,7 @@ refusal can come before a command knows its fields and then lacks them.
 | `integrate` or `test --candidate`, the review carried over | `carried_over.carried_over_from`, `carried_over.main_between` |
 | `test --candidate`, a candidate was verified | `project`, `task_id`, `task_ids`, `reviewed_sha`, `preflight.verdict`, `preflight.reason`, `preflight.detail`, `candidate_sha`, `verification`, `log`, `warnings` |
 | `push` | `repositories[].project`, `repositories[].repo`, `repositories[].verdict`, `repositories[].commit_count`, `repositories[].main_tip` |
-| `push`, a refused repository | `repositories[].reason`, `repositories[].detail`, `repositories[].hint` |
+| `push`, a refused or skipped repository | `repositories[].reason`, `repositories[].detail`, `repositories[].hint` |
 | `init` | `workspace`, `governance_source`, `install` |
 | `add` | `project`, `repo`, `worktrees`, `state` |
 | `add`, refused with `PROJECT_PROBLEMS` | `problems` |
@@ -251,13 +252,13 @@ its own version, and those of `atc-maintain` follow none.
 | --- | --- |
 | Names of exit codes | `OK`, `STOP`, `ERROR`, `PARTIAL`, `GUARD`, `REFUSED`, `TIMEOUT`, `INTERRUPTED` |
 | Verdicts of a command or of one item | `ABSENT`, `ADDED`, `CHECK`, `CHECKOUT`, `CLEAN`, `CLOSED`, `CONSENT`, `CREATED`, `CURRENT`, `DELETE`, `DELETED`, `INITIALIZED`, `INSTALLED`, `KEPT`, `PUSHED`, `READY`, `RECOVERED`, `REMOVED`, `RENDERED`, `RESET`, `RESUMED`, `SKIPPED`, `UNINSTALLED`, `UPDATED`, `WROTE` |
-| Any command: the workspace, the project, the task, the commit | `CHECKOUT_DIRTY`, `CHECKOUT_NOT_ON_MAIN`, `CHECKOUT_UNREADABLE`, `DECLINED`, `GIT_FAILED`, `ITEM_REFUSED`, `MAP_INVALID`, `MISSING_DEPENDENCY`, `NOT_A_REPOSITORY`, `NOT_ON_MAIN`, `NO_BRANCH`, `NO_MAIN`, `NO_WORKTREE`, `PROJECT_MISMATCH`, `RECORD_INVALID`, `RELEASE_MISMATCH`, `RUNTIME`, `SHA_INVALID`, `SHA_NOT_FOUND`, `TASK_INVALID`, `UNKNOWN_PROJECT`, `UNKNOWN_TASK`, `WORKSPACE_NOT_FOUND`, `WORKTREE_DIRTY`, `WRITE_FAILED` |
+| Any command: the workspace, the project, the task, the commit | `AMBIGUOUS_SHA`, `CHECKOUT_DIRTY`, `CHECKOUT_NOT_ON_MAIN`, `CHECKOUT_UNREADABLE`, `DECLINED`, `GIT_FAILED`, `GOVERNANCE_CHECKOUT_INVALID`, `ITEM_REFUSED`, `MAP_INVALID`, `MISSING_DEPENDENCY`, `NOT_A_REPOSITORY`, `NOT_INITIALIZED`, `NOT_ON_MAIN`, `NO_BRANCH`, `NO_MAIN`, `NO_WORKTREE`, `PROJECT_MISMATCH`, `RECORD_INVALID`, `RELEASE_MISMATCH`, `RUNTIME`, `SHA_INVALID`, `SHA_NOT_FOUND`, `TASK_INVALID`, `UNKNOWN_PROJECT`, `UNKNOWN_TASK`, `WORKSPACE_NOT_FOUND`, `WORKTREE_DIRTY`, `WRITE_FAILED` |
 | `init`, `add`, `remove` | `CLONE_FAILED`, `GOVERNANCE_SOURCE_INVALID`, `GOVERNANCE_SOURCE_UNKNOWN`, `NOT_ADDED`, `PROJECTS_REGISTERED`, `PROJECT_EXISTS`, `PROJECT_NAME_INVALID`, `PROJECT_NAME_RESERVED`, `PROJECT_PROBLEMS`, `SKILL_UNKNOWN`, `URL_INVALID`, `WORKSPACE_EXISTS`, `WORKTREES_PRESENT` |
-| `sync`, and the content it reads | `CHECKOUTS_STOPPED`, `CONTENT_CACHE_MISSING`, `CONTENT_FETCH_FAILED`, `CONTENT_SOURCE_UNKNOWN`, `DRIFT`, `EXPORT_FAILED`, `GIT_IDENTITY_MISSING`, `GOVERNANCE_CHECKOUT_INVALID`, `GOVERNANCE_CHECKOUT_UNSET`, `IGNORED_OUTPUT`, `INTEGRATION_BUSY`, `MANIFEST_INVALID`, `MANIFEST_SOURCE_MISSING`, `MANIFEST_TOO_NEW`, `NOT_INITIALIZED`, `NO_MANIFEST`, `NO_RELEASE_TAG`, `RELEASE_NOT_ON_MAIN`, `ROOT_ADAPTER_DRIFT`, `TESTKIT_CONTRACT_FAILED`, `UNMANAGED_CHANGE` |
+| `sync`, and the content it reads | `CHECKOUTS_STOPPED`, `CONTENT_CACHE_MISSING`, `CONTENT_FETCH_FAILED`, `CONTENT_SOURCE_UNKNOWN`, `DRIFT`, `EXPORT_FAILED`, `GIT_IDENTITY_MISSING`, `GOVERNANCE_CHECKOUT_UNSET`, `IGNORED_OUTPUT`, `INTEGRATION_BUSY`, `MANIFEST_INVALID`, `MANIFEST_SOURCE_MISSING`, `MANIFEST_TOO_NEW`, `NO_MANIFEST`, `NO_RELEASE_TAG`, `RELEASE_NOT_ON_MAIN`, `ROOT_ADAPTER_DRIFT`, `TESTKIT_CONTRACT_FAILED`, `UNMANAGED_CHANGE` |
 | `task` | `ALREADY_EXISTS`, `ARCHIVE_MISMATCH`, `CANDIDATE_IN_USE`, `CANDIDATE_LEFTOVER`, `COST_STORE`, `FILE_INVALID`, `FILE_UNREADABLE`, `HARNESS_UNKNOWN`, `IDENTITY_AMBIGUOUS`, `IDENTITY_MISMATCH`, `NOTHING_TO_UPDATE`, `NOT_INTEGRATED`, `NOT_MERGED`, `NO_COST_RECORD`, `NO_DECLARATION`, `NO_GOVERNANCE_BINDING`, `PATH_UNSAFE`, `PERMISSION_DENIED`, `RECORD_DIRTY`, `REPORT_EXISTS`, `REPORT_TOO_LONG`, `TASK_IDS_EXHAUSTED`, `TESTS_NONE_UNDECIDED`, `TESTS_UNAVAILABLE`, `UNSUPPORTED_ENVIRONMENT` |
 | Signals of `task cost` | `CONTEXT`, `HIGH`, `REWRITE`, `SIGNAL` |
 | `test`, `checkout` | `NOT_ON_TASK`, `NO_TESTKIT`, `NO_TESTS`, `PATH_OCCUPIED`, `REMOVE_FAILED`, `SYNC_FAILED`, `TEST_PATH_NOT_FOUND` |
-| `integrate`, `test --candidate`: refusals | `AMBIGUOUS_SHA`, `AUTHORITY_REFERENCE_REFUSED`, `BRANCH_AMBIGUOUS`, `CANDIDATE_CHANGED`, `CANDIDATE_MERGE_FAILED`, `CANDIDATE_NOT_CREATED`, `CANDIDATE_REF_FAILED`, `CARRY_OVER_REFUSED`, `CONFLICT`, `FETCH_FAILED`, `LEDGER_WRITE_FAILED`, `MAIN_BEHIND_ORIGIN`, `MAIN_DIVERGED_FROM_ORIGIN`, `NO_BRANCH_AT_REVIEWED`, `NO_PASS_REVIEW`, `NO_REVIEWED_SHA`, `OVERLAP`, `REBASE_REQUIRED`, `RECOVERY_REQUIRED`, `REF_DRIFT`, `REPO_LINKED_WORKTREE`, `REVIEW_REWRITTEN`, `TASK_AUTHORITY_CHANGED`, `TASK_BRANCH_MISMATCH`, `TASK_ID_TAKEN`, `TASK_NOT_FOUND`, `UNREVIEWED_COMMITS`, `VERIFICATION_FAILED`, `VERIFICATION_SECTION_MISSING`, `VERIFICATION_TIMEOUT`, `VERIFIER_ARGV_INVALID`, `VERIFIER_NOT_FOUND`, `VERIFIER_NOT_STARTED`, `VERIFIER_TURN_TIMEOUT`, `VERIFY_TIMEOUT_INVALID`, `WORKER_WAIT_TIMEOUT` |
+| `integrate`, `test --candidate`: refusals | `AUTHORITY_REFERENCE_REFUSED`, `BRANCH_AMBIGUOUS`, `CANDIDATE_CHANGED`, `CANDIDATE_MERGE_FAILED`, `CANDIDATE_NOT_CREATED`, `CANDIDATE_REF_FAILED`, `CARRY_OVER_REFUSED`, `CONFLICT`, `FETCH_FAILED`, `LEDGER_WRITE_FAILED`, `MAIN_BEHIND_ORIGIN`, `MAIN_DIVERGED_FROM_ORIGIN`, `NO_BRANCH_AT_REVIEWED`, `NO_PASS_REVIEW`, `NO_REVIEWED_SHA`, `OVERLAP`, `REBASE_REQUIRED`, `RECOVERY_REQUIRED`, `REF_DRIFT`, `REPO_LINKED_WORKTREE`, `REVIEW_REWRITTEN`, `TASK_AUTHORITY_CHANGED`, `TASK_BRANCH_MISMATCH`, `TASK_ID_TAKEN`, `TASK_NOT_FOUND`, `UNREVIEWED_COMMITS`, `VERIFICATION_FAILED`, `VERIFICATION_SECTION_MISSING`, `VERIFICATION_TIMEOUT`, `VERIFIER_ARGV_INVALID`, `VERIFIER_NOT_FOUND`, `VERIFIER_NOT_STARTED`, `VERIFIER_TURN_TIMEOUT`, `VERIFY_TIMEOUT_INVALID`, `WORKER_WAIT_TIMEOUT` |
 | `integrate`, `test --candidate`: outcomes and their reasons | `ALREADY_MERGED`, `CANDIDATE_ALREADY_ON_MAIN`, `COMPATIBLE`, `CONSISTENT`, `DIFF_CHECK`, `FAIL`, `FAST_FORWARD`, `FF`, `NOT_RUN`, `NO_FF`, `PASS`, `PRESENT`, `RECORDS_ONLY`, `REQUIRES_MANUAL_RECONCILIATION`, `REUSED`, `WRITTEN` |
 | Why evidence was not reused | `ARGV_MISMATCH`, `DEPENDENCY_MISMATCH`, `INPUTS_MISMATCH`, `INVALID_REPORT`, `NOT_CLEAN`, `NOT_PASS`, `NO_RECORD`, `NO_REPORT`, `PLATFORM_MISMATCH`, `REPORT_SCHEMA_UNSUPPORTED`, `SCHEMA_MISMATCH`, `SELECTOR_MISMATCH`, `TIMEOUT_MISMATCH`, `TIME_SLACK_MISMATCH`, `TREE_MISMATCH`, `UNREADABLE` |
 | `push` | `GATE_FAILED`, `NO_ORIGIN_MAIN`, `PUSH`, `PUSH_FAILED`, `PUSH_LISTED`, `REMOTE_MISMATCH`, `UNRECORDED_COMMITS` |
