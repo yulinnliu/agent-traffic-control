@@ -105,11 +105,14 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
     return found
 
 
+ENTRY_TOKENS = {"missing": "ENTRY_MISSING", "outdated": "ENTRY_OUTDATED"}
+
+
 def stop_of(found: dict) -> cli_conventions.Refusal | None:
     """The first problem of a report, as the refusal `atc guard` prints."""
     for harness, state in found["entries"].items():
         if state != "current":
-            return cli_conventions.Refusal(f"ENTRY_{state.upper()}", f"the {harness} hook entry in "
+            return cli_conventions.Refusal(ENTRY_TOKENS[state], f"the {harness} hook entry in "
                                            f"{found['settings'][harness]} is {state}", INSTALL_HINT)
     if found["baseline"]["status"] != "READY":
         return cli_conventions.Refusal(found["baseline"]["status"], found["baseline"]["detail"], RESET_HINT)

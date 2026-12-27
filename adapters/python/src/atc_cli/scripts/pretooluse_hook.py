@@ -37,6 +37,7 @@ else:
 
 TABLE_VERSION = 1
 REPAIR = "atc doctor"
+WRONG_ENTRY = "USAGE"  # the deny of a hook entry whose arguments are wrong
 # Interpreter start-up before STARTED counts against the harness's timeout too.
 STARTUP_ALLOWANCE = 0.3
 FILE_TOOLS = {"Edit", "Write", "NotebookEdit"}
@@ -554,7 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         reason = (f"Refused: the tool call's payload {exc}, so the PreToolUse hook could not decide. "
                   f"Retry the call; if it recurs, the Owner runs `{REPAIR}` from their own terminal for the cause.")
     except UsageError as exc:
-        reason = (f"Refused: the PreToolUse hook entry is malformed (USAGE: {exc}). The Owner runs `{REPAIR}` "
+        reason = (f"Refused: the PreToolUse hook entry is malformed ({WRONG_ENTRY}: {exc}). The Owner runs `{REPAIR}` "
                   f"from their own terminal for the cause.")
     except Exception as exc:  # the hook fails closed: its own error refuses the call
         if IMPORT_ERROR is None and isinstance(exc, hook_state.Failure):

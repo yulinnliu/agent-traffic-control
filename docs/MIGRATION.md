@@ -86,6 +86,8 @@ An old command or option is a usage error, exit 2.
 | `atc scratch list` where `workspace.yaml` is missing or cannot be used lists, exit 0 | `MAP_INVALID`, exit 2 |
 | `atc --root DIR` is refused with `MAP_INVALID` while `ATC_ROOT` names another directory, except by `sync` | `--root` wins in every command |
 | `USAGE` of `atc integrate` for an ID that a records-only range does not change, exit 2 | `AUTHORITY_REFERENCE_REFUSED`, exit 1 |
+| `atc scratch list` and `clean` take any word as ID; `--since` any text; `atc test ID --sha` any revision | `TASK_INVALID`; a usage error; `SHA_INVALID` below 7 hex characters or for a name such as `HEAD` |
+| `atc test --private` ignores `--sha`, `--all`, `--project`, `--since`, `-v` | a usage error |
 | `atc push --all NAME` and `atc guard --yes` under `--json` print an object | a usage error, as text |
 | `atc integrate` without an ID prints `ERROR USAGE` | prints the usage line, exit 2 |
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |

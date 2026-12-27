@@ -22,8 +22,9 @@ pytestmark = pytest.mark.integration
 CONTRACT = Path(__file__).resolve().parents[3] / "shared" / "conformance" / "CLI.md"
 TASK = "DEMO-0001"
 
-METAVAR_WORDS = {"NAME", "ID", "SHA", "DIR", "FILE", "PATH", "TEXT", "URL", "OWNER", "REPO", "PROJECT", "COMMAND",
-                 "N", "EVENT_ID", "TITLE", "TAG", "DATE"}
+# The first column of the metavar table of CLI.md § Help.
+METAVAR_WORDS = {word for row in CONTRACT.read_text(encoding="utf-8").split("| Metavar | Value |")[1].split("\n\n")[0]
+                 .splitlines()[2:] for word in re.findall(r"[A-Z_]+", row.split(" | ")[0])}
 
 
 def metavar_ok(metavar: str) -> bool:
@@ -47,6 +48,13 @@ def test_every_argument_has_help_and_a_typed_metavar(subcommand: tuple[str, ...]
             if takes_value and action.choices is None:
                 assert action.metavar and metavar_ok(action.metavar), \
                     f"{parser.prog} {action.option_strings or action.dest}: metavar {action.metavar!r}"
+
+
+def test_every_metavar_of_the_table_is_shown(capsys: pytest.CaptureFixture[str]) -> None:
+    for command in [*SUBCOMMANDS, ("hook",)]:
+        assert call([*command, "--help"]) == 0
+    shown = set(re.findall(r"\b[A-Z_]+(?=s?\b)", capsys.readouterr().out.replace("y/N", "")))
+    assert METAVAR_WORDS and METAVAR_WORDS <= shown, METAVAR_WORDS - shown
 
 
 def test_every_top_level_help_page_builds_and_names_its_parsers(parsers: list[argparse.ArgumentParser],
@@ -518,6 +526,39 @@ def test_a_malformed_task_id_shows_the_form(given: str, example: str) -> None:
     assert stopped.value.hint == f"task IDs are upper case, a prefix and a number: {example}"
 
 
+@pytest.mark.parametrize(("value", "kept"), [
+    ("2026-11-17", "2026-11-17"), ("2026-11-17Z", "2026-11-17"), ("2026-11-17T08", "2026-11-17T08"),
+    ("2026-11-17T08:00Z", "2026-11-17T08:00"), ("2026-11-17T08:00:01Z", "2026-11-17T08:00:01"),
+    ("yesterday", None), ("2026-13-01", None), ("2026-11-17T25:00", None), ("2026-11-17 08:00", None), ("20261117", None),
+    ("2026-W47-2", None), ("2026-11-17T08:00+02:00", None), ("", None)])
+def test_a_date_is_utc_and_compares_with_the_stored_times(value: str, kept: str | None) -> None:
+    if kept is not None:
+        assert cli_conventions.utc_date(value) == kept
+        return
+    with pytest.raises(argparse.ArgumentTypeError, match="expects a UTC date or time such as 2026-11-17"):
+        cli_conventions.utc_date(value)
+
+
+@pytest.mark.parametrize("argv", [["task", "cost", "--since", "yesterday"], ["test", "--timings", "--since", "yesterday"]],
+                         ids=lambda argv: argv[0])
+def test_a_since_that_is_no_date_is_a_usage_error(argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    assert call(argv) == 2
+    assert "argument --since: expects a UTC date or time" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("value", "shortest", "ok"), [
+    ("ABCDEF1", 7, True), ("a" * 40, 7, True), ("abcdef", 7, False), ("a" * 41, 7, False), ("HEAD", 7, False),
+    ("a" * 11, 12, False), ("a" * 12, 12, True)])
+def test_a_commit_is_named_by_hex_characters(value: str, shortest: int, ok: bool) -> None:
+    if ok:
+        assert cli_conventions.commit_sha(value, "--sha", shortest) == value.lower()
+        return
+    with pytest.raises(cli_conventions.Refusal) as refused:
+        cli_conventions.commit_sha(value, "--sha", shortest)
+    assert refused.value.lines() == [f"ERROR SHA_INVALID --sha {value} is not {shortest} to 40 hex characters",
+                                     "hint: name the commit's SHA"]
+
+
 # One condition, one token and one exit code (CLI.md § Tokens)
 
 @pytest.fixture
@@ -556,8 +597,13 @@ CONDITIONS = {
             ["task", "close"], ["test"], ["test", "--candidate"], ["integrate", "--check"], ["policy", "render"])]),
     "sha form": ("SHA_INVALID", 2, [
         ["integrate", TASK, "--check", "--sha", "HEAD"], ["integrate", TASK, "--check", "--sha", "0" * 11],
+        ["test", TASK, "--sha", "HEAD"], ["test", TASK, "--lint", "--sha", "0" * 6],
         ["test", TASK, "--candidate", "--sha", "0" * 11], ["checkout", "demo", "main"], ["checkout", "demo", "0" * 6],
         ["sync", "--revision", "HEAD"], ["sync", "--revision", "0" * 41]]),
+    "task form": ("TASK_INVALID", 2, [
+        [*command, "demo-1x"] for command in (
+            ["scratch", "list"], ["scratch", "clean"], ["task", "resume"], ["task", "close"], ["test"], ["integrate"],
+            ["policy", "render"], ["checkout", "demo", SHA, "--no-git", "--task"])]),
     "no commit": ("SHA_NOT_FOUND", 1, [
         ["integrate", TASK, "--check", "--sha", SHA], ["test", TASK, "--candidate", "--sha", SHA],
         ["checkout", "demo", SHA], ["checkout", "demo", SHA, "--no-git", "--task", TASK], ["sync", "--revision", SHA]]),

@@ -110,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     cost_parser.add_argument("task", nargs="?", metavar="ID", help="only this task, with every count")
     cli_conventions.add_project(cost_parser, " (default: the working directory's project); beside ID it may only "
                                        "name the task's own project")
-    cost_parser.add_argument("--since", metavar="DATE", help="every task closed from this UTC date or time on "
+    cost_parser.add_argument("--since", type=cli_conventions.utc_date, metavar="DATE", help="every task closed from this UTC date or time on "
                                                              "(default: the last 20)")
     for p in (update_parser, resume_parser, report_parser, close_parser):
         cli_conventions.add_project(p, "; the ID names the project, so another one is refused")

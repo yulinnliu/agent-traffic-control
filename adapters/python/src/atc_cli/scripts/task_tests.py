@@ -71,10 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     form.add_argument("--lint", action="store_true", help="run the lint stage alone")
     form.add_argument("--timings", action="store_true", help="report test efficiency from the stage-time records")
     form.add_argument("--private", action="store_true", help="run the command after -- on a private desktop")
-    parser.add_argument("--sha", metavar="SHA", help="test this commit in an export instead of the worktree")
+    parser.add_argument("--sha", metavar="SHA", help="test this commit in an export instead of the worktree: 7 to 40 "
+                                                     "hex characters, at least 12 with --candidate")
     parser.add_argument("--all", action="store_true", help="the full suite instead of the related tests")
     cli_conventions.add_project(parser, help="--timings: only this project")
-    parser.add_argument("--since", metavar="DATE", help="--timings: only records from this UTC date or time on "
+    parser.add_argument("--since", type=cli_conventions.utc_date, metavar="DATE", help="--timings: only records from this UTC date or time on "
                                                          "(2026-11-17, 2026-11-17T08:00)")
     cli_conventions.add_verbose(parser)
     cli_conventions.add_json(parser)
@@ -294,6 +295,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     if args.private:
         if args.task or not rest:
             parser.error("--private takes no ID and a command after --")
+        if args.sha or args.all or args.project or args.since or args.verbose:
+            parser.error("--private takes no other option")
         return desktop.run(rest, cwd=os.getcwd(), env=environ)
     try:
         if args.timings:
@@ -311,6 +314,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         if args.candidate:
             import git_integrate
             return git_integrate.run_candidate(args.task, args.sha, root, as_json=args.json)
+        if args.sha:
+            args.sha = cli_conventions.commit_sha(args.sha, "--sha")
         task = Task(root, environ, args.task)
         environ = {**environ, **cli_conventions.testkit_inputs(task.project.name, [task.id])}
         scratch.prune(say=lambda _line: None, environ=environ)

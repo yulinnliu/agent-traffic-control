@@ -80,12 +80,24 @@ def test_load_refuses_a_tree_without_a_manifest_or_with_a_missing_source(tmp_pat
 
 @pytest.mark.unit
 def test_min_atc_refuses_an_older_atc() -> None:
-    found = mf.parse(MANIFEST.replace("min_atc: 0.0.1", "min_atc: 0.7.0"))
-    mf.check_version(found, "0.7.0")
-    mf.check_version(found, "unknown")
+    needed = mf.parse(MANIFEST.replace("min_atc: 0.0.1", "min_atc: 0.7.0")).min_atc
+    mf.check_version(needed, "0.7.0")
+    mf.check_version(needed, "unknown")
     with pytest.raises(mf.ManifestError) as refused:
-        mf.check_version(found, "0.6.9")
+        mf.check_version(needed, "0.6.9")
     assert refused.value.token == "MANIFEST_TOO_NEW"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("change", [("manifest: 1", "manifest: 2"), ("manifest: 1", "manifest: 1\nlater: x"),
+                                    ("mode: owned", "mode: later")], ids=["format", "key", "mode"])
+def test_min_atc_is_compared_before_what_a_later_atc_may_have_added(change: tuple[str, str]) -> None:
+    text = MANIFEST.replace(*change)
+    assert text != MANIFEST
+    for needed, token in (("0.7.0", "MANIFEST_TOO_NEW"), ("0.0.1", "MANIFEST_INVALID")):
+        with pytest.raises(mf.ManifestError) as refused:
+            mf.parse(text.replace("min_atc: 0.0.1", f"min_atc: {needed}"), "0.6.9")
+        assert refused.value.token == token
 
 
 @pytest.mark.unit

@@ -359,6 +359,16 @@ def test_a_candidate_is_verified_at_the_branch_tip_or_the_given_sha(workspace: W
     assert calls["candidate"] == [(TASK, None), (TASK, workspace.base)]
 
 
+@pytest.mark.parametrize("option", [["--sha", "a" * 40], ["--all"], ["--project", "demo"], ["--since", "2026-11-17"], ["-v"]],
+                         ids=lambda option: option[0])
+def test_private_takes_no_other_option(option: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                       capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(task_tests.desktop, "run", lambda *_args, **_kwargs: pytest.fail("the command ran"))
+    with pytest.raises(SystemExit) as stopped:
+        task_tests.main(["--private", *option, "--", "x"], root=tmp_path, environ={})
+    assert stopped.value.code == 2 and "--private takes no other option" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("argv", [["--private"], ["--private", "--"], [TASK, "--private", "--", "x"]])
 def test_private_takes_a_command_after_dashes_and_no_id(argv: list[str], tmp_path: Path,
                                                         capsys: pytest.CaptureFixture[str]) -> None:

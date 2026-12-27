@@ -92,13 +92,14 @@ def present(tree: Path) -> bool:
     return (tree / FILE).is_file()
 
 
-def load(tree: Path) -> Manifest:
-    """The manifest of the revision exported to ``tree``; ``NO_MANIFEST`` without one, ``MANIFEST_INVALID``
+def load(tree: Path, running: str | None = None) -> Manifest:
+    """The manifest of the revision exported to ``tree``, for the atc version ``running`` (``parse``);
+    ``NO_MANIFEST`` without one, ``MANIFEST_INVALID``
     for one that breaks the format, ``MANIFEST_SOURCE_MISSING`` for a source the tree lacks."""
     path = tree / FILE
     if not path.is_file():
         raise ManifestError("NO_MANIFEST", f"the revision has no {FILE}; atc renders only revisions that carry one")
-    found = parse(path.read_text(encoding="utf-8"))
+    found = parse(path.read_text(encoding="utf-8"), running)
     for scope in SCOPES:
         for entry in found.entries(scope):
             sources = [tree / source for source, _ in found.files(entry.mode, scope)] if entry.mode == OWNED \
@@ -162,21 +163,26 @@ def _entry(raw: object, where: str, scope: str) -> Entry:
     return Entry(raw["id"], source, target, mode, files)
 
 
-def parse(text: str) -> Manifest:
+def parse(text: str, running: str | None = None) -> Manifest:
+    """``min_atc`` is read, and compared with ``running`` when given, before the rest: a key or a mode a later atc
+    added then says that this one is too old, not that the file is broken (docs/LAYOUT.md § The manifest)."""
     try:
         doc = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise _invalid(f"is not YAML ({exc})") from None
     if not isinstance(doc, dict):
         raise _invalid("must be a mapping")
+    version = VERSION.fullmatch(str(doc.get("min_atc", "")))
+    if version is None:
+        raise _invalid("min_atc must be MAJOR.MINOR.PATCH")
+    min_atc = tuple(int(part) for part in version.groups())
+    if running is not None:
+        check_version(min_atc, running)
     unknown = set(doc) - KEYS
     if unknown:
         raise _invalid(f"unknown keys {', '.join(sorted(map(str, unknown)))}")
     if doc.get("manifest") != FORMAT:
         raise _invalid(f"manifest must be {FORMAT}, the format this atc reads")
-    version = VERSION.fullmatch(str(doc.get("min_atc", "")))
-    if version is None:
-        raise _invalid("min_atc must be MAJOR.MINOR.PATCH")
     scopes: dict[str, tuple[Entry, ...]] = {}
     for scope in SCOPES:
         raw = doc.get(scope, [] if scope == "workspace" else None)
@@ -192,15 +198,15 @@ def parse(text: str) -> Manifest:
             raise _invalid(f"project must hold exactly one {mode} item")
     if any(entry.mode == POINTER for entry in scopes["workspace"]):
         raise _invalid(f"workspace holds no {POINTER} item")
-    found = Manifest(tuple(int(part) for part in version.groups()), scopes["project"], scopes["workspace"])
+    found = Manifest(min_atc, scopes["project"], scopes["workspace"])
     if not found.governance_modules():
         raise _invalid("project must hold the owned directory item into .atc/governance/")
     return found
 
 
-def check_version(found: Manifest, running: str) -> None:
+def check_version(min_atc: tuple[int, ...], running: str) -> None:
     """``MANIFEST_TOO_NEW`` when the running atc is older than ``min_atc``; an unparsable version is not compared."""
     version = VERSION.match(running)
-    if version and tuple(int(part) for part in version.groups()) < found.min_atc:
-        needed = ".".join(map(str, found.min_atc))
+    if version and tuple(int(part) for part in version.groups()) < min_atc:
+        needed = ".".join(map(str, min_atc))
         raise ManifestError("MANIFEST_TOO_NEW", f"the revision needs atc {needed} or later; this is atc {running}")

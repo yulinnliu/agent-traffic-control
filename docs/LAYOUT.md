@@ -104,7 +104,9 @@ only paths, all relative and without `..`.
 | `skill-render` | a rendered copy of each canonical skill under the source, in `{harness}/skills/` |
 
 - `manifest` is the format (`1`); `min_atc` is the oldest `atc` that renders
-  the revision, and an older one stops with `MANIFEST_TOO_NEW`.
+  the revision, and an older one stops with `MANIFEST_TOO_NEW`. `min_atc` is
+  read before the rest, so a key, a mode or a format an older `atc` does not
+  know gives that stop, not `MANIFEST_INVALID`.
 - A `project` item of mode `owned` targets a path under `.atc/` outside
   `.atc/tasks/`, so the path alone tells a project's tools what sync owns
   there; any other target is `MANIFEST_INVALID`.

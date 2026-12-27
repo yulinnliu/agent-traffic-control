@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 from contextlib import contextmanager
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,21 @@ def commit_sha(value: str, flag: str, shortest: int = 7, hint: str = "name the c
     if not re.fullmatch(rf"[0-9a-f]{{{shortest},40}}", lowered):
         raise Refusal("SHA_INVALID", f"{flag} {value} is not {shortest} to 40 hex characters", hint, ERROR)
     return lowered
+
+
+UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}(?:T\d{2}(?::\d{2}(?::\d{2})?)?)?Z?")
+
+
+def utc_date(value: str) -> str:
+    """The argparse type of a `DATE` (CLI.md § Help), without its `Z`: the stored times then compare with it as text."""
+    try:
+        if not UTC_TIME.fullmatch(value):
+            raise ValueError(value)
+        datetime.fromisoformat(value.removesuffix("Z"))
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "expects a UTC date or time such as 2026-11-17 or 2026-11-17T08:00") from None
+    return value.removesuffix("Z")
 
 
 # The hints of the tokens `atc_testkit` refuses with, which it prints without one.

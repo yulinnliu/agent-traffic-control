@@ -18,7 +18,7 @@ import cli_conventions
 import generate_enforcement as ge
 import git_preflight as gp
 import hook_state
-from hook_report import (_table_of, compose, directory_warning, entries,
+from hook_report import (ENTRY_TOKENS, _table_of, compose, directory_warning, entries,
                          groups, report, settings_files, stop_of, table_refusal, warnings)
 from pretooluse_hook import MAINTAIN
 import workspace_files
@@ -211,7 +211,7 @@ YES_HINT = "pass --yes to write it"
 def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool, answer=input) -> int:
     for harness, state in entries(workspace, home, atc_home).items():
         if state != "current":
-            return _refuse(f"ENTRY_{state.upper()}", f"the {harness} hook entry in {settings_files(home)[harness]} is "
+            return _refuse(ENTRY_TOKENS[state], f"the {harness} hook entry in {settings_files(home)[harness]} is "
                            f"{state}; a hook with it would not read the table a reset writes", "the Owner runs atc guard --install first", as_json)
     result = _composed(workspace, home, atc_home, as_json, "--reset")
     if isinstance(result, int):

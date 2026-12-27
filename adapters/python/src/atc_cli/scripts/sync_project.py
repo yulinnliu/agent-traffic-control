@@ -714,8 +714,7 @@ def exported_target(root: Path, revision: str | None, *, fetch: bool = True) -> 
         except ValueError as exc:
             raise SyncStop("EXPORT_FAILED", str(exc)) from None
         try:
-            found = mf.load(tree)
-            mf.check_version(found, running_version())
+            found = mf.load(tree, running_version())
         except mf.ManifestError as exc:
             raise SyncStop(exc.token, f"{commit[:12]}: {exc.detail}") from None
         yield Target(tree, commit, tag, named, found, repo, exported=True)

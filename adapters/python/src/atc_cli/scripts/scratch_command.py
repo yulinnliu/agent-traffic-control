@@ -14,6 +14,7 @@ from atc_testkit import locations, scratch
 
 import cli_conventions
 import managed_worktree as hw
+import task_records
 from cli_conventions import Refusal
 
 ROOT = hw.ROOT
@@ -106,6 +107,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
             stream.reconfigure(errors="backslashreplace")
     try:
         hw.workspace(root)
+        if args.task is not None:
+            task_records.require_id(args.task)
         if args.command == "list":
             return (list_json(environ, args.task) if args.json
                     else scratch.list_scratches(environ=environ, task=args.task))

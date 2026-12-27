@@ -88,15 +88,17 @@ option takes is named by its type in capitals:
 
 | Metavar | Value |
 | --- | --- |
-| `NAME` | a project, skill, scratch, harness or run name |
-| `ID` | a task ID, session ID or event ID (`EVENT_ID`) |
+| `NAME`, `NAME,...` | a project's or a skill's name; several, with commas |
+| `ID` | a task ID |
 | `SHA` | a commit: full, or a unique prefix where the help says so |
-| `DIR`, `FILE`, `PATH` | a directory, a file, either or an interpreter |
-| `SECONDS` | a duration |
+| `DIR`, `FILE` | a directory, a file |
 | `DATE` | a UTC date or time, `YYYY-MM-DD` or longer |
-| `N` | a positive integer |
 | `TEXT` | free text |
-| `URL`, `OWNER/REPO`, `REF`, `TAG`, `KEY`, `ITEM`, `ARG` | as named |
+| `TITLE` | a task's title |
+| `TEST`, `PYTEST_ARG` | a test path, an argument for pytest |
+| `COMMAND` | a subcommand, or a command to run |
+| `MAP` | a `workspace.yaml` |
+| `URL`, `OWNER/REPO` | as named |
 
 An option with fixed choices shows the choices instead.
 
@@ -213,6 +215,10 @@ timed out or changed the candidate) or `NOT_RUN`. `check_verdict` is how the
 check of `task report` ended, `CHECK`, `STOP` or `ERROR`, and `check_reason`
 its token, `null` for `CHECK`; both are `null` where no check ran.
 
+The text of `problems[]`, `warnings[]`, `keeps[]`, `drops[]`,
+`tasks[].signals`, `items[].detail`, `checks[].name`, `checks[].detail`,
+`hint` and `refusal.detail` is free; a token that starts it is not.
+
 Every other field is a diagnostic: a person or this repository's own tools
 read it, and any version may change it. Among them:
 
@@ -229,6 +235,34 @@ read it, and any version may change it. Among them:
 | `guard`, `guard --install` | `working_directory`, `environment` | the working directory setting of Claude Code's file |
 | `scratch list` | `scratches[].source` | the checkout a tree was copied from |
 
+## Tokens
+
+The promise of § Versions and compatibility covers these tokens of `atc`: none
+is renamed or removed before 2.0, and a later version may add some. The line
+that prints a token says what it met and, for a refusal, the fix; the document
+that specifies a command says when it refuses. Tokens that `atc-testkit` gives
+(`docs/TESTKIT.md`, `docs/ATC_HOME.md`), also where `atc` prints them, follow
+its own version, and those of `atc-maintain` follow none.
+
+| Where | Tokens |
+| --- | --- |
+| Names of exit codes | `OK`, `STOP`, `ERROR`, `PARTIAL`, `GUARD`, `REFUSED`, `TIMEOUT`, `INTERRUPTED` |
+| Verdicts of a command or of one item | `ABSENT`, `ADDED`, `CHECK`, `CHECKOUT`, `CLEAN`, `CLOSED`, `CONSENT`, `CREATED`, `CURRENT`, `DELETE`, `DELETED`, `INITIALIZED`, `INSTALLED`, `KEPT`, `PUSHED`, `READY`, `RECOVERED`, `REMOVED`, `RENDERED`, `RESET`, `RESUMED`, `SKIPPED`, `UPDATED`, `WROTE` |
+| Any command: the workspace, the project, the task, the commit | `CHECKOUT_DIRTY`, `CHECKOUT_NOT_ON_MAIN`, `CHECKOUT_UNREADABLE`, `DECLINED`, `GIT_FAILED`, `ITEM_REFUSED`, `MAP_INVALID`, `MISSING_DEPENDENCY`, `NOT_A_REPOSITORY`, `NOT_ON_MAIN`, `NO_BRANCH`, `NO_MAIN`, `NO_WORKTREE`, `PROJECT_MISMATCH`, `RECORD_INVALID`, `RELEASE_MISMATCH`, `RUNTIME`, `SHA_INVALID`, `SHA_NOT_FOUND`, `TASK_INVALID`, `UNKNOWN_PROJECT`, `UNKNOWN_TASK`, `WORKSPACE_NOT_FOUND`, `WORKTREE_DIRTY`, `WRITE_FAILED` |
+| `init`, `add`, `remove` | `CLONE_FAILED`, `GOVERNANCE_SOURCE_INVALID`, `GOVERNANCE_SOURCE_UNKNOWN`, `NOT_ADDED`, `PROJECT_EXISTS`, `PROJECT_NAME_INVALID`, `PROJECT_NAME_RESERVED`, `PROJECT_PROBLEMS`, `SKILL_UNKNOWN`, `URL_INVALID`, `WORKSPACE_EXISTS`, `WORKTREES_PRESENT` |
+| `sync`, and the content it reads | `CHECKOUTS_STOPPED`, `CONTENT_CACHE_MISSING`, `CONTENT_FETCH_FAILED`, `CONTENT_SOURCE_UNKNOWN`, `DRIFT`, `EXPORT_FAILED`, `GIT_IDENTITY_MISSING`, `GOVERNANCE_CHECKOUT_INVALID`, `GOVERNANCE_CHECKOUT_UNSET`, `IGNORED_OUTPUT`, `INTEGRATION_BUSY`, `MANIFEST_INVALID`, `MANIFEST_SOURCE_MISSING`, `MANIFEST_TOO_NEW`, `NOT_INITIALIZED`, `NO_MANIFEST`, `NO_RELEASE_TAG`, `RELEASE_NOT_ON_MAIN`, `ROOT_ADAPTER_DRIFT`, `TESTKIT_CONTRACT_FAILED`, `UNMANAGED_CHANGE` |
+| `task` | `ALREADY_EXISTS`, `ARCHIVE_MISMATCH`, `CANDIDATE_IN_USE`, `CANDIDATE_LEFTOVER`, `COST_STORE`, `FILE_INVALID`, `FILE_UNREADABLE`, `HARNESS_UNKNOWN`, `IDENTITY_AMBIGUOUS`, `IDENTITY_MISMATCH`, `NOTHING_TO_UPDATE`, `NOT_INTEGRATED`, `NOT_MERGED`, `NO_COST_RECORD`, `NO_DECLARATION`, `NO_GOVERNANCE_BINDING`, `PATH_UNSAFE`, `PERMISSION_DENIED`, `RECORD_DIRTY`, `REPORT_EXISTS`, `REPORT_TOO_LONG`, `TASK_IDS_EXHAUSTED`, `TESTS_NONE_UNDECIDED`, `TESTS_UNAVAILABLE`, `UNSUPPORTED_ENVIRONMENT` |
+| Signals of `task cost` | `CONTEXT`, `HIGH`, `REWRITE`, `SIGNAL` |
+| `test`, `checkout` | `NOT_ON_TASK`, `NO_TESTKIT`, `NO_TESTS`, `PATH_OCCUPIED`, `REMOVE_FAILED`, `SYNC_FAILED`, `TEST_PATH_NOT_FOUND` |
+| `integrate`, `test --candidate`: refusals | `AMBIGUOUS_SHA`, `AUTHORITY_REFERENCE_REFUSED`, `BRANCH_AMBIGUOUS`, `CANDIDATE_CHANGED`, `CANDIDATE_MERGE_FAILED`, `CANDIDATE_NOT_CREATED`, `CANDIDATE_REF_FAILED`, `CARRY_OVER_REFUSED`, `CONFLICT`, `FETCH_FAILED`, `LEDGER_WRITE_FAILED`, `MAIN_BEHIND_ORIGIN`, `MAIN_DIVERGED_FROM_ORIGIN`, `NO_BRANCH_AT_REVIEWED`, `NO_PASS_REVIEW`, `NO_REVIEWED_SHA`, `OVERLAP`, `REBASE_REQUIRED`, `RECOVERY_REQUIRED`, `REF_DRIFT`, `REPO_LINKED_WORKTREE`, `REVIEW_REWRITTEN`, `TASK_AUTHORITY_CHANGED`, `TASK_BRANCH_MISMATCH`, `TASK_ID_TAKEN`, `TASK_NOT_FOUND`, `UNREVIEWED_COMMITS`, `VERIFICATION_FAILED`, `VERIFICATION_SECTION_MISSING`, `VERIFICATION_TIMEOUT`, `VERIFIER_ARGV_INVALID`, `VERIFIER_NOT_FOUND`, `VERIFIER_NOT_STARTED`, `VERIFIER_TURN_TIMEOUT`, `VERIFY_TIMEOUT_INVALID`, `WORKER_WAIT_TIMEOUT` |
+| `integrate`, `test --candidate`: outcomes and their reasons | `ALREADY_MERGED`, `CANDIDATE_ALREADY_ON_MAIN`, `COMPATIBLE`, `CONSISTENT`, `DIFF_CHECK`, `FAIL`, `FAST_FORWARD`, `FF`, `NOT_RUN`, `NO_FF`, `PASS`, `PRESENT`, `RECORDS_ONLY`, `REQUIRES_MANUAL_RECONCILIATION`, `REUSED`, `WRITTEN` |
+| Why evidence was not reused | `ARGV_MISMATCH`, `DEPENDENCY_MISMATCH`, `INPUTS_MISMATCH`, `INVALID_REPORT`, `NOT_CLEAN`, `NOT_PASS`, `NO_RECORD`, `NO_REPORT`, `PLATFORM_MISMATCH`, `REPORT_SCHEMA_UNSUPPORTED`, `SCHEMA_MISMATCH`, `SELECTOR_MISMATCH`, `TIMEOUT_MISMATCH`, `TIME_SLACK_MISMATCH`, `TREE_MISMATCH`, `UNREADABLE` |
+| `push` | `GATE_FAILED`, `NO_ORIGIN_MAIN`, `PUSH`, `PUSH_FAILED`, `PUSH_LISTED`, `REMOTE_MISMATCH`, `UNRECORDED_COMMITS` |
+| `guard`, the hook, `policy render` | `ALTERNATES_PRESENT`, `BASELINE_INVALID`, `BASELINE_MISSING`, `COMPOSE_BUSY`, `COMPOSE_FAILED`, `COMPOSE_TIMEOUT`, `ENTRY_MISSING`, `ENTRY_OUTDATED`, `INSTALL_FAILED`, `MAIN_UNREADABLE`, `NO_POLICY`, `POLICY_INVALID`, `POLICY_TOO_LARGE`, `REPLACE_REFS_PRESENT`, `ROOT_POLICY`, `SETTINGS_INVALID`, `USAGE` |
+| `doctor` | `ATC_BEHIND_MAIN`, `ATC_BEHIND_RELEASE`, `ATC_BELOW_MIN`, `ATC_ENV_IN_USE`, `ATC_SKEW_UNKNOWN`, `NOTE`, `NOT_READY`, `WARN` |
+| The worktree audit of `task list -v` | `KEEP`, `MAIN_CHECKOUT`, `NOT_A_WORKTREE`, `REMOVABLE`, `SAFE_TO_REMOVE` |
+| First words of a line beside the verdict | `FAILED`, `PROBLEM`, `START`, `STEP`, `WAIT`, `WARNING` |
+
 ## Flags and names
 
 - `--check` rehearses the command's write: it writes nothing, takes no lock and
@@ -238,11 +272,11 @@ read it, and any version may change it. Among them:
   integrate ID --check` without a PASS review checks the branch's tip, exits as
   the check of that tip does and prints a `WARNING` starting `NO_PASS_REVIEW`,
   while `atc integrate ID` stops with that token.
-- `--project NAME` names a project, except in `atc sync [NAME...]`, whose operands
-  are the projects and whose absence means every registered project, and
-  `atc push NAME...`, `atc add NAME` and `atc remove NAME`. Any other
-  positional argument is the operand of its verb: a directory to check or
-  clean, an event to resolve.
+- `--project NAME` names a project. Five commands take it by position instead:
+  `atc sync [NAME...]`, where none means every registered project, `atc push
+  NAME...`, `atc add NAME`, `atc remove NAME` and `atc checkout NAME SHA`. Every
+  other positional is a task ID, but for the title of `atc task create` and the
+  tests and arguments after `atc test ID`.
 - `atc task close` is the task-lifecycle step that cleans one integrated task;
   `task close --check` lists what it would delete, skip and refuse. `atc
   scratch clean ID` deletes a task's scratches; `sync` prunes orphaned managed
@@ -263,7 +297,7 @@ fixes. A **breaking change** removes or renames one of these, changes its
 meaning, or refuses a value it accepted:
 
 - a command, subcommand, option or positional of the CLI;
-- an exit code, or a verdict, refusal or reason token;
+- an exit code, or a token § Tokens lists;
 - a `--json` field that § JSON fields lists;
 - a file format a workspace, a project or its own tools read or write:
   `workspace.yaml`, `atc-manifest.yaml`, `atc.lock`, task records, policies,

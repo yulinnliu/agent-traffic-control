@@ -6,6 +6,7 @@ import argparse
 import importlib
 import io
 import json
+import re
 import os
 import subprocess
 import sys
@@ -559,3 +560,10 @@ def test_doctor_error_is_not_ready_and_stops_on_stderr(monkeypatch: pytest.Monke
     assert captured.err == (
         "STOP NOT_READY: each ERROR line names the check and what it found; a NOTE follows from the installed atc\n"
         "hint: fix the ERROR checks, then run atc doctor again\n")
+
+
+@pytest.mark.parametrize("name", list(atc_cli.COMMANDS))
+def test_every_command_has_a_row_in_the_readme(name: str) -> None:
+    readme = Path(__file__).resolve().parents[1] / "README.md"
+    section = readme.read_text(encoding="utf-8").split("\n## Commands\n")[1].split("\n### ")[0]
+    assert re.search(rf"^\| `{name}(?: \w+)?` \|", section, re.M), f"{readme.name} § Commands has no row for {name}"
