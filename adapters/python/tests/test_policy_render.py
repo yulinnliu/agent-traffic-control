@@ -134,10 +134,16 @@ def test_json_lists_the_files_written_or_differing_and_the_problems(tmp_path, ca
 
     def printed(code: int, check: bool = False) -> dict:
         assert policy_render.report(tree, check=check, verbose=False, as_json=True, again="x") == code
-        return json.loads(capsys.readouterr().out)
+        captured = capsys.readouterr()
+        said.append(captured.err)
+        return json.loads(captured.out)
+    said: list[str] = []
     drift = printed(1, check=True)
     json_fields.held("policy render", drift)
-    assert drift["verdict"] == "DRIFT" and drift["files"] and not (tree / "generated").exists()
+    detail = f"{len(drift['files'])} files differ from policies/hard-deny.yaml"
+    assert drift["refusal"] == {"verdict": "STOP", "reason": "DRIFT", "detail": detail, "hint": "run x"}
+    assert said == [f"STOP DRIFT: {detail}\nhint: run x\n"]
+    assert drift["verdict"] == "STOP" and drift["files"] and not (tree / "generated").exists()
     rendered = printed(0)
     json_fields.held("policy render", rendered)
     assert (rendered["verdict"], rendered["files"]) == ("RENDERED", drift["files"])

@@ -67,20 +67,33 @@ def test_lines(task: str, sha: str, records: list[dict]) -> list[str]:
     return lines or [f"Tests: MISSING, no run recorded at {sha}"]
 
 
-def run_check(task: str, sha: str, root: Path) -> tuple[str, str | None, list[str]]:
-    """The verdict line of `atc integrate ID --sha SHA --check`, the hint of one that stops, and its warnings."""
+@dataclass(frozen=True)
+class Checked:
+    """How `atc integrate ID --sha SHA --check` ended: its exit's word (`CHECK`, `STOP` or `ERROR`), its token (`None`
+    for `CHECK`), the line the report shows, its hint and its warnings. An addition runs none."""
+
+    verdict: str | None
+    reason: str | None
+    line: str | None
+    hint: str | None
+    warnings: list[str]
+
+
+def run_check(task: str, sha: str, root: Path) -> Checked:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = git_integrate.main([task, "--sha", sha, "--check"], root=root)
     said = err.getvalue().splitlines()
     warnings = [line for line in said if line.startswith("WARNING ")]
     if code == cli_conventions.OK:
-        return (out.getvalue().strip().splitlines() or ["MISSING, no verdict"])[-1], None, warnings
+        return Checked("CHECK", None, (out.getvalue().strip().splitlines() or ["MISSING, no verdict"])[-1], None, warnings)
     hint = next((line.removeprefix("hint: ") for line in said if line.startswith("hint: ")), None)
-    verdict = next((line for line in said if line.startswith(("STOP ", "ERROR "))), f"ERROR exit {code}")
-    if verdict.startswith("ERROR "):
-        verdict = f"MISSING, {verdict.removeprefix('ERROR ')}"
-    return verdict, hint, warnings
+    line = next((line for line in said if line.startswith(("STOP ", "ERROR "))), None)
+    if line is None:
+        return Checked("ERROR", None, f"MISSING, exit {code}", hint, warnings)
+    verdict, reason = line.split()[:2]
+    return Checked(verdict, reason.rstrip(":"), f"MISSING, {line.removeprefix('ERROR ')}" if verdict == "ERROR" else line,
+                   hint, warnings)
 
 
 def target_path(directory: Path, task: str, sha: str, stated: Stated) -> tuple[Path, bool]:
@@ -110,20 +123,19 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
                       f"commit or remove the changes in {held['worktree']}, then run it again")
     path, addition = target_path(locations.atc_home(environ) / REPORTS, task, sha, stated)
     lines = [f"Revision Delivery: {task}, {record.get('title') or branch}"]
-    check = hint = None
-    warnings: list[str] = []
+    checked = Checked(None, None, None, None, [])
     if addition:
         lines += stated.lines(addition=True)
     else:
         base = task_records.git(repo, "merge-base", task_records.MAIN, sha).stdout.strip()
         commits = task_records.git(repo, "rev-list", "--count", f"{base}..{sha}").stdout.strip()
         files = len(task_records.git(repo, "diff", "--name-only", "-z", base, sha).stdout.split("\0")) - 1
-        check, hint, warnings = run_check(task, sha, root)
+        checked = run_check(task, sha, root)
         options = stated.lines(addition=False)
         authority = [name for name, given in (record.get("authority") or {}).items() if given is True]
         lines += [f"Branch: {branch}", f"Range: {base}..{sha}, {commits} commits, {files} files", options[0],
-                  *test_lines(task, sha, elapsed.records(stages.pool_directory(environ))), f"Check: {check}",
-                  *warnings,
+                  *test_lines(task, sha, elapsed.records(stages.pool_directory(environ))), f"Check: {checked.line}",
+                  *checked.warnings,
                   f"Rulings: {len(record.get('decisions') or [])} decisions in the record", *options[1:-1],
                   f"Authority used: {', '.join(authority) or 'none'}", options[-1]]
     text = "\n".join(lines) + "\n"
@@ -135,9 +147,11 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     if as_json:
-        print(json.dumps({"verdict": "WROTE", "path": str(path), "check_line": check, "hint": hint,
-                          "warnings": [line.removeprefix("WARNING ") for line in warnings]}, indent=2))
+        print(json.dumps({"verdict": "WROTE", "path": str(path), "check_verdict": checked.verdict,
+                          "check_reason": checked.reason, "check_line": checked.line, "hint": checked.hint,
+                          "warnings": [line.removeprefix("WARNING ") for line in checked.warnings]}, indent=2))
     else:
         print(f"WROTE {path}")
-        print("\n".join(line for line in (check, f"hint: {hint}" if hint else None, *warnings) if line))
+        print("\n".join(line for line in (checked.line, f"hint: {checked.hint}" if checked.hint else None,
+                                          *checked.warnings) if line))
     return cli_conventions.OK

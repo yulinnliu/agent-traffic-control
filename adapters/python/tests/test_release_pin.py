@@ -510,7 +510,7 @@ def test_g67_g73_the_error_root_line_exits_1_and_its_note_is_counted(monkeypatch
     assert out.splitlines()[0].endswith(f"{int(code)} note(s)")
     assert doctor.main(["--json"]) == code
     result = json.loads(capsys.readouterr().out)
-    assert (result["errors"], result["notes"]) == (code, code)
+    assert (result["error_count"], result["note_count"]) == (code, code)
     assert result["hint"] == ("fix the ERROR checks, then run atc doctor again" if code else None)
     assert [c["name"] for c in result["checks"]][:2] == ["workspace root", "installed atc"]
     assert [c.get("follows") for c in result["checks"]] == [None, None, "installed atc" if code else None]

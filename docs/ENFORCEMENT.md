@@ -23,8 +23,8 @@ worktree, and updates the copies the project keeps when they exist: the
 `permissions.deny` list of `.claude/settings.json`, its other keys and their
 order kept, and `scripts/git-hooks/pre-commit`. A copy that does not exist is
 not created. The writer runs it in the task and commits the result with the
-policy change; `--check` writes nothing and exits 1 with `DRIFT <n> files`
-and one line per file. It prints `RENDERED <n> files` or
+policy change; `--check` writes nothing and exits 1 with `STOP DRIFT` and
+the files, one line each. It prints `RENDERED <n> files` or
 `CURRENT enforcement files`, and stops with `POLICY_INVALID` (one line per
 problem), `NO_POLICY`, `SETTINGS_INVALID` (a copy that is not a JSON object;
 nothing is written), `NO_WORKTREE`, or `ROOT_POLICY` for a task of the

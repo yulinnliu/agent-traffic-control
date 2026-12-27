@@ -1088,7 +1088,8 @@ def test_g50_reset_writes_only_on_yes(workspace, home, capsys):
     assert "STOP DECLINED" in capsys.readouterr().err
     assert guard.main(["--reset", "--json"], root=workspace.parent, home=home) == 1
     planned = json.loads(capsys.readouterr().out)
-    assert (planned["verdict"], planned["hint"]) == ("PLANNED", "pass --yes to write it")
+    assert (planned["verdict"], planned["hint"]) == ("STOP", "pass --yes to write it")
+    assert (planned["refusal"]["reason"], planned["refusal"]["hint"]) == ("DECLINED", planned["hint"])
     assert any("gh-secret" in rule for rule in planned["drops_rules"])
     json_fields.held("guard --reset", planned)
     assert paths(workspace, home)["baseline"].read_bytes() == before

@@ -117,12 +117,11 @@ def report(tree: Path, check: bool, verbose: bool, as_json: bool, again: str) ->
         print("\n".join(f"  {problem}" for problem in exc.problems), file=sys.stderr)
         return cli_conventions.refuse(refusal, as_json, problems=exc.problems)
     if check and changed:
-        if as_json:
-            print(json.dumps({"verdict": "DRIFT", "files": changed}, indent=2))
-        else:
+        if not as_json:
             print(f"DRIFT {len(changed)} files")
-            print("\n".join(f"  {rel} differs from {POLICY}" for rel in changed))
-        return cli_conventions.STOP
+            print("\n".join(f"  {rel} differs from {POLICY}" for rel in changed), flush=True)
+        return cli_conventions.refuse(Refusal("DRIFT", f"{len(changed)} files differ from {POLICY}", f"run {again}"),
+                                      as_json, files=changed)
     if not changed:
         verdict, line = "CURRENT", "CURRENT enforcement files"
     else:

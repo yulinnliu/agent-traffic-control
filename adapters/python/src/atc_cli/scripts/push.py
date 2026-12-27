@@ -232,6 +232,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
                 print(f"  {line}")
     if code != cli_conventions.OK and any(row["verdict"] == "PUSHED" for row in rows):
         code = cli_conventions.PARTIAL
+    if code != cli_conventions.OK:
+        stopped = ", ".join(row["project"] for row in rows if row["verdict"] == "REFUSED")
+        return cli_conventions.refuse(
+            cli_conventions.Refusal("CHECKOUTS_STOPPED", f"{stopped} stopped", "the lines of each one name the fix", code),
+            args.json, repositories=rows)
     if args.json:
         print(json.dumps(cli_conventions.envelope("push", code, {"repositories": rows}, "repositories"), indent=2))
     return code

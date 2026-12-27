@@ -221,8 +221,9 @@ Next action: <--next>
   under the same first line, and no check runs.
 - Success prints `WROTE <path>`, then the check's verdict line, when it stops
   its `hint:`, and its `WARNING` lines; exit 0 whatever that verdict is.
-  `--json` has `path`, `check_line`, `hint` and `warnings`. The command writes no
-  verdict of its own and sends nothing.
+  `--json` has `path`, `check_verdict` (`CHECK`, `STOP` or `ERROR`),
+  `check_reason` (its token, `null` for `CHECK`), `check_line`, `hint` and
+  `warnings`. The command writes no verdict of its own and sends nothing.
 
 It stops (exit 1) before anything is written:
 

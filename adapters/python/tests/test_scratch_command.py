@@ -139,3 +139,14 @@ def test_a_wrong_form_is_a_usage_error(root: Path, atc_tmp: Path, argv: list[str
     with pytest.raises(SystemExit) as stopped:
         run(root, atc_tmp, *argv)
     assert stopped.value.code == 2
+
+
+def test_a_listed_column_without_a_value_is_null(root: Path, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    registered(atc_tmp, "ATC-0001-aaaaaaa", "")
+    registered(atc_tmp, "ATC-0001-bbbbbbb", TASK)
+    assert run(root, atc_tmp, "list", "--json") == 0
+    rows = json.loads(capsys.readouterr().out)["scratches"]
+    assert [row["task_id"] for row in rows] == [None, TASK]
+    assert not [name for row in rows for name, value in row.items() if value == ""]
+    assert run(root, atc_tmp, "list") == 0
+    assert "None" not in capsys.readouterr().out

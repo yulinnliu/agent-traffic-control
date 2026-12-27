@@ -413,22 +413,24 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
     hint = (None if not refused else
             f"end or archive the session or process that holds the worktree open{others}, then run {again} again" if held
             else f"each REFUSED item names why; fix it and run {again} again")
+    word = "to delete" if check else "deleted"
+    refusal = cli_conventions.Refusal("ITEM_REFUSED", f"{refused} refused, {deleted} {word}", hint, code) if refused else None
     if as_json:
         stored, cost_lines = cost() if cost is not None and code == cli_conventions.OK else (None, [])
-        print(json.dumps({"verdict": verdict, "hint": hint, "task_id": task, "check": check, "items": items,
-                          "counts": {k.lower(): v for k, v in counts.items()}, "left": left, "cost": stored,
-                          "cost_lines": cost_lines}, indent=2))
+        result = {"task_id": task, "check": check, "items": items, "counts": {k.lower(): v for k, v in counts.items()},
+                  "left": left, "cost": stored, "cost_lines": cost_lines}
+        if refusal is not None:
+            return cli_conventions.refuse(refusal, True, **result)
+        print(json.dumps({"verdict": verdict, "hint": None, **result}, indent=2))
         return code
     shown = [line for line in lines if verbose or line.startswith(("REFUSED ", f"{CONSENT} "))]
-    word = "to delete" if check else "deleted"
     summary = f"{verdict} {task}: {deleted} {word}"
     if counts[CONSENT]:
         summary += f", {counts[CONSENT]} need the Owner's consent"
     if left is not None:
         summary += "; " + left_text(left, root)
-    if refused:
-        print(f"STOP ITEM_REFUSED: {refused} refused, {deleted} {word}", file=sys.stderr)
-        print(f"hint: {hint}", file=sys.stderr)
+    if refusal is not None:
+        cli_conventions.refuse(refusal)
     print(summary)
     for line in shown:
         print("  " + _relative_line(line, root))

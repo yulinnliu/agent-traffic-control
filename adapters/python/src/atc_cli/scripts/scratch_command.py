@@ -87,6 +87,17 @@ def clean(task_id: str, environ: dict[str, str], as_json: bool = False) -> int:
     return cli_conventions.OK
 
 
+def list_json(environ: dict[str, str], task: str | None) -> int:
+    """`scratch list --json`: the registry's rows, a column without a value as `null` (CLI.md § JSON fields)."""
+    printed: list[str] = []
+    code = scratch.list_scratches(say=printed.append, environ=environ, as_json=True, task=task)
+    result = json.loads(printed[0])
+    result["scratches"] = [{name: None if value == "" else value for name, value in row.items()}
+                           for row in result["scratches"]]
+    print(json.dumps(result, indent=2))
+    return code
+
+
 def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     environ = dict(os.environ) if environ is None else environ
@@ -96,7 +107,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     try:
         hw.workspace(root)
         if args.command == "list":
-            return scratch.list_scratches(environ=environ, as_json=args.json, task=args.task)
+            return (list_json(environ, args.task) if args.json
+                    else scratch.list_scratches(environ=environ, task=args.task))
         return clean(args.task, environ, args.json)
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)

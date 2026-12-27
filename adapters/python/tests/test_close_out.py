@@ -53,6 +53,13 @@ def outcomes(payload: dict) -> dict[str, tuple[str, str | None]]:
     return {item["path"]: (item["verdict"], item["detail"]) for item in payload["items"]}
 
 
+def refused_item(payload: dict) -> str:
+    """The verdict of a close that left a REFUSED item, which its `refusal` names (CLI.md § Output)."""
+    assert payload["refusal"]["reason"] == "ITEM_REFUSED" and payload["refusal"]["verdict"] == payload["verdict"]
+    assert payload["hint"] == payload["refusal"]["hint"] and payload["task_id"] and payload["items"]
+    return payload["verdict"]
+
+
 def test_an_integrated_task_loses_its_worktree_scratches_and_reports(done, atc_tmp: Path,
                                                                      capsys: pytest.CaptureFixture[str]) -> None:
     ws, topic, environ = done
@@ -131,7 +138,7 @@ def test_check_exits_1_when_an_item_would_be_refused(done, capsys: pytest.Captur
     ws, topic, environ = done
     commit(topic, {"later.txt": "x\n"})
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
-    assert code == 1 and (payload["verdict"], payload["check"]) == ("REFUSED", True)
+    assert code == 1 and (refused_item(payload), payload["check"]) == ("STOP", True)
     outcome, why = outcomes(payload)[str(topic)]
     assert outcome == "REFUSED" and why.startswith("NOT_MERGED: ")
     assert payload["counts"]["refused"] == 1 and topic.is_dir()
@@ -158,7 +165,7 @@ def test_a_run_on_a_held_worktree_leaves_it_and_says_so(done, atc_tmp: Path, mon
     ws, topic, environ = done
     monkeypatch.setattr(hw, "first_held_in_tree", lambda top: top)
     code, payload, err = close(ws, environ, capsys, ws.root)
-    assert code == 3 and payload["verdict"] == "REFUSED", (payload, err)
+    assert code == 3 and refused_item(payload) == "PARTIAL", (payload, err)
     found = outcomes(payload)
     assert found[str(topic)] == ("REFUSED", HELD)
     assert sorted(path for path, (outcome, _) in found.items() if outcome == "DELETED") == sorted(
@@ -325,7 +332,7 @@ def test_a_worktree_cleanup_refuses_is_reported(done, capsys: pytest.CaptureFixt
     commit(topic, {"later.txt": "x\n"})
     code, payload, err = close(ws, environ, capsys, ws.root)
     assert outcomes(payload)[str(topic)][0] == "REFUSED" and topic.is_dir()
-    assert payload["verdict"] == "REFUSED"
+    assert refused_item(payload) in ("STOP", "PARTIAL")
     assert code == (3 if payload["counts"]["deleted"] else 1)
 
 
@@ -425,7 +432,7 @@ def test_a_squash_close_whose_branch_or_archive_tag_moves_after_the_check_refuse
     monkeypatch.setattr(hw, "git", racing)
     code, payload, err = close(ws, environ, capsys, ws.root)
     found = outcomes(payload)
-    assert code == 3 and payload["verdict"] == "REFUSED", (payload, err)
+    assert code == 3 and refused_item(payload) == "PARTIAL", (payload, err)
     assert found[str(topic)][0] == "DELETED" and not topic.exists()
     assert found[f"refs/heads/{SQUASH_BRANCH}"][0] == "REFUSED"
     assert run_git(ws.repo, "rev-parse", f"refs/heads/{SQUASH_BRANCH}") == (tip if race == "tag" else main)
@@ -667,7 +674,7 @@ def test_check_refuses_a_scratch_with_a_link_out_of_it_as_the_run_does_and_touch
     _make_link("junction" if os.name == "nt" else "symlink", out, neighbour)
     code, payload, err = close(ws, environ, capsys, ws.root, "--check")
     found = outcomes(payload)
-    assert code == 1 and payload["verdict"] == "REFUSED", (payload, err)
+    assert code == 1 and refused_item(payload) == "STOP", (payload, err)
     assert found[str(mine)] == ("REFUSED", "1 unexpected links") and found[str(out)][0] == "ANOMALY"
     assert (out / "keep.txt").is_file() and (data / "keep.txt").is_file()
     assert (mine / "tree" / "alias").exists() and (neighbour / "keep.txt").is_file()

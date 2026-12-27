@@ -219,13 +219,15 @@ def test_a_refusal_beside_a_push_exits_3_in_both_orders(ws: Path, pushed: str,
     with_project(ws, recorded=pushed == "p")
     assert push.main(["root", "p", "--json"], root=ws) == 3
     result = json.loads(capsys.readouterr().out)
-    assert (result["verdict"], result["exit_code"]) == ("PARTIAL", 3)
+    assert result["verdict"] == "PARTIAL"
     json_fields.held("push", result)
     json_fields.held("push, a refused repository", result)
     rows = {row["project"]: row for row in result["repositories"]}
     refused = rows["p" if pushed == "root" else "root"]
     assert rows[pushed]["verdict"] == "PUSHED"
     assert (refused["verdict"], refused["reason"]) == ("REFUSED", "UNRECORDED_COMMITS") and refused["hint"]
+    assert result["refusal"] == {"verdict": "PARTIAL", "reason": "CHECKOUTS_STOPPED",
+                                 "detail": f"{refused['project']} stopped", "hint": "the lines of each one name the fix"}
 
 
 @pytest.mark.parametrize("failing", ["assess", "gate"])

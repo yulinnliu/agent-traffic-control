@@ -21,7 +21,7 @@ import task_records
 import verifier_turn
 from git_preflight import GitError, git, git_ok, rev
 from integration_evidence import (
-    EVIDENCE_SCHEMA, PASS, REPORT_SCHEMA_UNSUPPORTED, REUSED, SCHEMA_WARNING, candidate_record_path, host_platform,
+    EVIDENCE_SCHEMA, FAIL, PASS, REPORT_SCHEMA_UNSUPPORTED, REUSED, SCHEMA_WARNING, candidate_record_path, host_platform,
     read_report, store,
 )
 from integration_stop import Refused, stop
@@ -38,8 +38,6 @@ RECORDS_ONLY = "RECORDS_ONLY"
 VERIFIER_FAILURES = ("VERIFICATION_FAILED", "VERIFICATION_TIMEOUT", "CANDIDATE_CHANGED")
 ECHO_PREFIX = "  verify: "
 CLOCK_COMMAND = "verify"  # the verifier's `command` in timings.jsonl (docs/TESTKIT.md § Stage times)
-# The verifier log's path rides in the result for the human line only; `--json` keeps its keys.
-LOG_KEY = "_verifier_log"
 
 
 def topic_name(branch: str) -> str:
@@ -106,10 +104,11 @@ def record_candidate(t: Target, verdict: str, expected_main: str, built: Built, 
 
 def _verify_candidate(
     argv: list[str], candidate_dir: Path, candidate_sha: str, expected_main: str, reviewed: str,
-    timeout: float, captures: Path, report_path: Path, testkit_inputs: dict[str, str] | None = None,
+    timeout: float, captures: Path, report_path: Path, built: Built, testkit_inputs: dict[str, str] | None = None,
     echo: Callable[[str], None] | None = None,
-) -> tuple[str | None, Path | None]:
-    """Run the verifier in the candidate; return the isolation warning, if any, and the log written. Its stdout goes
+) -> str | None:
+    """Run the verifier in the candidate; return the isolation warning, if any. ``built`` gets the log's path as soon
+    as the log is whole, so that a refusal after it names the log. The verifier's stdout goes
     to the log as it runs, each line also to ``echo``. ``testkit_inputs`` are the only task, project and version
     the verifier's stage-time records name (docs/TESTKIT.md § Stage times)."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
@@ -144,6 +143,7 @@ def _verify_candidate(
     if queued:
         stdout += f"\nqueued for host test workers: {queued:.0f}s (not counted toward the {timeout:g}s budget)\n"
     log = write_verifier_log(verifier_log(candidate_dir), argv, candidate_dir, returncode, stdout, stderr)
+    built.log = None if log is None else str(log)
     if returncode is None:
         raise stop(
             "VERIFICATION_TIMEOUT", f"candidate verification timed out after {timeout:g}s for {candidate_sha}; "
@@ -168,7 +168,7 @@ def _verify_candidate(
         raise stop("CANDIDATE_CHANGED", "verification command changed candidate HEAD; candidate SHA is no longer bound", after_candidate=True)
     if git(candidate_dir, "status", "--porcelain").stdout.strip():
         raise stop("CANDIDATE_CHANGED", "verification command dirtied candidate checkout; refusing integration", after_candidate=True)
-    return warning, log
+    return warning
 
 
 def _check_records(candidate_dir: Path, candidate_sha: str) -> None:
@@ -211,7 +211,19 @@ class Built:
         if self.warning:
             result["verification_warning"] = self.warning
         if self.log:
-            result[LOG_KEY] = self.log
+            result["log"] = self.log
+
+
+@contextmanager
+def _verdict_of(built: Built):
+    """A verifier or record check that fails, times out or changes the candidate is a `FAIL`; a wait that ends or a
+    verifier that never started judged nothing and stays `NOT_RUN` (shared/conformance/CLI.md § JSON fields)."""
+    try:
+        yield
+    except Refused as refusal:
+        if refusal.token in VERIFIER_FAILURES:
+            built.verification = FAIL
+        raise
 
 
 @contextmanager
@@ -291,7 +303,8 @@ def build_and_verify(
             yield built
             return
         if records_only:
-            with cli_conventions.timed_step(steps, "verify", f"{candidate_sha} {RECORD_CHECK}") as outcome:
+            with _verdict_of(built), \
+                    cli_conventions.timed_step(steps, "verify", f"{candidate_sha} {RECORD_CHECK}") as outcome:
                 _check_records(candidate_dir, candidate_sha)
                 outcome.value = f"{RECORDS_ONLY} PASS"
             built.evidence_reason = RECORDS_ONLY
@@ -299,14 +312,12 @@ def build_and_verify(
             evidence = f" RUN (evidence: {reuse_reason})" if reuse_reason else ""
             start = (f"{candidate_sha}{evidence} timeout {timeout:g}s ({timeout_source}) "
                      f"log {verifier_log(candidate_dir)}")
-            with cli_conventions.timed_step(steps, "verify", start) as outcome:
-                warning, log = _verify_candidate(
+            with _verdict_of(built), cli_conventions.timed_step(steps, "verify", start) as outcome:
+                built.warning = _verify_candidate(
                     argv, candidate_dir, candidate_sha, main_before, reviewed, timeout, places.systmp, report_path,
-                    testkit_inputs, None if steps is None else _echo,
+                    built, testkit_inputs, None if steps is None else _echo,
                 )
                 outcome.value = PASS
-            built.warning = warning
-            built.log = None if log is None else str(log)
             built.report, built.evidence_reason = read_report(report_path)
             if built.evidence_reason == REPORT_SCHEMA_UNSUPPORTED:
                 built.warning = "; ".join(filter(None, (built.warning, SCHEMA_WARNING)))

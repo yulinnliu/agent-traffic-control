@@ -61,9 +61,11 @@ def test_a_verifier_that_waited_past_its_limit_is_not_a_failed_candidate(tmp_pat
                               "assert os.environ['ATC_WORKER_WAIT_FILE']\n"
                               "sys.stderr.write('WORKER_WAIT_TIMEOUT\\nwaited 61s for 2 host workers (parallel)\\n"
                               "behind: atc test run x pid 1 4 tokens for 3m\\nhint: atc doctor\\n')\nsys.exit(1)\n")
-    with pytest.raises(gi.Refused) as refused:
+    built = integration_candidate.Built()
+    with pytest.raises(gi.Refused) as refused, integration_candidate._verdict_of(built):
         integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path,
-                                                tmp_path / "report.json")
+                                                tmp_path / "report.json", built)
+    assert built.verification == "NOT_RUN" and Path(built.log).is_file()
     assert refused.value.token == workers.WAIT_TIMEOUT
     assert refused.value.token not in gi.VERIFIER_FAILURES
     assert "behind: atc test run x pid 1" in refused.value.detail
@@ -85,7 +87,7 @@ def test_the_verifier_learns_its_inputs_only_from_its_caller(tmp_path: Path, mon
     inputs = gi.cli_conventions.testkit_inputs("demo" if tasks else "", tasks)
     with pytest.raises(gi.Refused) as refused:
         integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 60, tmp_path,
-                                                tmp_path / "report.json", inputs)
+                                                tmp_path / "report.json", integration_candidate.Built(), inputs)
     project = "demo" if tasks else "<none>"
     assert refused.value.token == "VERIFICATION_FAILED"
     assert refused.value.detail.endswith(f"INPUTS {project} {inputs['ATC_VERSION']} {seen}")
@@ -113,10 +115,11 @@ def test_the_verifiers_lines_reach_the_echo_as_they_land_and_its_log_ends_with_i
         seen.append((line, log.read_text(encoding="utf-8").startswith("time: ")))
         flag.write_text("x")
 
-    warning, written = integration_candidate._verify_candidate(argv, candidate, sha, "b" * 40, "c" * 40, 60, tmp_path,
-                                                               tmp_path / "report.json", None, echo)
+    built = integration_candidate.Built()
+    integration_candidate._verify_candidate(argv, candidate, sha, "b" * 40, "c" * 40, 60, tmp_path,
+                                            tmp_path / "report.json", built, None, echo)
     assert seen == [("ELAPSED checks 1.0s workers 1 PASS", True), ("partial", True)]
-    text = written.read_text(encoding="utf-8")
+    text = Path(built.log).read_text(encoding="utf-8")
     assert "--- stdout ---\nELAPSED checks 1.0s workers 1 PASS\npartial\n--- stderr ---\n" in text
     assert text.endswith("\nexit: 0\n") and text.count("exit: ") == 1
 

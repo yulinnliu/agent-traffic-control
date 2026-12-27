@@ -230,8 +230,7 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
     plan = {"inputs": result.get("inputs"), "against": against, "drops_rules": dropped, "drops_write_roots": dropped_roots,
             "adds_write_roots": added_roots}
     if as_json and not yes:
-        print(json.dumps({"verdict": "PLANNED", "hint": YES_HINT, **plan}, indent=2))
-        return _refuse("DECLINED", "nothing was written", YES_HINT, False)
+        return cli_conventions.refuse(cli_conventions.Refusal("DECLINED", "nothing was written", YES_HINT), True, **plan)
     if not as_json:
         print("RESET plan for the PreToolUse table", *result["lines"], f"  {against}",
               *(f"  drop rule {rule}" for rule in dropped), *(f"  drop write root {r}" for r in dropped_roots),

@@ -561,9 +561,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-NOT_READY_HINT = "fix the ERROR checks, then run atc doctor again"
-
-
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     args = build_parser().parse_args(argv)
     readings: dict = {}
@@ -571,18 +568,22 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     errors = sum(check.status == "ERROR" for check in checks)
     notes = sum(check.status == "NOTE" for check in checks)
     not_initialized = sum(check.status == "NOT_INITIALIZED" for check in checks)
-    verdict, code = ("NOT_READY", cli_conventions.STOP) if errors else ("READY", cli_conventions.OK)
-    if args.json:
-        print(json.dumps({"verdict": verdict, "hint": NOT_READY_HINT if errors else None, "errors": errors, "notes": notes,
-                          "not_initialized": not_initialized,
-                          "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
-                                      **({"follows": "installed atc"} if c.status == "NOTE" else {})}
-                                     for c in checks],
-                          "worker_pool": readings["worker_pool"], "verifier_turn": readings["verifier_turn"],
-                          "memory": readings["memory"], "leftovers": readings["leftovers"]}, indent=2))
-        return code
     warnings = sum(check.status == "WARN" for check in checks)
-    print(f"{verdict} doctor: {errors} error(s), {warnings} warning(s), "
+    refusal = cli_conventions.Refusal(
+        "NOT_READY", "each ERROR line names the check and what it found; a NOTE follows from the installed atc",
+        "fix the ERROR checks, then run atc doctor again") if errors else None
+    if args.json:
+        result = {"error_count": errors, "warning_count": warnings, "note_count": notes,
+                  "not_initialized_count": not_initialized,
+                  "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
+                              **({"follows": "installed atc"} if c.status == "NOTE" else {})} for c in checks],
+                  "worker_pool": readings["worker_pool"], "verifier_turn": readings["verifier_turn"],
+                  "memory": readings["memory"], "leftovers": readings["leftovers"]}
+        if refusal is not None:
+            return cli_conventions.refuse(refusal, True, **result)
+        print(json.dumps({"verdict": "READY", "hint": None, **result}, indent=2))
+        return cli_conventions.OK
+    print(f"{'NOT_READY' if errors else 'READY'} doctor: {errors} error(s), {warnings} warning(s), "
           f"{not_initialized} not initialized, {notes} note(s)")
     for check in checks:
         if args.verbose or check.status != "READY":
@@ -592,16 +593,14 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print("  test workers:")
         try:
             pool = pool_status.lines(pool_status.collect(dict(os.environ)))
-        except locations.Refusal as refusal:  # the `worker pool` check above is its ERROR
-            pool = [f"not read: {refusal.token} {refusal.detail}"]
+        except locations.Refusal as unread:  # the `worker pool` check above is its ERROR
+            pool = [f"not read: {unread.token} {unread.detail}"]
         for line in pool:
             print(f"    {line}")
-    if errors:
+    if refusal is not None:
         sys.stdout.flush()
-        print("STOP NOT_READY: each ERROR line names the check and what it found; a NOTE follows from the installed "
-              "atc", file=sys.stderr)
-        print(f"hint: {NOT_READY_HINT}", file=sys.stderr)
-    return code
+        return cli_conventions.refuse(refusal)
+    return cli_conventions.OK
 
 
 if __name__ == "__main__":

@@ -177,13 +177,14 @@ refusal can come before a command knows its fields and then lacks them.
 | `task update` | `task_id`, `changed` |
 | `task list` | `tasks[].project`, `tasks[].task_id`, `tasks[].status`, `tasks[].branch`, `tasks[].title`, `tasks[].tests`, `tasks[].conflict`, `overlaps[].project`, `overlaps[].task_ids`, `overlaps[].files` |
 | `task resume` | `task_id`, `worktree`, `behind_main` |
-| `task report` | `path`, `warnings` |
+| `task report` | `path`, `check_verdict`, `check_reason`, `warnings` |
 | `task close` | `task_id`, `check`, `items[].verdict`, `items[].path`, `items[].detail`, `left` |
 | `task close`, without `--check` | `left.worktree`, `left.branch`, `left.scratches`, `left.runs`, `left.reports`, `left.unregistered` |
 | `task cost` | `tasks[].task_id`, `tasks[].total`, `tasks[].signals` |
 | `policy render` | `files` |
 | `policy render`, refused with `POLICY_INVALID` | `problems` |
 | `integrate`, integrated or `RECOVERED` | `project`, `check`, `task_id`, `task_ids`, `reviewed_sha`, `main_before`, `main_after`, `candidate_sha`, `verification`, `warnings` |
+| `integrate`, refused after its verifier ran | `verification`, `log` |
 | `integrate --check`, it would proceed | `project`, `check`, `task_id`, `task_ids`, `reviewed_sha`, `preflight.verdict`, `preflight.reason`, `preflight.detail`, `verification_reuse`, `warnings` |
 | `integrate` or `test --candidate`, the review carried over | `carried_over.carried_over_from`, `carried_over.main_between` |
 | `test --candidate`, a candidate was verified | `project`, `task_id`, `task_ids`, `reviewed_sha`, `preflight.verdict`, `preflight.reason`, `preflight.detail`, `candidate_sha`, `verification`, `log`, `warnings` |
@@ -199,13 +200,18 @@ refusal can come before a command knows its fields and then lacks them.
 | `sync`, a committed checkout | `checkouts[].commit` |
 | `sync`, a stopped checkout | `checkouts[].stops[].reason`, `checkouts[].stops[].detail`, `checkouts[].stops[].hint` |
 | `sync`, an absent checkout | `checkouts[].status` |
-| `doctor` | `errors`, `notes`, `not_initialized`, `checks[].name`, `checks[].status`, `checks[].detail` |
+| `doctor` | `error_count`, `warning_count`, `note_count`, `not_initialized_count`, `checks[].name`, `checks[].status`, `checks[].detail` |
 | `guard` | `entries`, `baseline.status`, `table.composes` |
 | `guard --install` | `baseline_path`, `settings` |
 | `guard --reset` | `drops_rules`, `drops_write_roots`, `adds_write_roots` |
 | `checkout` | `project`, `commit`, `tree`, `task_id` |
 | `scratch list` | `scratches[].project`, `scratches[].path`, `scratches[].tree`, `scratches[].created_utc`, `scratches[].task_id`, `scratches[].commit`, `scratches[].size` |
 | `scratch clean` | `task_id`, `items[].verdict`, `items[].path`, `items[].detail` |
+
+`verification` is `PASS`, `FAIL` (the verifier or the record check failed,
+timed out or changed the candidate) or `NOT_RUN`. `check_verdict` is how the
+check of `task report` ended, `CHECK`, `STOP` or `ERROR`, and `check_reason`
+its token, `null` for `CHECK`; both are `null` where no check ran.
 
 Every other field is a diagnostic: a person or this repository's own tools
 read it, and any version may change it. Among them:

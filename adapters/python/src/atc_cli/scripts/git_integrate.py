@@ -21,12 +21,12 @@ import cli_conventions
 import managed_worktree as hw
 import task_records
 from git_preflight import GitError, git, git_ok, is_ancestor, merge_preflight, rev
-from integration_candidate import Built, LOG_KEY, RECORDS_ONLY, VERIFIER_FAILURES, build_and_verify, record_candidate
+from integration_candidate import Built, RECORDS_ONLY, VERIFIER_FAILURES, build_and_verify, record_candidate
 from integration_evidence import (
     EVIDENCE_SCHEMA, FAIL, PASS, candidate_tree, host_platform, reuse_check, reuse_note, write_evidence,
 )
 from integration_slot import IntegrationSlot
-from integration_stop import ERROR, Refused, STOP_AFTER_CANDIDATE, STOP_BEFORE_CANDIDATE, stop
+from integration_stop import Refused, STOP_AFTER_CANDIDATE, STOP_BEFORE_CANDIDATE, stop
 from integration_target import (
     Binding, SHA_FORM, Target, branch_tip, render_binding, resolve, resolve_repo, target_args,
 )
@@ -550,22 +550,10 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _report_refusal(report: gp.Report) -> dict:
-    return {"verdict": report.verdict, "reason": report.reason, "detail": report.detail, "hint": report.next}
-
-
-def _print_stop_report(report: gp.Report, payload: dict, as_json: bool) -> None:
-    print(f"{report.verdict} {report.reason}: {report.detail}", file=sys.stderr)
-    if report.next:
-        print(f"hint: {report.next}", file=sys.stderr)
-    if as_json:
-        print(json.dumps({**payload, "preflight": report.as_dict(), "refusal": _report_refusal(report)}, indent=2))
-
-
-def _print_refusal(refusal: cli_conventions.Refusal, payload: dict, as_json: bool) -> None:
-    print("\n".join(refusal.lines()), file=sys.stderr)
-    if as_json:
-        print(json.dumps({**payload, "refusal": refusal.as_dict()}, indent=2))
+def _refuse_report(report: gp.Report, payload: dict, as_json: bool) -> int:
+    """Refuse with the stop ``report`` of a preflight, which `--json` also gives whole under `preflight`."""
+    return cli_conventions.refuse(stop(report.reason, report.detail, hint=report.next), as_json,
+                                  **{**payload, "preflight": report.as_dict()})
 
 
 DIFF_PROBLEM = re.compile(r"[^+\s].*:\d+: ")
@@ -595,21 +583,18 @@ def check(t: Target, as_json: bool) -> int:
     payload = {"command": "integrate", "check": True, **t.request(), "resolved": t.resolved()}
     report = merge_preflight(t.repo, t.branch, t.reviewed, t.main)
     if report.verdict == "STOP":
-        _print_stop_report(report, payload, as_json)
-        return STOP_BEFORE_CANDIDATE
+        return _refuse_report(report, payload, as_json)
     carried = None
     if t.carried_from:
         try:
             carried = carry_over(t.repo, t.main, t.carried_from, t.reviewed, report.evidence["main_tip"])
         except Refused as refusal:
-            _print_refusal(refusal, {**payload, "preflight": report.as_dict()}, as_json)
-            return refusal.code
+            return cli_conventions.refuse(refusal, as_json, **payload, preflight=report.as_dict())
     if t.binding.records_only and (refusal := check_records_tree(t, report.verdict, report.evidence["main_tip"])):
-        _print_refusal(refusal, {**payload, "preflight": report.as_dict()}, as_json)
-        return refusal.code
+        return cli_conventions.refuse(refusal, as_json, **payload, preflight=report.as_dict())
     reuse = check_reuse(t, report.verdict, report.evidence["main_tip"])
     if as_json:
-        print(json.dumps({**payload, "preflight": report.as_dict(), **({"carried_over": carried} if carried else {}),
+        print(json.dumps({**payload, "verdict": "CHECK", "preflight": report.as_dict(), **({"carried_over": carried} if carried else {}),
                           "verification_reuse": reuse, "hint": None}, indent=2))
     else:
         print(render_check(report.verdict, report.reason, t, report.evidence["topic_tip"], carried, reuse))
@@ -685,9 +670,10 @@ def _print_recovered(code: int, result: dict, binding: Binding, payload: dict, p
     if not args.json:
         _print_backfill(result)
     if refusal is not None:
-        _print_refusal(refusal, result, args.json)
+        cli_conventions.refuse(refusal, args.json, **result)
     elif args.json:
-        print(json.dumps({**result, "hint": None if args.check else f"atc task close {args.task}"}, indent=2))
+        print(json.dumps({**result, **({"verdict": "CHECK", "hint": None} if args.check else
+                                       {"hint": f"atc task close {args.task}"})}, indent=2))
     elif args.check:
         print(f"CHECK {result['verdict']} {result['reason']}: {project} tip={gp.short(result['candidate_sha'])} "
               f"{render_binding(binding)}")
@@ -720,12 +706,10 @@ def _main(args: argparse.Namespace, root: Path) -> int:
     except locations.Refusal as refusal:
         return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json, **payload)
     except cli_conventions.Refusal as refusal:
-        _print_refusal(refusal, payload, args.json)
-        return refusal.code
+        return cli_conventions.refuse(refusal, args.json, **payload)
     except (GitError, RuntimeError) as exc:
-        _print_refusal(Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), payload, args.json)
-        return ERROR
-    log = result.pop(LOG_KEY, None)
+        return cli_conventions.refuse(Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)),
+                                      args.json, **payload)
     result["project"] = target.project
     result["warnings"] = target.warnings
     report = result.pop("report", None)
@@ -736,13 +720,13 @@ def _main(args: argparse.Namespace, root: Path) -> int:
                 print(f"WARNING {result[key]}", file=sys.stderr)
         _print_backfill(result)
     if report is not None:
-        _print_stop_report(report, result, args.json)
+        _refuse_report(report, result, args.json)
     elif refusal is not None:
-        _print_refusal(refusal, result, args.json)
+        cli_conventions.refuse(refusal, args.json, **result)
     elif args.json:
         print(json.dumps({**result, "hint": f"atc task close {args.task}"}, indent=2))
     else:
-        print(render_result(result, target.binding, target.project, log))
+        print(render_result(result, target.binding, target.project, result.get("log")))
     return code
 
 
@@ -756,21 +740,18 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
     report = merge_preflight(t.repo, t.branch, t.reviewed, t.main)
     cli_conventions.step_done(steps, "preflight", f"STOP {report.reason}" if report.verdict == "STOP" else report.verdict)
     if report.verdict == "STOP":
-        _print_stop_report(report, payload, as_json)
-        return STOP_BEFORE_CANDIDATE
+        return _refuse_report(report, payload, as_json)
     payload["preflight"] = report.as_dict()
     main_before = report.evidence["main_tip"]
     if main_before != t.main_tip:
-        _print_refusal(stop(
+        return cli_conventions.refuse(stop(
             "REF_DRIFT", f"{t.main} moved from {t.main_tip}, whose verification section was read, to {main_before}",
-        ), payload, as_json)
-        return STOP_BEFORE_CANDIDATE
+        ), as_json, **payload)
     if t.carried_from:
         try:
             payload["carried_over"] = carry_over(t.repo, t.main, t.carried_from, t.reviewed, main_before)
         except Refused as refusal:
-            _print_refusal(refusal, payload, as_json)
-            return refusal.code
+            return cli_conventions.refuse(refusal, as_json, **payload)
     result: dict = {}
     built = Built()
     try:
@@ -784,13 +765,11 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
         built.fill(result)
         if built.candidate_sha and refusal.token in VERIFIER_FAILURES and not t.binding.records_only:
             result["candidate_record"] = record_candidate(t, report.verdict, main_before, built, FAIL)
-        log = result.pop(LOG_KEY, None)
-        _print_refusal(refusal, {**payload, **result, "log": log}, as_json)
-        return refusal.code
+        return cli_conventions.refuse(refusal, as_json, **{**payload, "log": None, **result})
     built.fill(result)
     if built.report is not None and not t.binding.records_only:
         result["candidate_record"] = record_candidate(t, report.verdict, main_before, built, PASS)
-    log = result.pop(LOG_KEY, None)
+    log = result.pop("log", None)
     if built.cleanup_warning:
         print(f"WARNING {built.cleanup_warning}", file=sys.stderr)
     if as_json:
@@ -820,12 +799,10 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT,
         except locations.Refusal as refusal:
             return cli_conventions.refuse(cli_conventions.from_testkit(refusal), as_json)
         except cli_conventions.Refusal as refusal:
-            _print_refusal(refusal, {"command": "test"}, as_json)
-            return refusal.code
+            return cli_conventions.refuse(refusal, as_json, command="test")
         except (GitError, RuntimeError) as exc:
-            _print_refusal(Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), {"command": "test"},
-                           as_json)
-            return ERROR
+            return cli_conventions.refuse(
+                Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), as_json, command="test")
 
 
 if __name__ == "__main__":

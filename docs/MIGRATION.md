@@ -154,6 +154,15 @@ keeps its name; `atc task list` keeps `tasks[].task_id` and `tasks[].status`.
 | `checkout` | `path` | `tree`; after `--remove --no-git` the `tree` of the removed scratch, not the scratch |
 | `checkout` | `task` | `task_id` |
 | `scratch list`, before `test --list` | `items[].scratch`, `items[].task` | `scratches[].path`, `scratches[].task_id` |
+| `doctor` | `errors`, `notes`, `not_initialized` | `error_count`, `note_count`, `not_initialized_count` |
+| `doctor`, a check reports ERROR | `verdict` `NOT_READY` | `STOP`; `refusal.reason` is `NOT_READY` |
+| `task close`, an item refused | `verdict` `REFUSED` | `STOP` or `PARTIAL`; `refusal.reason` is `ITEM_REFUSED` |
+| `policy render --check`, drift | `verdict` `DRIFT` | `STOP`; `refusal.reason` is `DRIFT` |
+| `guard --reset` without `--yes` | `verdict` `PLANNED` | `STOP`; `refusal.reason` is `DECLINED` |
+| `integrate --check` | `verdict` `OK` | `CHECK` |
+| `integrate`, `test --candidate`, the verifier failed | `verification` `NOT_RUN`, `log` `null` | `FAIL`, the log's path |
+| `task update` | `changed[]` `"decisions +1"` | `"decisions"` |
+| `scratch list` | `""` for no value | `null` |
 | `test --timings` | `groups[].atc`, `groups[].testkit` | `groups[].atc_version`, `groups[].testkit_version` |
 
 ## Check

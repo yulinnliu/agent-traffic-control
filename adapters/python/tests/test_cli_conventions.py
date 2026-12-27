@@ -347,12 +347,13 @@ def test_doctor_takes_json_and_refuses_unknown_arguments(monkeypatch: pytest.Mon
     import doctor
     monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
         worker_pool={"state": "off", "detail": "off"}, verifier_turn={}, memory=None, leftovers={}) or [
-        doctor.Check("x", "ERROR", "d")])
+        doctor.Check("x", "ERROR", "d"), *[doctor.Check("w", "WARN", "d")] * 2, doctor.Check("n", "NOT_INITIALIZED", "d")])
     assert doctor.main(["--json"]) == 1
     result = json.loads(capsys.readouterr().out)
     json_fields.held("doctor", result)
-    assert (result["verdict"], result["errors"]) == ("NOT_READY", 1)
-    assert result["checks"] == [{"name": "x", "status": "ERROR", "detail": "d"}]
+    assert (result["verdict"], result["refusal"]["reason"]) == ("STOP", "NOT_READY")
+    assert [result[f"{name}_count"] for name in ("error", "warning", "note", "not_initialized")] == [1, 2, 0, 1]
+    assert result["checks"][:1] == [{"name": "x", "status": "ERROR", "detail": "d"}]
     with pytest.raises(SystemExit) as stop:
         doctor.main(["--bogus"])
     assert stop.value.code == 2

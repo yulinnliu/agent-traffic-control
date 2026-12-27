@@ -141,10 +141,10 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
                   if args.json else f"CREATED {task_id} {path}")
             return cli_conventions.OK
         if args.command == "update":
-            changed = task_records.update(root, environ, args.task, args.title, args.scope, args.tests,
+            changed, added = task_records.update(root, environ, args.task, args.title, args.scope, args.tests,
                                           args.decision, args.file)
             print(json.dumps({"verdict": "UPDATED", "task_id": args.task, "changed": changed}, indent=2)
-                  if args.json else f"UPDATED {args.task} ({', '.join(changed)})")
+                  if args.json else f"UPDATED {args.task} ({task_records.update_words(changed, added)})")
             return cli_conventions.OK
         if args.command == "resume":
             worktree, behind = task_records.resume(root, environ, args.task)

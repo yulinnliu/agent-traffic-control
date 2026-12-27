@@ -174,7 +174,7 @@ def test_a_records_only_range_runs_the_record_check_not_the_verifier(
     before = main_tip(tasks_repo)
     status, data, err = run_json(tasks_repo, capsys, tip)
     assert status == 3
-    assert data["refusal"]["reason"] == "VERIFICATION_FAILED"
+    assert (data["refusal"]["reason"], data["verification"]) == ("VERIFICATION_FAILED", "FAIL")
     assert "schema-violation: DEMO-0001.yaml" in data["refusal"]["detail"]
     assert "candidate " in err and "record check" in err
     assert main_tip(tasks_repo) == before

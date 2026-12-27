@@ -86,7 +86,7 @@ def test_a_second_verifier_waits_outside_its_clock_until_the_first_has_ended(
         candidate.mkdir()
         inputs = {"ATC_PROJECT": "root", "ATC_TASK": "ATC-0001"}
         integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 3.0, tmp_path,
-                                                tmp_path / "report.json", inputs, lines.append)
+                                                tmp_path / "report.json", integration_candidate.Built(), inputs, lines.append)
         assert holder.wait(timeout=30) == 0
         assert float(ran.read_text()) >= go.stat().st_mtime
     finally:
@@ -108,7 +108,7 @@ def test_past_its_verifier_timeout_the_wait_stops_with_exit_3_and_judges_nothing
         candidate.mkdir()
         with pytest.raises(gi.Refused) as refused:
             integration_candidate._verify_candidate(argv, candidate, "a" * 40, "b" * 40, "c" * 40, 1.5, tmp_path,
-                                                    tmp_path / "report.json", {}, lambda _line: None)
+                                                    tmp_path / "report.json", integration_candidate.Built(), {}, lambda _line: None)
     finally:
         go.write_text("x")
         holder.wait(timeout=30)

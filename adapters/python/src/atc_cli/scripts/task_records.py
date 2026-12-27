@@ -482,9 +482,15 @@ def commit_record(worktree: Path, task_id: str, text: str, message: str, remove:
 
 # update
 
+def update_words(changed: list[str], added: int) -> str:
+    """The changed fields as the text line and the commit subject name them: `title, decisions +1`."""
+    return ", ".join(f"decisions +{added}" if name == "decisions" else name for name in changed)
+
+
 def update(root: Path, environ: dict[str, str], task_id: str, title: str | None, scope: str | None,
-           tests: str | None, decisions: list[str], file: Path | None) -> list[str]:
-    """Apply the changes to the record in the task's worktree in one commit; the changed field names."""
+           tests: str | None, decisions: list[str], file: Path | None) -> tuple[list[str], int]:
+    """Apply the changes to the record in the task's worktree in one commit; the changed field names, and how many
+    decisions it added."""
     fields = read_task_file(file) if file is not None else {}
     ws = hw.workspace(root)
     target = project_of_task(ws, task_id)
@@ -513,7 +519,7 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
         record["scope"], changed = new_scope, [*changed, "scope"]
     if added:
         record["decisions"] = [*record.get("decisions", []), *added]
-        changed.append(f"decisions +{len(added)}")
+        changed.append("decisions")
     new_tests = tests or fields.get("tests")
     if new_tests and new_tests != record.get("tests"):
         record["tests"], changed = new_tests, [*changed, "tests"]
@@ -526,14 +532,14 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
     record = {**{k: record[k] for k in ("task_id", "title") if k in record}, **record}
     try:
         commit_record(Path(worktree["worktree"]), task_id, dump(record, main_prefix(repo)),
-                      f"chore(tasks): update {task_id}, {', '.join(changed)}")
+                      f"chore(tasks): update {task_id}, {update_words(changed, len(added))}")
     except Refusal as refusal:
         # The record held no uncommitted edit (RECORD_DIRTY above), so HEAD's copy is the state before the run.
         if git(Path(worktree["worktree"]), "restore", "--source=HEAD", "--staged", "--worktree", "--", relative,
                check=False).returncode:
             refusal.detail += "; the changed record is left in the worktree"
         raise
-    return changed
+    return changed, len(added)
 
 
 # list

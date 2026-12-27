@@ -162,7 +162,10 @@ def test_create_update_and_resume_print_their_fields(ws: Workspace, capsys: pyte
     resumed = printed("resume", "DEMO-0001")
     json_fields.held("task resume", resumed)
     assert [one["task_id"] for one in (made, changed, resumed)] == ["DEMO-0001"] * 3
-    assert changed["changed"] and resumed["behind_main"] == 0
+    assert changed["changed"] == ["decisions"] and resumed["behind_main"] == 0
+    assert run_git(created(ws), "log", "-1", "--format=%s") == "chore(tasks): update DEMO-0001, decisions +1"
+    _, said, _ = ws.cli(capsys, "update", "DEMO-0001", "--title", "t", "--decision", "a", "--decision", "b", cwd=ws.repo)
+    assert said == "UPDATED DEMO-0001 (title, decisions +2)\n"
     for one in (made, resumed):
         assert Path(one["worktree"]).is_absolute() and Path(one["worktree"]).samefile(created(ws))
     status, out, _ = ws.cli(capsys, "resume", "DEMO-0001", cwd=ws.repo)

@@ -80,6 +80,7 @@ def test_a_report_without_runs_or_a_verdict_says_missing(topic: Topic, monkeypat
     payload = json.loads(capsys.readouterr().out)
     json_fields.held("task report", payload)
     assert (payload["check_line"], payload["hint"]) == ("MISSING, GIT_FAILED no such ref", "repair it")
+    assert (payload["check_verdict"], payload["check_reason"]) == ("ERROR", "GIT_FAILED")
     lines = topic.text().splitlines()
     assert f"Tests: MISSING, no run recorded at {topic.tip}" in lines and "Check: MISSING, GIT_FAILED no such ref" in lines
     assert "Scope completed: not stated" in lines and not any(line.startswith("Guards") for line in lines)
@@ -101,7 +102,12 @@ def test_a_report_carries_the_warnings_of_the_check(topic: Topic, code: int, ver
     assert lines[lines.index(f"Check: {verdict}") + 1] == warning
     (topic.reports / f"{TASK}-{topic.tip}.md").unlink()
     assert topic.write("--json") == 0
-    assert json.loads(capsys.readouterr().out)["warnings"] == [warning.removeprefix("WARNING ")]
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["warnings"] == [warning.removeprefix("WARNING ")]
+    assert (payload["check_verdict"], payload["check_reason"]) == (("STOP", "OVERLAP") if code else ("CHECK", None))
+    assert topic.write("--open", "more", "--json") == 0
+    added = json.loads(capsys.readouterr().out)
+    assert [added[name] for name in ("check_verdict", "check_reason", "check_line", "hint")] == [None] * 4
 
 
 def test_the_check_is_the_one_atc_integrate_makes(topic: Topic, capsys: pytest.CaptureFixture[str]) -> None:

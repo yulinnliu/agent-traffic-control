@@ -1227,7 +1227,7 @@ def test_failed_verification_writes_no_record(repo: Path, capsys: pytest.Capture
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate_with(repo, "topic", tip, "--json") == 3
     data = json.loads(capsys.readouterr().out)
-    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("NOT_RUN", None, None)
+    assert (data["verification"], data["evidence_record"], data["evidence_reason"]) == ("FAIL", None, None)
     assert data["candidate_sha"] == tip
     assert main_tip(repo) == before
     assert records(repo) == []
@@ -1578,6 +1578,31 @@ def test_a_verifier_that_cannot_start_is_an_error(repo: Path, capsys: pytest.Cap
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(("script", "token", "verification", "logged"), [
+    ("raise SystemExit(4)", "VERIFICATION_FAILED", "FAIL", True),
+    ("import time; time.sleep(60)", "VERIFICATION_TIMEOUT", "FAIL", True),
+    ("open('a.txt', 'a').write('x')", "CANDIDATE_CHANGED", "FAIL", True),
+    (None, "VERIFIER_NOT_STARTED", "NOT_RUN", False),
+], ids=["failed", "timed out", "changed", "not started"])
+@pytest.mark.parametrize("command", ["integrate", "test"])
+def test_a_refused_verifier_gives_its_verdict_and_its_log(
+        repo: Path, capsys: pytest.CaptureFixture[str], command: str, script: str | None, token: str, verification: str,
+        logged: bool) -> None:
+    argv = ["missing/atc-verifier"] if script is None else [sys.executable, "-c", script]
+    declare_verifier(repo, json.dumps(argv), timeout="3" if token == "VERIFICATION_TIMEOUT" else None)
+    tip = topic(repo, {"a.txt": "a2\n"})
+    if command == "integrate":
+        assert run(repo, tip, "--json") == (3 if logged else 2)
+    else:
+        assert gi.run_candidate(task_at(repo, tip), tip, root=repo.parent, as_json=True) == (3 if logged else 2)
+    data = json.loads(capsys.readouterr().out)
+    assert (data["refusal"]["reason"], data["verification"]) == (token, verification)
+    assert (Path(data["log"]).is_file() if logged else data.get("log") is None)
+    if logged:
+        json_fields.held("integrate, refused after its verifier ran", data)
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("args", [
     [],
     ["ATC-0001", "--reviewed", "0" * 40],
@@ -1652,6 +1677,7 @@ def test_check_warns_of_whitespace_problems_and_keeps_its_verdict(repo: Path, ca
     captured = capsys.readouterr()
     data = json.loads(captured.out)
     json_fields.held("integrate --check, it would proceed", data)
+    assert data["verdict"] == "CHECK"
     [warning] = [w for w in data["warnings"] if w.startswith("DIFF_CHECK: ")]
     assert warning.startswith("DIFF_CHECK: 2 whitespace problems in ") and "first: a.txt:1: trailing whitespace." in warning, warning
     assert warning.endswith("LINT_FAILED where the repository's .pre-commit-config.yaml holds a whitespace hook, "
