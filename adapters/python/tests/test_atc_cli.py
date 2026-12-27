@@ -428,6 +428,12 @@ def test_root_is_taken_before_or_after_the_command() -> None:
     assert atc_cli.take_root(["sync", "--root"])[2] == "--root needs a directory"
 
 
+def test_root_without_a_directory_is_a_usage_error(capsys: pytest.CaptureFixture[str]) -> None:
+    assert atc_cli.main(["sync", "--root"]) == 2
+    assert capsys.readouterr().err == ("usage: atc [--root DIR] <command> [<args>]\n"
+                                       "atc: error: --root needs a directory\n")
+
+
 def test_maintainer_commands_refuse_the_canonical_checkout(canonical: Path, monkeypatch: pytest.MonkeyPatch,
                                                            capsys: pytest.CaptureFixture[str]) -> None:
     scripts = canonical / "adapters" / "python" / "src" / "atc_cli" / "scripts"  # maintain finds the checkout by its scripts

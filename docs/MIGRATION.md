@@ -65,6 +65,9 @@ An old command or option is a usage error, exit 2.
 | `atc checkout` refused by `atc-testkit`, as for an unsuitable `ATC_TMP` or a scratch of another task: exit 2, `ERROR <TOKEN> <detail>` | exit 9, `STOP <TOKEN>: <detail>`; its `--json` verdict is `REFUSED` |
 | `atc test --json` without `--candidate` or `--timings` | a usage error; a run ignored it |
 | `atc hook` without `--workspace` or `--table` | denied with `USAGE` |
+| `USAGE` of `atc integrate` for an ID that a records-only range does not change, exit 2 | `AUTHORITY_REFERENCE_REFUSED`, exit 1 |
+| `atc push --all NAME` and `atc guard --yes` under `--json` print an object | a usage error, as text |
+| `atc integrate` without an ID prints `ERROR USAGE` | prints the usage line, exit 2 |
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |
 | `atc doctor` exits 1 on a NOTE | exits 1 on an ERROR alone |
 | `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, `PROJECT_PROBLEMS` |

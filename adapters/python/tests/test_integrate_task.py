@@ -241,8 +241,9 @@ def test_a_record_in_the_reviewed_commit_bound_to_another_branch_stops(
 
 def test_a_missing_task_ID_is_a_usage_error(tasks_repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tip = on_branch(tasks_repo, "work", {"a.txt": "work\n"})
-    assert gi.main(["--sha", tip], root=tasks_repo.parent) == 2
-    assert capsys.readouterr().err.startswith("ERROR USAGE ")
+    with pytest.raises(SystemExit) as stopped:
+        gi.main(["--sha", tip], root=tasks_repo.parent)
+    assert stopped.value.code == 2 and capsys.readouterr().err.startswith("usage: atc integrate ")
 
 
 # The record's task in a range (no grant to check: the Owner's run is the authority)
@@ -381,16 +382,15 @@ def test_a_records_only_range_whose_record_names_another_branch_stops(
     assert (main_tip(tasks_repo), lines(tasks_repo)) == (before, [])
 
 
-def test_a_records_only_range_names_a_task_it_does_not_change_as_a_usage_error(
+def test_a_records_only_range_is_refused_under_a_task_it_does_not_change(
     tasks_repo: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
     on_branch(tasks_repo, "other", {".atc/tasks/DEMO-0002.yaml": record("DEMO-0002", "other")})
     tip = on_branch(tasks_repo, "work", {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "work")})
-    assert run(tasks_repo, tip, "--check", task="DEMO-0002") == 2
-    assert capsys.readouterr().err.startswith(
-        "ERROR USAGE DEMO-0002 names no record this records-only range changes: DEMO-0001; a records-only "
-        "range integrates under one of the records it changes, so name one of them, or add the record of "
-        "DEMO-0002 to the range")
+    assert run(tasks_repo, tip, "--check", task="DEMO-0002") == 1
+    assert capsys.readouterr().err.splitlines()[-2:] == [
+        "STOP AUTHORITY_REFERENCE_REFUSED: DEMO-0002 names no record this records-only range changes: DEMO-0001",
+        "hint: integrate a range that touches .atc/tasks/ under the ID of a record it changes"]
 
 
 # A recovered candidate resolves its authority as any other run

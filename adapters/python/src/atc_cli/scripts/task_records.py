@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import yaml
@@ -57,7 +58,7 @@ def git(repo: Path, *args: str, check: bool = True, env: dict[str, str] | None =
         errors="replace", env=full_env, check=False), flavor="task_records", input=input)
     if check and run.returncode != 0:
         raise Refusal("GIT_FAILED", f"git {' '.join(args)} in {repo}: {(run.stderr or '').strip()}",
-                      code=cli_conventions.ERROR)
+                      "fix what Git's message names, then run it again", cli_conventions.ERROR)
     return run
 
 
@@ -182,8 +183,7 @@ def workspace(root: Path, environ: dict[str, str]):
     try:
         return hw.load_workspace(root, environ)
     except hw.Stop as stop:
-        raise Refusal(stop.result.code, stop.result.detail, hw.HINTS.get(stop.result.code),
-                      cli_conventions.ERROR) from None
+        raise hw.refusal(replace(stop.result, target="")) from None
 
 
 def project_of(ws, cwd: str, project: str | None):
@@ -204,11 +204,19 @@ def project_of(ws, cwd: str, project: str | None):
     return found
 
 
+def require_id(task_id: str) -> str:
+    """``task_id`` when it has the form of a task ID, else TASK_INVALID."""
+    if not RECORD_ID.fullmatch(task_id):
+        example = task_id.upper() if RECORD_ID.fullmatch(task_id.upper()) else "TRIP-0001"
+        raise Refusal("TASK_INVALID", f"{task_id!r} is not a task ID such as ATC-0008",
+                      f"task IDs are upper case, a prefix and a number: {example}", cli_conventions.ERROR)
+    return task_id
+
+
 def project_of_task(ws, task_id: str, project: str | None = None):
     """The one repository whose `AGENTS.md` on main declares the prefix of ``task_id``; a ``project`` named beside
     the ID that is another one is refused."""
-    if not RECORD_ID.fullmatch(task_id):
-        raise Refusal("TASK_INVALID", f"{task_id!r} is not a task ID such as ATC-0008", None, cli_conventions.ERROR)
+    require_id(task_id)
     found = declaring(ws, task_id)
     if len(found) != 1:
         which = "no repository" if not found else ", ".join(p.name for p in found)
@@ -312,11 +320,18 @@ def bound_governance(name: str, root: Path, worktree: Path) -> tuple[str, str]:
     return lock["source"], lock["revision"]
 
 
+def record_hint(task_id: str) -> str:
+    return f"correct the record on its branch: atc task update {task_id}, or edit the file and commit"
+
+
+FILE_HINT = "give --file a UTF-8 Markdown file: # title, ## Scope, ## Decisions, ## Tests"
+
+
 def dump(record: dict, prefix: str | None) -> str:
     """``record`` as YAML, refused unless it passes the record check."""
     text = yaml.safe_dump(record, sort_keys=False, allow_unicode=True, width=1000)
     if found := record_problems(f"{record['task_id']}.yaml", text, prefix, validator()):
-        raise Refusal("RECORD_INVALID", "; ".join(found), None, cli_conventions.ERROR)
+        raise Refusal("RECORD_INVALID", "; ".join(found), record_hint(record["task_id"]), cli_conventions.ERROR)
     return text
 
 
@@ -325,8 +340,8 @@ def read_task_file(path: Path) -> dict:
     `## Tests` level."""
     try:
         text = path.read_text(encoding="utf-8-sig")
-    except OSError as exc:
-        raise Refusal("FILE_UNREADABLE", f"{path}: {exc}", None, cli_conventions.ERROR) from None
+    except (OSError, UnicodeError) as exc:
+        raise Refusal("FILE_UNREADABLE", f"{path}: {exc}", FILE_HINT, cli_conventions.ERROR) from None
     fields: dict = {}
     section, body = None, {"scope": [], "decisions": [], "tests": []}
     for line in text.splitlines():
@@ -353,7 +368,7 @@ def read_task_file(path: Path) -> dict:
     if tests:
         if tests[0] not in TESTS:
             raise Refusal("FILE_INVALID", f"{path}: ## Tests is {tests[0]!r}, not one of {', '.join(TESTS)}",
-                          None, cli_conventions.ERROR)
+                          FILE_HINT, cli_conventions.ERROR)
         fields["tests"] = tests[0]
     return fields
 
@@ -373,14 +388,10 @@ def check_tests_level(level: str, decisions: list, testkit: bool, task: str = "<
 
 
 def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, scope: str | None,
-           tests: str | None, file: Path | None, project: str | None) -> tuple[str, Path]:
-    fields = read_task_file(file) if file is not None else {}
-    if title is not None and "title" in fields:
-        raise Refusal("USAGE", "TITLE and the file's # title both name the title", "drop one of them",
-                      cli_conventions.ERROR)
-    title = title or fields.get("title")
-    if not title:
-        raise Refusal("USAGE", "a task needs a title", "pass TITLE, or # title in --file", cli_conventions.ERROR)
+           tests: str | None, file: Path | None, project: str | None, fields: dict) -> tuple[str, Path]:
+    """The ID and worktree of a new task; ``fields`` is what ``file`` gives (`read_task_file`), and it or ``title``
+    holds the title."""
+    title = title or fields["title"]
     scope = scope or fields.get("scope") or title
     decisions = fields.get("decisions", [])
     ws = workspace(root, environ)
@@ -408,7 +419,8 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     numbers = taken_numbers(repo, prefix)
     number = max(numbers, default=0) + 1
     if number > 9999:
-        raise Refusal("TASK_IDS_EXHAUSTED", f"{prefix} has used every four-digit number")
+        raise Refusal("TASK_IDS_EXHAUSTED", f"{prefix} has used every four-digit number",
+                      f"declare a new task prefix in AGENTS.md on {MAIN}")
     task_id = f"{prefix}-{number:04d}"
     try:
         ctx = hw.Context(ws, target, hw.external_roots(ws, environ, os.path.expanduser("~")))
@@ -416,8 +428,7 @@ def create(root: Path, environ: dict[str, str], cwd: str, title: str | None, sco
     except hw.Stop as stop:
         made = stop.result
     if made.code != "OK":
-        raise Refusal(made.code, f"{made.target}: {made.detail}".rstrip(": "), made.hint(task_id),
-                      cli_conventions.ERROR if made.code in hw.ENVIRONMENT_CODES else cli_conventions.STOP)
+        raise hw.refusal(made, task_id)
     worktree = Path(made.target)
     try:
         removed = finished_on_main(repo) if main_removes_closed(repo) else []
@@ -471,7 +482,7 @@ def commit_record(worktree: Path, task_id: str, text: str, message: str, remove:
             git(worktree, "rm", "--quiet", "--", *remove)
         git(worktree, "commit", "--quiet", "-m", message, "--", relative, *remove)
     except OSError as exc:
-        raise Refusal("WRITE_FAILED", f"{path}: {exc}", None, cli_conventions.ERROR) from None
+        raise Refusal("WRITE_FAILED", f"{path}: {exc}", "make the path the line names writable, then run it again", cli_conventions.ERROR) from None
 
 
 # update
@@ -485,7 +496,8 @@ def update(root: Path, environ: dict[str, str], task_id: str, title: str | None,
     repo = Path(target.repo)
     branch, _ = task_record(repo, task_id)
     if branch is None:
-        raise Refusal("NO_WORKTREE", f"the record of {task_id} binds no branch", None)
+        raise Refusal("NO_WORKTREE", f"the record of {task_id} binds no branch",
+                      f"atc task list {task_id} shows its status")
     worktree = hw.find(hw.Context(ws, target, []), branch)
     if worktree is None:
         raise Refusal("NO_WORKTREE", f"no worktree has {branch} checked out", f"atc task list {task_id} -v")
@@ -643,7 +655,8 @@ def is_finished(repo: Path, task_id: str) -> bool:
 
 def tasks(name: str, repo: Path) -> list[dict]:
     if git(repo, "rev-parse", "--verify", "--quiet", f"refs/heads/{MAIN}", check=False).returncode != 0:
-        raise Refusal("NO_MAIN", f"{repo} has no {MAIN} branch", None, cli_conventions.ERROR)
+        raise Refusal("NO_MAIN", f"{repo} has no {MAIN} branch",
+                      f"create {MAIN} in that repository, or fix its path in workspace.yaml", cli_conventions.ERROR)
     branches = local_branches(repo)
     integrations = gp.read_integrations(repo)
     invalid: list[str] = []
@@ -722,9 +735,7 @@ def resume(root: Path, environ: dict[str, str], task_id: str) -> tuple[Path, int
     except hw.Stop as stop:
         result = stop.result
     if result.code != "OK":
-        raise Refusal(result.code, f"{hw.display_target(result.target, ws)}: {result.detail}".rstrip(": "),
-                      result.hint(task_id),
-                      cli_conventions.ERROR if result.code in hw.ENVIRONMENT_CODES else cli_conventions.STOP)
+        raise hw.refusal(replace(result, target=hw.display_target(result.target, ws)), task_id)
     return Path(result.target), result.evidence["behind_main"]
 
 

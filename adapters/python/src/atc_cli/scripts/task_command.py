@@ -129,10 +129,13 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
         if args.command != "create" and args.task is not None and args.project is not None:
             task_records.project_of_task(task_records.workspace(root, environ), args.task, args.project)
         if args.command == "create":
-            if args.title is None and args.file is None:
-                parser.error("create needs TITLE or --file")
+            fields = task_records.read_task_file(args.file) if args.file is not None else {}
+            if args.title is not None and "title" in fields:
+                parser.error("TITLE and the file's # title both name the title")
+            if not (args.title or fields.get("title")):
+                parser.error("create needs TITLE, or # title in --file")
             task_id, worktree = task_records.create(root, environ, cwd, args.title, args.scope, args.tests,
-                                                    args.file, args.project)
+                                                    args.file, args.project, fields)
             path = cli_conventions.relative(worktree, root)
             print(json.dumps({"verdict": "CREATED", "task_id": task_id, "worktree": str(worktree)}, indent=2)
                   if args.json else f"CREATED {task_id} {path}")
@@ -165,7 +168,7 @@ def main(argv: list[str] | None = None, root: Path = task_records.ROOT, environ:
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
-        return cli_conventions.refuse(Refusal(refusal.token, refusal.detail, code=refusal.code), args.json)
+        return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json)
 
 
 def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd: str) -> int:

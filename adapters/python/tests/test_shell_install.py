@@ -126,7 +126,7 @@ def test_without_the_verification_section_link_skills_stops_and_writes_nothing(t
     run = sh("link-skills.sh", repo.as_posix(), "atc-review")
     assert run.returncode == 2
     # The same reason sync gives, so both parsers read the section alike.
-    assert run.stdout == f"stop       VERIFICATION_SECTION_MISSING {sync_project.verification_gate(repo, SCRIPTS.parent)}\n"
+    assert run.stdout == f"stop       VERIFICATION_SECTION_MISSING {sync_project.verification_gate(repo, SCRIPTS.parent).detail}\n"
     assert reason in run.stdout and tree(repo) == before
 
 

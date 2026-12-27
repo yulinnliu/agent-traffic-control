@@ -675,7 +675,8 @@ The first stderr line of a refusal takes one of these forms:
 - `STOP <TOKEN>: <detail>` for exits 1 and 3, followed by a `hint:` line
   naming the step that resolves the stop: the `Integrate` table's step for a
   stop that is a row of it, otherwise the step below;
-- `ERROR <TOKEN> <detail>` for exit 2.
+- `ERROR <TOKEN> <detail>` for exit 2, followed by a `hint:` line in the same
+  way.
 
 | Stop | Next step |
 | --- | --- |

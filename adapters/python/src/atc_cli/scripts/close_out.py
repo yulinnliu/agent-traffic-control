@@ -83,7 +83,8 @@ def squash_integrated(repo: Path, entry: dict, branch: str | None) -> bool:
 def keep_of(record: dict, task: str) -> set[str]:
     keep = record.get("keep", [])
     if not isinstance(keep, list) or not set(keep) <= set(ITEMS):
-        raise Refusal("RECORD_INVALID", f"{task}: keep is a list of {', '.join(ITEMS)}", None, cli_conventions.ERROR)
+        raise Refusal("RECORD_INVALID", f"{task}: keep is a list of {', '.join(ITEMS)}",
+                      task_records.record_hint(task), cli_conventions.ERROR)
     return set(keep)
 
 
@@ -228,9 +229,10 @@ def rehearse_report(repo: Path, task: str, report: Path) -> str:
     return f"DELETE {report} (ledger line: role {summary['role']}, verdict {summary['verdict'] or 'null'})"
 
 
-def refuse_a_moved_worktree(ctx: hw.Context, branch: str | None, task: str) -> None:
+def refuse_a_moved_worktree(ctx: hw.Context, branch: str | None, task: str, again: str) -> None:
     """Refuse the close when no worktree has the record's ``branch`` but one is locked for ``task``, as after a branch
-    renamed by hand: the close would pass that worktree by. A lock is for the first task ID in its reason."""
+    renamed by hand: the close would pass that worktree by. A lock is for the first task ID in its reason. ``again``
+    is the close to run after the fix."""
     if branch is None or hw.find(ctx, branch) is not None:
         return
     for entry in hw.list_worktrees(ctx.project.repo):
@@ -245,7 +247,7 @@ def refuse_a_moved_worktree(ctx: hw.Context, branch: str | None, task: str) -> N
         else:
             step = f'git -C "{path}" switch -c {branch}'
         raise Refusal("IDENTITY_MISMATCH", f"{path} is locked for {task} but has {has or 'no branch'} checked out, not "
-                      f"the record's branch {branch}", f"{step}, then run atc task close {task} again")
+                      f"the record's branch {branch}", f"{step}, then run {again} again")
 
 
 def leftover_item(ctx: hw.Context, branch: str, check: bool) -> list[str]:
@@ -312,7 +314,8 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
         squash = entry["candidate_sha"] if squash_integrated(repo, entry, branch) else None
     keep = keep_of(record, task)
     ctx = hw.context(root, environ, project.name)
-    refuse_a_moved_worktree(ctx, branch, task)
+    again = f"atc task close {task}{' --abandon' if abandon else ''}{' --check' if check else ''}"
+    refuse_a_moved_worktree(ctx, branch, task, again)
     tmp = locations.locate(environ).tmp  # an unsuitable one refuses before anything is removed
     lines: list[str] = []
     worktree = None
@@ -356,7 +359,7 @@ def close(root: Path, environ: dict[str, str], cwd: str, task: str, *, check: bo
         reviews = {report.name for report in reports.glob(f"{task}-*.md") if report.stem.endswith("-review")}
         return task_costs.record(root, repo, project.name, task, record, reviews, environ)
 
-    return report_close(task, lines, check, verbose, as_json, root, left, None if check else cost)
+    return report_close(task, lines, check, verbose, as_json, root, again, left, None if check else cost)
 
 
 def left_of(ctx: hw.Context, repo: Path, branch: str | None, task: str, tmp: Path, home: Path,
@@ -385,11 +388,11 @@ def left_text(left: dict, root: Path) -> str:
     return "left: " + (", ".join(parts) or "none")
 
 
-def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_json: bool, root: Path,
+def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_json: bool, root: Path, again: str,
                  left: dict | None = None,
                  cost: Callable[[], tuple[list[dict] | None, list[str]]] | None = None) -> int:
     """Print the run and return its exit code; ``cost`` records the task's cost once the run has ended with exit 0,
-    and changes neither."""
+    and changes neither. ``again`` is the call to repeat once a refused item is fixed."""
     counts = {word: sum(line.startswith(f"{word} ") for line in lines)
               for word in ("DELETED", "DELETE", "KEPT", "REFUSED", CONSENT)}
     deleted = counts["DELETE" if check else "DELETED"]
@@ -406,11 +409,10 @@ def report_close(task: str, lines: list[str], check: bool, verbose: bool, as_jso
         items.append({"verdict": outcome, "path": target, "detail": why[:-1] if why.endswith(")") else why or None})
     verdict = "REFUSED" if refused else ("CHECK" if check else "CLOSED")
     held = any(line.startswith("REFUSED ") and "PERMISSION_DENIED: held open: " in line for line in lines)
-    again = f"run atc task close {task}{' --check' if check else ''} again"
     others = ", and fix each other REFUSED item" if held and refused > 1 else ""
     hint = (None if not refused else
-            f"end or archive the session or process that holds the worktree open{others}, then {again}" if held
-            else f"each REFUSED item names why; fix it and {again}")
+            f"end or archive the session or process that holds the worktree open{others}, then run {again} again" if held
+            else f"each REFUSED item names why; fix it and run {again} again")
     if as_json:
         stored, cost_lines = cost() if cost is not None and code == cli_conventions.OK else (None, [])
         print(json.dumps({"verdict": verdict, "hint": hint, "task_id": task, "check": check, "items": items,

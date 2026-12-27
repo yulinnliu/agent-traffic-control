@@ -258,16 +258,16 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT, home: Path | None = None, answer=input) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.yes and not args.reset:
+        parser.error("--yes goes with --reset")
     home = Path(home) if home is not None else ge.default_home()
     atc_home = ge.default_atc_home(home)
     workspace = (root / "workspace.yaml").absolute()
     if not workspace.is_file():
         return cli_conventions.refuse(cli_conventions.Refusal("WORKSPACE_MISSING", f"{workspace} is missing",
                                                               "atc init"), args.json)
-    if args.yes and not args.reset:
-        return cli_conventions.refuse(cli_conventions.Refusal("USAGE", "--yes goes with --reset", "drop --yes",
-                                                              cli_conventions.ERROR), args.json)
     if args.install:
         return install(workspace, home, atc_home, args.json)
     if args.reset:

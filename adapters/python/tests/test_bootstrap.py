@@ -277,7 +277,8 @@ def test_a_fresh_clone_it_cannot_read_is_named_as_a_change(released: Path, remot
 @pytest.mark.integration
 def test_a_hook_table_that_does_not_compose_after_a_clone_exits_3(
         released: Path, remote: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(bootstrap, "hook_refusal", lambda root, text: bootstrap.Refusal("MAIN_UNREADABLE", "no table"))
+    monkeypatch.setattr(bootstrap, "hook_refusal", lambda root, text: bootstrap.Refusal("MAIN_UNREADABLE", "no table",
+                                                                                                   "fix it"))
     assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 3
     assert "STOP MAIN_UNREADABLE: no table; changed: clone\n" in capsys.readouterr().err
     assert bootstrap.add(released, "cloned", remote.as_posix(), []) == 1

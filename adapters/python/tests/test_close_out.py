@@ -105,10 +105,11 @@ def test_an_unsuitable_tmp_refuses_the_close_before_anything_is_removed(
                              environ={**environ, "ATC_TMP": "relative"}, cwd=str(ws.root))
     captured = capsys.readouterr()
     detail = "ATC_TMP is not absolute: relative" + UNSUITABLE_FIX
-    assert (code, captured.err) == (9, f"STOP ATC_TMP_UNSUITABLE: {detail}\n")
+    hint = "set ATC_TMP as the line above says"
+    assert (code, captured.err) == (9, f"STOP ATC_TMP_UNSUITABLE: {detail}\nhint: {hint}\n")
     if as_json:
-        refusal = {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": None}
-        assert json.loads(captured.out) == {"verdict": "REFUSED", "hint": None, "refusal": refusal}
+        refusal = {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": hint}
+        assert json.loads(captured.out) == {"verdict": "REFUSED", "hint": hint, "refusal": refusal}
     else:
         assert captured.out == ""
     assert state() == before and before[0]
@@ -139,15 +140,17 @@ def test_check_exits_1_when_an_item_would_be_refused(done, capsys: pytest.Captur
 HELD = "PERMISSION_DENIED: held open: .; a session or process has its working directory or an open file there"
 
 
-def test_check_refuses_a_worktree_held_open_and_names_it_in_the_hint(done, monkeypatch: pytest.MonkeyPatch,
-                                                                      capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("flags", [[], ["--check"], ["--abandon"], ["--abandon", "--check"]], ids=" ".join)
+def test_a_worktree_held_open_is_named_in_a_hint_that_repeats_the_call(
+        done, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], flags: list[str]) -> None:
     ws, topic, environ = done
     monkeypatch.setattr(hw, "first_held_in_tree", lambda top: top)
-    code, payload, err = close(ws, environ, capsys, ws.root, "--check")
-    assert code == 1 and outcomes(payload)[str(topic)] == ("REFUSED", HELD), (payload, err)
+    code, payload, err = close(ws, environ, capsys, ws.root, *flags)
+    assert code == (1 if "--check" in flags else 3), (payload, err)
+    assert outcomes(payload)[str(topic)] == ("REFUSED", HELD), (payload, err)
     assert payload["hint"] == (f"end or archive the session or process that holds the worktree open, then run "
-                               f"atc task close {TASK} --check again")
-    assert payload["left"] is None and topic.is_dir()
+                               f"{' '.join(['atc task close', TASK, *flags])} again")
+    assert (payload["left"] is None) == ("--check" in flags) and topic.is_dir()
 
 
 def test_a_run_on_a_held_worktree_leaves_it_and_says_so(done, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch,
@@ -243,7 +246,8 @@ def test_a_worktree_locked_for_the_task_off_its_branch_refuses_the_close(
     for check in ([], ["--check"]):
         code, payload, err = close(ws, environ, capsys, ws.root, *check, *(["--abandon"] if abandon else []))
         assert code == 1 and err.startswith(f"STOP IDENTITY_MISMATCH: {topic} is locked for {TASK} "), (payload, err)
-        assert payload["hint"].startswith(step.format(repo=ws.repo, topic=topic) + ", then run atc task close"), payload
+        again = " ".join(["atc task close", TASK, *(["--abandon"] if abandon else []), *check])
+        assert payload["hint"] == f"{step.format(repo=ws.repo, topic=topic)}, then run {again} again", payload
         assert topic.is_dir() and (atc_tmp / "mine").is_dir() and len(list(reports.iterdir())) == 3
         assert run_git(ws.repo, "for-each-ref") == refs and ledger.read_bytes() == before
 

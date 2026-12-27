@@ -13,7 +13,9 @@ _CORRECT = (
     "correct the cause on the topic branch with a new commit and re-review it, "
     "or correct the project's verifier, then run again"
 )
-# Stops outside the preflight table (`GIT_WORKFLOW.md` § Command results).
+_GIT_MESSAGE = "fix what Git's message names, then run again"
+_NO_CANDIDATE = "docs/WORKFLOW.md § 5 says how when no candidate can pass"
+# Refusals outside the preflight table (`GIT_WORKFLOW.md` § Command results).
 NEXT = {
     **gp.NEXT,
     "VERIFICATION_SECTION_MISSING": (
@@ -23,7 +25,7 @@ NEXT = {
     "REF_DRIFT": _RERUN,
     "VERIFICATION_FAILED": _CORRECT,
     "VERIFICATION_TIMEOUT": _CORRECT,
-    "WORKER_WAIT_TIMEOUT": "run again when the host's test workers are free; atc doctor lists the runs holding them",
+    "WORKER_WAIT_TIMEOUT": "run again when the host's test workers are free; atc doctor -v lists the runs holding them",
     "VERIFIER_TURN_TIMEOUT": (
         "run again when the host's other verifier has ended; atc doctor -v names the run holding the verifier turn"
     ),
@@ -45,29 +47,37 @@ NEXT = {
     ),
     "TASK_ID_TAKEN": "take the next free number for the record on the topic, re-review, then run again",
     "AUTHORITY_REFERENCE_REFUSED": "integrate a range that touches .atc/tasks/ under the ID of a record it changes",
+    "GIT": "fix what Git's message names, then run it again",
+    "UNKNOWN_TASK": "check the ID; atc task list --all lists every task",
+    "RUNTIME": "fix what the error names, then run it again",
+    "REPO_NOT_TOP": "fix the project's repo path in workspace.yaml",
+    "REPO_LINKED_WORKTREE": "name the main checkout as the project's repo in workspace.yaml",
+    "CANDIDATE_NOT_CREATED": _GIT_MESSAGE,
+    "CANDIDATE_MERGE_FAILED": _GIT_MESSAGE,
+    "CANDIDATE_REF_FAILED": _GIT_MESSAGE,
+    "VERIFIER_ARGV_INVALID": f"make the file on main a JSON array of strings, the program first; {_NO_CANDIDATE}",
+    "VERIFY_TIMEOUT_INVALID": "give Verifier timeout: a number of seconds above 0 in AGENTS.md on main",
     "NO_PASS_REVIEW": "the reviewer's PASS comes first; --check checks the branch before it",
 }
 
 
-class Refused(Exception):
-    """A refusal: `STOP <TOKEN>` with exit 1 or 3, or `ERROR <TOKEN>` with exit 2."""
+def program_hint(argv0: str) -> str:
+    """The way out when the verifier's program ``argv0`` cannot be run."""
+    return f"install {argv0} or correct the argv file AGENTS.md names; {_NO_CANDIDATE}"
+
+
+class Refused(cli_conventions.Refusal):
+    """A refusal of an integration: `STOP <TOKEN>` with exit 1 or 3, or `ERROR <TOKEN>` with exit 2. Its hint is
+    ``hint``, else the token's row of ``NEXT``."""
 
     def __init__(self, token: str, detail: str, code: int = ERROR, extra: list[str] | None = None,
                  evidence: dict | None = None, hint: str | None = None) -> None:
-        super().__init__(detail)
-        self.token, self.detail, self.code = token, detail, code
-        self.next = hint or (NEXT[token] if code != ERROR else None)
+        super().__init__(token, detail, hint or NEXT[token], code)
         self.extra = extra or []
         self.evidence = evidence
 
-    def lines(self) -> list[str]:
-        if self.code == ERROR:
-            return [f"ERROR {self.token} {self.detail}", *self.extra]
-        return [f"STOP {self.token}: {self.detail}", f"hint: {self.next}", *self.extra]
-
     def as_dict(self) -> dict:
-        found = {"verdict": cli_conventions.EXIT_NAMES[self.code], "reason": self.token,
-                 "detail": self.detail, "hint": self.next}
+        found = super().as_dict()
         return {**found, "evidence": self.evidence} if self.evidence is not None else found
 
 

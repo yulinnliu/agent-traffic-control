@@ -17,7 +17,7 @@ import task_authority as ta
 import task_records
 import verification_section
 from git_preflight import git, git_ok, is_ancestor, rev, same_path
-from integration_stop import Refused, stop
+from integration_stop import Refused, program_hint, stop
 
 # `--sha`: the full SHA or a unique prefix (governance `GIT_WORKFLOW.md` § Integrate).
 MIN_PREFIX = 12
@@ -156,28 +156,27 @@ def resolve_repo(args: argparse.Namespace, root: Path, cwd: str) -> tuple[str, P
     try:
         ws = hw.load_workspace(root, dict(os.environ))
     except hw.Stop as exc:
-        raise Refused(exc.result.code, f"{exc.result.target}: {exc.result.detail}") from exc
+        raise hw.refusal(exc.result) from exc
     registered = f"registered: {', '.join(sorted(ws.projects)) or 'none'}"
     root_project = hw.root_project(ws)
     if args.project is not None:
         project = root_project if args.project == root_project.name else ws.projects.get(args.project)
         if project is None:
-            raise Refused("UNKNOWN_PROJECT", f"{args.project} is not in {root / 'workspace.yaml'}; {registered}")
+            raise Refused("UNKNOWN_PROJECT", f"{args.project} is not in {root / 'workspace.yaml'}; {registered}",
+                          hint=hw.HINTS["UNKNOWN_PROJECT"])
         return project.name, Path(project.repo)
     declaring = task_records.declaring(ws, args.task)
     if len(declaring) == 1:
         return declaring[0].name, Path(declaring[0].repo)
     if args.task is not None:
-        raise Refused(
-            "USAGE",
-            f"{args.task} names no record of a declared task prefix",
-        )
+        raise Refused("UNKNOWN_TASK", f"{args.task} names no record of a declared task prefix")
     project = hw.infer_project(ws, cwd)
     if project is None:
         raise Refused(
             "UNKNOWN_PROJECT",
             f"no --project and the working directory {cwd} is in no registered project; "
             f"{registered}; the workspace root takes --project root",
+            hint=hw.HINTS["UNKNOWN_PROJECT"],
         )
     return project.name, Path(project.repo)
 
@@ -220,22 +219,25 @@ def record_branch(repo: Path, reviewed: str, main_tip: str, record_task: str | N
     return branch, "record"
 
 
-def declared_verifier(repo: Path, main: str, main_tip: str) -> tuple[verification_section.Declaration, list[str] | None, str | None]:
-    """The main revision's declaration, its argv, and why that argv is unusable, if it is."""
+def declared_verifier(repo: Path, main: str, main_tip: str) -> tuple[verification_section.Declaration, list[str]]:
+    """The main revision's declaration and its argv."""
     shown = git(repo, "show", f"{main_tip}:AGENTS.md", check=False)
     declared = verification_section.declaration(shown.stdout) if shown.returncode == 0 else None
     where = f"AGENTS.md at {main} {main_tip}"
     if declared is None:
         raise stop("VERIFICATION_SECTION_MISSING", f"{where} has no '{verification_section.HEADING}' section")
     if declared.argv_file is None:
-        raise stop("VERIFICATION_SECTION_MISSING", f"{where}: '{verification_section.HEADING}' has no 'Verifier argv file:' line")
+        raise stop("VERIFICATION_SECTION_MISSING", f"{where}: '{verification_section.HEADING}' has no 'Verifier argv file:' line",
+                   hint=verification_section.LINE_HINT)
     argv_text = git(repo, "show", f"{main_tip}:{declared.argv_file}", check=False)
+    names = f"AGENTS.md declares the verifier argv file {declared.argv_file}, but"
     if argv_text.returncode:
-        return declared, None, f"{main} {main_tip} holds no {declared.argv_file}"
+        raise Refused("VERIFIER_ARGV_INVALID", f"{names} {main} {main_tip} holds no {declared.argv_file}",
+                      hint=verification_section.file_hint(declared.argv_file))
     try:
-        return declared, verification_section.parse_argv(argv_text.stdout.lstrip("﻿")), None
+        return declared, verification_section.parse_argv(argv_text.stdout.lstrip("﻿"))
     except ValueError as exc:
-        return declared, None, f"{declared.argv_file} at {main}: {exc}"
+        raise Refused("VERIFIER_ARGV_INVALID", f"{names} {declared.argv_file} at {main}: {exc}") from None
 
 
 def check_executable(argv0: str) -> None:
@@ -243,7 +245,8 @@ def check_executable(argv0: str) -> None:
     if any(sep and sep in argv0 for sep in (os.sep, os.altsep, "/")):
         return
     if shutil.which(argv0) is None:
-        raise Refused("VERIFIER_NOT_FOUND", f"the verifier executable {argv0} is not on PATH")
+        raise Refused("VERIFIER_NOT_FOUND", f"the verifier executable {argv0} is not on PATH",
+                      hint=program_hint(argv0))
 
 
 def resolve_binding(
@@ -260,10 +263,8 @@ def resolve_binding(
     if rng.records_only:
         tasks = rng.task_ids
         if args.task is not None and args.task not in tasks:
-            raise Refused("USAGE", f"{args.task} names no record this records-only range changes: "
-                                   f"{', '.join(tasks)}; a records-only range integrates under one of the records "
-                                   f"it changes, so name one of them, or add the record of "
-                                   f"{args.task} to the range")
+            raise stop("AUTHORITY_REFERENCE_REFUSED", f"{args.task} names no record this records-only range changes: "
+                                                      f"{', '.join(tasks)}")
     else:
         tasks = [] if args.task is None else [args.task]
     ta.check_range(repo, rng, main_tip, reviewed, may_change=rng.records_only,
@@ -295,10 +296,7 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
     warnings: list[str] = list(getattr(args, "warnings", []))
     carried_from = None
     if rebased is not None:
-        rebased = resolve_commit(repo, rebased, "--rebased")
-        if rebased == reviewed:
-            raise Refused("USAGE", "the rebased tip equals the reviewed SHA")
-        carried_from, reviewed = reviewed, rebased
+        carried_from, reviewed = reviewed, resolve_commit(repo, rebased, "--rebased")
     match = ta.RECORD_ID.fullmatch(args.task or "")
     record_task = args.task if match and task_records.main_prefix(repo, main) == match["prefix"] else None
     branch, branch_source = record_branch(repo, reviewed, main_tip, record_task)
@@ -314,10 +312,8 @@ def resolve(args: argparse.Namespace, root: Path, cwd: str, steps: cli_conventio
             warnings, carried_from, fetched, project,
         )
 
-    declared, declared_argv, problem = declared_verifier(repo, main, main_tip)
-    if declared_argv is None:
-        raise Refused("VERIFIER_ARGV_INVALID", f"AGENTS.md declares the verifier argv file {declared.argv_file}, but {problem}")
-    argv, argv_source = declared_argv, f"AGENTS.md {declared.argv_file}"
+    declared, argv = declared_verifier(repo, main, main_tip)
+    argv_source = f"AGENTS.md {declared.argv_file}"
 
     timeout = verification_section.DEFAULT_TIMEOUT if declared.timeout is None else declared.timeout
     timeout_source = "default" if declared.timeout is None else "AGENTS.md"
@@ -343,7 +339,7 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
     try:
         ws = hw.load_workspace(root, environ)
     except hw.Stop as exc:
-        raise Refused(exc.result.code, f"{exc.result.target}: {exc.result.detail}") from exc
+        raise hw.refusal(exc.result) from exc
     declaring = task_records.declaring(ws, task)
     if len(declaring) != 1:
         raise Refused("UNKNOWN_TASK", f"{task} is no record ID whose prefix one registered repository declares")
@@ -399,7 +395,7 @@ def named_branch(task: str, root: Path) -> tuple[str, str]:
     try:
         ws = hw.load_workspace(root, dict(os.environ))
     except hw.Stop as exc:
-        raise Refused(exc.result.code, f"{exc.result.target}: {exc.result.detail}") from exc
+        raise hw.refusal(exc.result) from exc
     declaring = task_records.declaring(ws, task)
     if len(declaring) != 1:
         raise Refused("UNKNOWN_TASK", f"{task} is no record ID whose prefix one registered repository declares")

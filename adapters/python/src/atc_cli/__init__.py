@@ -93,6 +93,11 @@ def usage() -> str:
     return __doc__.strip()
 
 
+def usage_error(message: str) -> int:
+    print(f"usage: atc [--root DIR] <command> [<args>]\natc: error: {message}", file=sys.stderr)
+    return 2
+
+
 def reinstall_command() -> str:
     """How the Owner reinstalls this `atc` (`release_pin.reinstall_command`)."""
     scripts_on_path()
@@ -222,14 +227,13 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
         return 0
     explicit_root, args, error = take_root(args)
     if error:
-        print(error, file=sys.stderr)
-        return 2
+        return usage_error(error)
     if not args or args[0] in ("-h", "--help", "help"):
         print(usage())
         return 0
     command, rest = args[0], args[1:]
     if command not in COMMANDS:
-        print(f"usage: atc [--root DIR] <command> [<args>]\natc: error: unknown command: {command}", file=sys.stderr)
+        usage_error(f"unknown command: {command}")
         scripts_on_path()
         import cli_conventions
         hint = cli_conventions.usage_hint("atc", args)
@@ -263,7 +267,7 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
         sys.argv[0] = program
 
 
-def refused(command: str, rest: list[str], token: str, detail: str, hint: str | None, code: int) -> int:
+def refused(command: str, rest: list[str], token: str, detail: str, hint: str, code: int) -> int:
     """Print a refusal the dispatcher makes before the command runs, under `--json` in the envelope too."""
     scripts_on_path()
     import cli_conventions

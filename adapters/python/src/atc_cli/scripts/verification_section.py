@@ -14,6 +14,11 @@ HEADING = "## Integration verification"
 ARGV_FILE_LINE = re.compile(r"^\s*(?:[-*]\s+)?Verifier argv file:\s*`?([^`\s]+)`?\s*$", re.MULTILINE)
 TIMEOUT_LINE = re.compile(r"^\s*(?:[-*]\s+)?Verifier timeout:\s*`?(\d+(?:\.\d+)?)`?(?:\s*s(?:econds)?)?\s*$", re.MULTILINE)
 DEFAULT_TIMEOUT = 300.0
+LINE_HINT = "add the line Verifier argv file: <path> to that section on main"
+
+
+def file_hint(argv_file: str) -> str:
+    return f"commit {argv_file} on main, or correct the path in AGENTS.md"
 
 
 @dataclass(frozen=True)

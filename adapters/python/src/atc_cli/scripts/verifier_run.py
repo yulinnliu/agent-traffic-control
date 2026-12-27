@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from atc_testkit import cores, stages, workers as host_workers
-from integration_stop import Refused
+from integration_stop import Refused, program_hint
 
 WAIT_GRACE = 30.0  # seconds past the verifier's own wait limit before its clock ends it
 WAIT_POLL = 5.0
@@ -209,7 +209,8 @@ def run_verifier(
                     **tree.popen_kwargs(),
                 )
             except OSError as exc:
-                raise Refused("VERIFIER_NOT_STARTED", f"could not start candidate verifier: {exc}") from exc
+                raise Refused("VERIFIER_NOT_STARTED", f"could not start candidate verifier: {exc}",
+                              hint=program_hint(argv[0])) from exc
             tree.adopt(process)
             started = time.monotonic()
             returncode: int | None = None

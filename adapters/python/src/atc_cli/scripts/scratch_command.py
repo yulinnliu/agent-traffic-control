@@ -102,7 +102,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
-        return cli_conventions.refuse(Refusal(refusal.token, refusal.detail, code=refusal.code), args.json)
+        return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json)
 
 
 if __name__ == "__main__":

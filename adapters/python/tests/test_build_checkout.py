@@ -193,13 +193,15 @@ def test_an_unsuitable_tmp_refuses_the_checkout_with_exit_9(
     monkeypatch.setenv("ATC_TMP", "relative")
     detail = "ATC_TMP is not absolute: relative" + locations.UNSUITABLE_FIX
     assert ws.run("demo", ws.on_main, *form) == 9
-    assert capsys.readouterr() == ("", f"STOP ATC_TMP_UNSUITABLE: {detail}\n")
+    hint = "set ATC_TMP as the line above says"
+    err = f"STOP ATC_TMP_UNSUITABLE: {detail}\nhint: {hint}\n"
+    assert capsys.readouterr() == ("", err)
     assert ws.run("demo", ws.on_main, *form, "--json") == 9
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {
-        "verdict": "REFUSED", "hint": None,
-        "refusal": {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": None}}
-    assert captured.err == f"STOP ATC_TMP_UNSUITABLE: {detail}\n"
+        "verdict": "REFUSED", "hint": hint,
+        "refusal": {"verdict": "REFUSED", "reason": "ATC_TMP_UNSUITABLE", "detail": detail, "hint": hint}}
+    assert captured.err == err
     assert not (ws.root / "worktrees").exists() and len(git(ws.project, "worktree", "list").splitlines()) == 1
 
 
@@ -262,8 +264,8 @@ def test_the_json_names_the_tree_made_and_removed(ws: Ws, form: list[str], capsy
 
 
 def test_an_unknown_project_stops(ws: Ws, capsys: pytest.CaptureFixture[str]) -> None:
-    assert ws.run("nope", ws.on_main) == 1
-    assert capsys.readouterr().err.startswith("STOP UNKNOWN_PROJECT")
+    assert ws.run("nope", ws.on_main) == 2
+    assert capsys.readouterr().err.startswith("ERROR UNKNOWN_PROJECT nope")
 
 
 def test_atc_hook_runs_the_engine_outside_any_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

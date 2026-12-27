@@ -279,18 +279,20 @@ def build_plan(project_path: Path, root: Path = ROOT, target: Target | None = No
     return plan
 
 
-def verification_gate(project_path: Path, tree: Path | None = None) -> str | None:
-    """Why the lock cannot advance to the sync target (GIT_WORKFLOW.md § Lock advancement), or ``None``: the
+def verification_gate(project_path: Path, tree: Path | None = None) -> SyncStop | None:
+    """The stop when the lock cannot advance to the sync target (GIT_WORKFLOW.md § Lock advancement), or ``None``: the
     project's AGENTS.md lacks § Integration verifier source, parsed as `atc integrate` parses it. Every
     revision sync renders carries a manifest, and all of them carry that rule, so it always applies."""
     agents_md = project_path / "AGENTS.md"
     declared = verification_section.declaration(agents_md.read_text(encoding="utf-8")) if agents_md.is_file() else None
     if declared is None:
-        return f"AGENTS.md has no '{verification_section.HEADING}' section"
+        return SyncStop("VERIFICATION_SECTION_MISSING", f"AGENTS.md has no '{verification_section.HEADING}' section")
     if declared.argv_file is None:
-        return f"AGENTS.md '{verification_section.HEADING}' has no 'Verifier argv file:' line"
+        return SyncStop("VERIFICATION_SECTION_MISSING", f"AGENTS.md '{verification_section.HEADING}' has no "
+                                                        "'Verifier argv file:' line", hint=verification_section.LINE_HINT)
     if not (project_path / declared.argv_file).is_file():
-        return f"verifier argv file {declared.argv_file} named by AGENTS.md does not exist"
+        return SyncStop("VERIFICATION_SECTION_MISSING", f"verifier argv file {declared.argv_file} named by AGENTS.md "
+                                                        "does not exist", hint=verification_section.file_hint(declared.argv_file))
     return None
 
 
@@ -514,7 +516,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
         if commit is not None:
             event["commit"] = commit
         if stops:
-            event["stops"] = [{"reason": stop.code, "detail": stop.detail, "hint": stop.hint} for stop in stops]
+            event["stops"] = [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint} for stop in stops]
         EVENTS.append(event)
     line = f"{name} {summary(plan)}"
     if commit:
@@ -527,16 +529,15 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
     if any(item.action == "collision" for item in plan):
         print(f"  hint: {COLLISION_HINT}")
     for stop in stops or []:
-        print(f"  STOP {stop.code}: {stop.detail}")
-        if stop.hint:
-            print(f"  hint: {stop.hint}")
+        print(f"  STOP {stop.token}: {stop.detail}")
+        print(f"  hint: {stop.hint}")
 
 
 def changes(plan: list[PlanItem]) -> bool:
     return any(item.action in ("create", "update", "prune", "collision") for item in plan)
 
 
-def refused(token: str, detail: str, hint: str | None, code: int = cli_conventions.STOP) -> int:
+def refused(token: str, detail: str, hint: str, code: int = cli_conventions.STOP) -> int:
     """Print a refusal on stderr and keep it for `--json`; an ERROR after a STOP replaces it, since it also sets the
     exit code. After a change it is PARTIAL (shared/conformance/CLI.md § Exit codes)."""
     global REFUSAL
@@ -547,16 +548,13 @@ def refused(token: str, detail: str, hint: str | None, code: int = cli_conventio
     return refusal.code
 
 
-class SyncStop(Exception):
-    """A sync commit precondition failed; ``code`` names it in the output. ``restored``: what sync had written was
-    taken back. ``hint``: the fix, by default the code's own."""
+class SyncStop(cli_conventions.Refusal):
+    """A sync commit precondition failed. ``restored``: what sync had written was taken back. ``hint``: the fix, by
+    default the token's own (``STOP_HINTS``)."""
 
-    def __init__(self, code: str, detail: str, restored: bool = False, hint: str | None = None):
-        super().__init__(f"{code} {detail}")
-        self.code = code
-        self.detail = detail
+    def __init__(self, token: str, detail: str, *, restored: bool = False, hint: str | None = None):
+        super().__init__(token, detail, hint or STOP_HINTS[token])
         self.restored = restored
-        self.hint = hint or STOP_HINTS.get(code)
 
 
 def _git(repo: Path, *args: str, check: bool = True, data: str | None = None) -> subprocess.CompletedProcess:
@@ -792,7 +790,7 @@ def commit_sync(project_path: Path, plan: list[PlanItem], source: str, revision:
     except SyncStop as stop:
         restored = take_back(project_path, plan)
         left = "were taken back" if restored else "are left in the checkout"
-        raise SyncStop(stop.code, f"{stop.detail}; the rendered files {left}", restored=restored) from None
+        raise SyncStop(stop.token, f"{stop.detail}; the rendered files {left}", restored=restored) from None
     sha = _git(project_path, "rev-parse", "HEAD").stdout.strip()
     common = Path(_git(project_path, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     record_file = common / "atc" / "integrations.jsonl"
@@ -915,7 +913,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         ignored = ignored_outputs(project_path, plan)
         stops = []
         if gate:
-            stops.append(SyncStop("VERIFICATION_SECTION_MISSING", gate))
+            stops.append(gate)
         if ignored:
             stops.append(SyncStop("IGNORED_OUTPUT", f"Git ignores or excludes: {', '.join(ignored)}"))
         contract = testkit_contract.problems(project_path)
@@ -1066,8 +1064,8 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
     except SyncStop as stop:
         if EVENTS is not None and TARGET_EVENT is None:
             TARGET_EVENT = {"revision": None, "tag": None, "named": revision is not None,
-                            "stops": [{"reason": stop.code, "detail": stop.detail, "hint": stop.hint}]}
-        return refused(stop.code, stop.detail, stop.hint)
+                            "stops": [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint}]}
+        return refused(stop.token, stop.detail, stop.hint)
 
 
 def _run(args: argparse.Namespace, mode: str, root: Path) -> int:

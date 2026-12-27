@@ -46,8 +46,8 @@ class Check:
 
 
 def _stopped(name: str, stop: sync_project.SyncStop) -> Check:
-    return Check(name, "WARN" if stop.code == "CONTENT_CACHE_MISSING" else "ERROR",
-                 f"{stop.code}: {stop.detail}" + (f"; fix: {stop.hint}" if stop.hint else ""))
+    return Check(name, "WARN" if stop.token == "CONTENT_CACHE_MISSING" else "ERROR",
+                 f"{stop.token}: {stop.detail}; fix: {stop.hint}")
 
 
 def open_target(stack: contextlib.ExitStack, root: Path) -> tuple[sync_project.Target | None, Check]:

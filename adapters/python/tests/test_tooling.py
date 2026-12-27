@@ -513,17 +513,21 @@ def test_verification_gate_stops_the_project_before_writing(tmp_path: Path, tmp_
     root, project = make_workspace(tmp_path, tmp_path_factory)
     write(root / "shared/governance/GIT_WORKFLOW.md", "# GIT_WORKFLOW.md\n\n## Integration verifier source\n")
     agents = (project / "AGENTS.md").read_text(encoding="utf-8")
-    for text, problem in (
-        (agents.replace("## Integration verification", "## Notes"), "has no '## Integration verification' section"),
-        (agents.replace("- Verifier argv file:", "- Verifier:"), "has no 'Verifier argv file:' line"),
-        (agents.replace("scripts/integration-verify.json", "scripts/missing.json"), "verifier argv file scripts/missing.json named by AGENTS.md does not exist"),
+    for text, problem, hint in (
+        (agents.replace("## Integration verification", "## Notes"), "has no '## Integration verification' section",
+         sync_project.STOP_HINTS["VERIFICATION_SECTION_MISSING"]),
+        (agents.replace("- Verifier argv file:", "- Verifier:"), "has no 'Verifier argv file:' line",
+         "add the line Verifier argv file: <path> to that section on main"),
+        (agents.replace("scripts/integration-verify.json", "scripts/missing.json"),
+         "verifier argv file scripts/missing.json named by AGENTS.md does not exist",
+         "commit scripts/missing.json on main, or correct the path in AGENTS.md"),
     ):
         write(project / "AGENTS.md", text)
         capsys.readouterr()
         assert sync_project.run("sync", [("demo", project)], root) == 1
         out = capsys.readouterr().out
         assert "STOP VERIFICATION_SECTION_MISSING: AGENTS.md" in out or "STOP VERIFICATION_SECTION_MISSING: verifier" in out
-        assert problem in out
+        assert problem in out and f"  hint: {hint}\n" in out
         assert not (project / ".atc").exists() and (project / "AGENTS.md").read_text(encoding="utf-8") == text
     write(project / "AGENTS.md", agents)
     assert sync_project.run("sync", [("demo", project)], root) == 0

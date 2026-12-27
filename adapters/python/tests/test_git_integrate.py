@@ -509,6 +509,7 @@ def test_missing_verifier_is_reported_without_traceback(
     assert integrate(repo, "topic", tip) == 2
     error = capsys.readouterr().err
     assert refusal(error)[0] == "ERROR VERIFIER_NOT_FOUND the verifier executable atc-verifier-command-that-does-not-exist is not on PATH"
+    assert refusal(error)[1].startswith("hint: install atc-verifier-command-that-does-not-exist or correct the argv file")
     assert "Traceback" not in error
     assert main_tip(repo) == before
     assert run_git(repo, "worktree", "list").count("\n") == 0
@@ -704,7 +705,8 @@ def test_an_unsuitable_root_exits_nine_before_anything_is_created(
     monkeypatch.setenv("ATC_TMP", value)
     before = sorted(atc_tmp.iterdir())
     assert integrate(repo, "topic", tip) == 9
-    assert capsys.readouterr().err.splitlines()[-1].startswith("STOP " + locations.UNSUITABLE)
+    first, after = refusal(capsys.readouterr().err)
+    assert first.startswith("STOP " + locations.UNSUITABLE) and after == "hint: set ATC_TMP as the line above says"
     assert sorted(atc_tmp.iterdir()) == before and main_tip(repo) != tip
 
 
@@ -721,7 +723,7 @@ def test_a_candidates_directory_that_cannot_be_created_exits_nine(
         mkdir(self, *args, **kwargs)
     monkeypatch.setattr(Path, "mkdir", refusing)
     assert integrate(repo, "topic", tip) == 9
-    assert capsys.readouterr().err.splitlines()[-1].startswith("STOP " + locations.UNSUITABLE + ": cannot be created")
+    assert refusal(capsys.readouterr().err)[0].startswith("STOP " + locations.UNSUITABLE + ": cannot be created")
 
 
 @pytest.mark.integration
@@ -736,7 +738,7 @@ def test_a_linked_candidates_directory_exits_nine(
     else:
         (atc_tmp / "candidates").symlink_to(target, target_is_directory=True)
     assert integrate(repo, "topic", tip) == 9
-    assert capsys.readouterr().err.splitlines()[-1].startswith("STOP " + locations.UNSUITABLE) and list(target.iterdir()) == []
+    assert refusal(capsys.readouterr().err)[0].startswith("STOP " + locations.UNSUITABLE) and list(target.iterdir()) == []
 
 
 def test_text_mode_warns_when_candidate_worktree_is_retained(
@@ -795,6 +797,18 @@ def test_empty_declared_argv_file_is_refused(repo: Path, capsys: pytest.CaptureF
     first, _ = refusal(capsys.readouterr().err)
     assert first.startswith("ERROR VERIFIER_ARGV_INVALID AGENTS.md declares the verifier argv file verify.json")
     assert main_tip(repo) == before
+
+
+@pytest.mark.integration
+def test_a_declared_argv_file_main_does_not_hold_names_the_file_to_commit(
+        repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    run_git(repo, "rm", "-q", "verify.json")
+    run_git(repo, "commit", "-q", "-m", "no argv file")
+    tip = topic(repo, {"a.txt": "a2\n"})
+    assert integrate(repo, "topic", tip) == 2
+    first, hint = refusal(capsys.readouterr().err)
+    assert first.startswith("ERROR VERIFIER_ARGV_INVALID ") and "holds no verify.json" in first
+    assert hint == "hint: commit verify.json on main, or correct the path in AGENTS.md"
 
 
 @pytest.mark.integration
@@ -1310,12 +1324,13 @@ def test_the_declared_argv_and_timeout_are_the_defaults(repo: Path, capsys: pyte
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("agents", [
-    "# AGENTS.md\n\nNo section.\n",
-    "# AGENTS.md\n\n## Integration verification\n\n- Verifier timeout: 60\n",
-])
+@pytest.mark.parametrize(("agents", "hint"), [
+    ("# AGENTS.md\n\nNo section.\n", "obtain the section from the owner"),
+    ("# AGENTS.md\n\n## Integration verification\n\n- Verifier timeout: 60\n",
+     "add the line Verifier argv file: <path> to that section on main"),
+], ids=["no section", "no argv line"])
 def test_a_main_without_the_verification_section_stops(
-    repo: Path, capsys: pytest.CaptureFixture[str], agents: str,
+    repo: Path, capsys: pytest.CaptureFixture[str], agents: str, hint: str,
 ) -> None:
     commit(repo, "AGENTS.md", "# AGENTS.md\n\n## Task records\n\n- Task prefix: ATC\n\n" + agents)
     tip = topic(repo, {"a.txt": "a2\n"})
@@ -1323,7 +1338,7 @@ def test_a_main_without_the_verification_section_stops(
     assert integrate(repo, "topic", tip) == 1
     first, after = refusal(capsys.readouterr().err)
     assert first.startswith(f"STOP VERIFICATION_SECTION_MISSING: AGENTS.md at main {before[:12]}")
-    assert after.startswith("hint: obtain the section from the owner")
+    assert after.startswith(f"hint: {hint}")
     assert main_tip(repo) == before
     assert run_git(repo, "worktree", "list").count("\n") == 0
 
@@ -1570,12 +1585,14 @@ def test_a_verifier_that_cannot_start_is_an_error(repo: Path, capsys: pytest.Cap
     ["ATC-0001", "--rebased", "0" * 40],
     ["ATC-0001", "--task", "ATC-0001"],
 ], ids=["no ID", "reviewed flag", "owner words", "owner run", "rebased", "task flag"])
-def test_removed_and_missing_arguments_take_the_usage_error_form(repo: Path, capsys: pytest.CaptureFixture[str],
+def test_removed_and_missing_arguments_are_usage_errors(repo: Path, capsys: pytest.CaptureFixture[str],
                                                                  args: list[str]) -> None:
-    assert gi.main(args, root=repo.parent) == 2
+    with pytest.raises(SystemExit) as stopped:
+        gi.main(args, root=repo.parent)
+    assert stopped.value.code == 2
     lines = capsys.readouterr().err.splitlines()
-    assert lines[0].startswith("ERROR USAGE ")
-    assert len(lines) == 1
+    assert lines[0].startswith("usage: atc integrate ")
+    assert lines[-1].startswith("atc integrate: error: ")
 
 
 @pytest.mark.integration
@@ -1694,8 +1711,9 @@ def workspace(repo: Path) -> Path:
 def test_atc_hands_its_root_to_integrate(repo: Path, workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     args = [tip]
-    assert atc_cli.main(["--root", str(workspace), "integrate", "--repo", str(repo), *args]) == 2
-    assert refusal(capsys.readouterr().err)[0].startswith("ERROR USAGE unrecognized arguments: --repo")
+    with pytest.raises(SystemExit) as stopped:
+        atc_cli.main(["--root", str(workspace), "integrate", "--repo", str(repo), *args])
+    assert stopped.value.code == 2 and "error: unrecognized arguments: --repo" in capsys.readouterr().err
     assert atc_cli.main(["--root", str(workspace), "integrate", "ATC-0001", "--sha", *args]) == 0
     assert main_tip(repo) == tip
 

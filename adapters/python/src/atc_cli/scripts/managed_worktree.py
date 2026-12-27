@@ -19,6 +19,7 @@ import tomllib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import cli_conventions
 import git_preflight as gp
 from atc_testkit import locations, owner as candidate_owner
 import workspace_files
@@ -49,6 +50,7 @@ HINTS = {
     "PERMISSION_DENIED": "sandbox, ACL or a busy directory; leave the directory or get approval, then run it again",
     "UNSUPPORTED_ENVIRONMENT": "a local capability is missing; fix it before running it again",
     "CANDIDATE_LEFTOVER": "the next atc test prunes it",
+    "CANDIDATE_IN_USE": "its run is still going; leave it until that ends",
 }
 ENVIRONMENT_CODES = {"MAP_INVALID", "UNKNOWN_PROJECT", "PERMISSION_DENIED", "UNSUPPORTED_ENVIRONMENT"}
 
@@ -60,9 +62,12 @@ class Result:
     detail: str = ""
     evidence: dict = field(default_factory=dict)
 
-    def hint(self, task: str = "<ID>") -> str | None:
-        hint = HINTS.get(self.code)
-        return hint.format(task=task) if hint else None
+
+def refusal(result: Result, task: str = "ID") -> cli_conventions.Refusal:
+    """``result`` as the refusal a command prints: exit 2 when the environment or the map is at fault."""
+    detail = ": ".join(filter(None, (result.target, result.detail)))
+    return cli_conventions.Refusal(result.code, detail, HINTS[result.code].format(task=task),
+                                   cli_conventions.ERROR if result.code in ENVIRONMENT_CODES else cli_conventions.STOP)
 
 
 class Stop(Exception):

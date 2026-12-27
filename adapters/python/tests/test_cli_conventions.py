@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import io
 import json
 import re
@@ -263,6 +264,9 @@ def test_remove_asks_on_stderr_and_an_end_of_input_is_no(
         assert worktrees.is_dir() and path.read_bytes() == before
 
 
+UNNAMED_HINT = "docs/TESTKIT.md and docs/ATC_HOME.md say what TMP_UNSUITABLE asks for"  # no TESTKIT_HINTS row
+
+
 @pytest.mark.parametrize(("command", "argv"), [("test", ["--candidate"]), ("integrate", [])],
                          ids=["candidate", "integrate"])
 def test_a_candidate_run_the_testkit_refuses_prints_its_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -276,8 +280,9 @@ def test_a_candidate_run_the_testkit_refuses_prints_its_refusal(tmp_path: Path, 
     assert call(["--root", str(tmp_path), command, TASK, *argv, "--json"]) == 9
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert list(result.values())[:4] == [f"atc {command}", "REFUSED", 9, None]
-    assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("REFUSED", "TMP_UNSUITABLE") and captured.err == "STOP TMP_UNSUITABLE: too long\n"
+    assert list(result.values())[:4] == [f"atc {command}", "REFUSED", 9, UNNAMED_HINT]
+    assert (result["refusal"]["verdict"], result["refusal"]["reason"]) == ("REFUSED", "TMP_UNSUITABLE")
+    assert captured.err == f"STOP TMP_UNSUITABLE: too long\nhint: {UNNAMED_HINT}\n"
 
 
 @pytest.mark.parametrize("argv", [["create", "a title"], ["update", TASK, "--title", "t"], ["list"], ["resume", TASK],
@@ -291,13 +296,14 @@ def test_a_task_command_the_testkit_refuses_prints_its_refusal(tmp_path: Path, m
         raise task_command.locations.Refusal("TMP_UNSUITABLE", "too long")
     monkeypatch.setattr(task_command.task_records, "workspace", refuse)
     assert call(["--root", str(tmp_path), "task", *argv]) == 9
-    assert capsys.readouterr() == ("", "STOP TMP_UNSUITABLE: too long\n")
+    err = f"STOP TMP_UNSUITABLE: too long\nhint: {UNNAMED_HINT}\n"
+    assert capsys.readouterr() == ("", err)
     assert call(["--root", str(tmp_path), "task", *argv, "--json"]) == 9
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {
-        "command": f"atc task {argv[0]}", "verdict": "REFUSED", "exit_code": 9, "hint": None,
-        "refusal": {"verdict": "REFUSED", "reason": "TMP_UNSUITABLE", "detail": "too long", "hint": None}}
-    assert captured.err == "STOP TMP_UNSUITABLE: too long\n"
+        "command": f"atc task {argv[0]}", "verdict": "REFUSED", "exit_code": 9, "hint": UNNAMED_HINT,
+        "refusal": {"verdict": "REFUSED", "reason": "TMP_UNSUITABLE", "detail": "too long", "hint": UNNAMED_HINT}}
+    assert captured.err == err
 
 
 @pytest.mark.parametrize(("name", "token"), [("Bad_Name", "PROJECT_NAME_INVALID"), ("root", "PROJECT_NAME_RESERVED")])
@@ -382,3 +388,130 @@ def test_every_command_a_hint_names_exists() -> None:
                     assert {f"atc {command}", f"atc {command} {leaf}"} & leaves, hint
     assert {word for word, hint in cli_conventions.HINTS["atc"].items() if "atc-maintain" in hint} == (
         set(maintain.COMMANDS) - set(atc_cli.COMMANDS))
+
+
+# Every refusal carries its fix (CLI.md § Output)
+
+SCRIPTS = Path(cli_conventions.__file__).parent
+MAINTAINER = {"maintain", "release_check", "validate_workspace", "policies"}  # serve atc-maintain alone
+HINT_THIRD = {"Refusal", "_stop", "_error", "_refuse", "refused"}
+TOKEN = re.compile(r"[A-Z][A-Z0-9]*(_[A-Z0-9]+)+|[A-Z]{2,}")
+
+
+def constructed() -> list[tuple[str, ast.Call, str]]:
+    """Each call by a plain or a dotted name in the modules of `atc`, with its module and the name's last part."""
+    found = []
+    for path in sorted(SCRIPTS.glob("*.py")):
+        if path.stem in MAINTAINER:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) != "locations.Refusal":
+                found.append((path.stem, node, ast.unparse(node.func).rpartition(".")[2]))
+    return found
+
+
+def tokens_of(node: ast.expr) -> set[str]:
+    return {part.value for part in ast.walk(node)
+            if isinstance(part, ast.Constant) and isinstance(part.value, str) and TOKEN.fullmatch(part.value)}
+
+
+def hint_of(call: ast.Call, position: int | None) -> ast.expr | None:
+    named = next((keyword.value for keyword in call.keywords if keyword.arg == "hint"), None)
+    return named or (call.args[position] if position is not None and len(call.args) > position else None)
+
+
+def test_no_refusal_is_made_without_a_hint() -> None:
+    seen, wrong = 0, []
+    for module, call_, name in constructed():
+        if name not in HINT_THIRD or not call_.args:
+            continue
+        seen += 1
+        hint = hint_of(call_, 2)
+        if hint is None or (isinstance(hint, ast.Constant) and not hint.value) or ".get(" in ast.unparse(hint):
+            wrong.append(f"{module}:{call_.lineno}")
+    assert seen > 80 and wrong == []
+
+
+def test_each_token_that_takes_its_hint_from_a_table_has_a_row() -> None:
+    """The literals of the calls, and those a relay hands on: a missing row is a KeyError in the refusal."""
+    import git_preflight
+    import integration_stop
+    import managed_worktree
+    import push
+    import sync_project
+    import verifier_turn
+    from atc_testkit import workers
+    tables = {"Refused": integration_stop.NEXT, "stop": integration_stop.NEXT, "SyncStop": sync_project.STOP_HINTS,
+              "Result": managed_worktree.HINTS}
+    relays = {"task_authority": ("Stop", integration_stop.NEXT), "content": ("ContentError", sync_project.STOP_HINTS),
+              "manifest": ("ManifestError", sync_project.STOP_HINTS)}
+    needed: list[tuple[str, str, dict]] = [
+        ("verifier_turn", verifier_turn.TIMEOUT, integration_stop.NEXT),
+        ("integration_candidate", workers.WAIT_TIMEOUT, integration_stop.NEXT)]
+    for module, call_, name in constructed():
+        if not call_.args:
+            continue
+        where = f"{module}:{call_.lineno}"
+        if name in tables and hint_of(call_, None) is None:
+            needed += [(where, token, tables[name]) for token in tokens_of(call_.args[0]) - {"OK"}]
+        elif module in relays and name == relays[module][0]:
+            needed += [(where, token, relays[module][1]) for token in tokens_of(call_.args[0])]
+        elif module == "git_preflight" and name in ("report", "unpublished_stop"):
+            stops = tokens_of(call_.args[0]) == {"STOP"}
+            needed += [(where, token, git_preflight.NEXT) for token in tokens_of(call_.args[-1] if len(call_.args) < 3
+                                                                                 else call_.args[1]) if stops]
+    origin = next(node for node in ast.parse((SCRIPTS / "git_preflight.py").read_text(encoding="utf-8")).body
+                  if isinstance(node, ast.FunctionDef) and node.name == "origin_stop")
+    behind = {token for node in ast.walk(origin) if isinstance(node, ast.Return) and node.value
+              for token in tokens_of(node.value)}
+    assert behind == {"MAIN_BEHIND_ORIGIN", "MAIN_DIVERGED_FROM_ORIGIN"}
+    for token in (*behind, "FETCH_FAILED"):
+        needed += [("push", token, push.REFUSE_HINTS), ("git_preflight", token, git_preflight.NEXT)]
+    assert len(needed) > 80
+    assert [(where, token) for where, token, table in needed if not table.get(token)] == []
+
+
+def test_every_refusal_class_prints_its_hint_and_then_its_extra_lines() -> None:
+    import integration_stop
+    import managed_worktree
+    import sync_project
+    from atc_testkit import locations
+    refusals = [cli_conventions.Refusal("X", "d", "fix it"), integration_stop.Refused("RUNTIME", "d"),
+                integration_stop.stop("REF_DRIFT", "d"), sync_project.SyncStop("NO_MANIFEST", "d"),
+                managed_worktree.refusal(managed_worktree.Result("ALREADY_EXISTS", "t"), "DEMO-0001"),
+                cli_conventions.from_testkit(locations.Refusal("MUTANTS_RUNNING", "d"))]
+    for refusal in refusals:
+        refusal.extra = ["  more"]
+        assert refusal.hint and refusal.lines()[1:] == [f"hint: {refusal.hint}", "  more"]
+        assert refusal.as_dict()["hint"] == refusal.hint
+    assert refusals[4].hint == "atc task resume DEMO-0001"
+    assert [refusal.code for refusal in refusals] == [1, 2, 1, 1, 1, 9]
+
+
+@pytest.mark.parametrize("argv", [
+    ["push", "--all", "demo"], ["guard", "--yes"], ["task", "create"], ["task", "create", "--scope", "s"],
+    ["task", "create", "a title", "--file", "TITLED"], ["task", "create", "--file", "UNTITLED"], ["integrate"],
+], ids=" ".join)
+@pytest.mark.parametrize("as_json", [[], ["--json"]], ids=["text", "json"])
+def test_a_usage_error_found_after_parsing_is_text_and_changes_nothing(
+        argv: list[str], as_json: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """The workspace has no map worth reading, so a command that read it first would refuse with another token."""
+    root = tmp_path / "ws"
+    root.mkdir()
+    for name, text in (("TITLED", "# a title\n"), ("UNTITLED", "## Scope\n\ns\n")):
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    argv = [str(tmp_path / part) if part in ("TITLED", "UNTITLED") else part for part in argv]
+    assert call(["--root", str(root), *argv, *as_json]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err.startswith("usage: atc ") and ": error: " in captured.err
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize(("given", "example"), [("demo-0001", "DEMO-0001"), ("demo", "TRIP-0001")])
+def test_a_malformed_task_id_shows_the_form(given: str, example: str) -> None:
+    import task_records
+    with pytest.raises(cli_conventions.Refusal) as stopped:
+        task_records.require_id(given)
+    assert (stopped.value.token, stopped.value.code) == ("TASK_INVALID", 2)
+    assert stopped.value.hint == f"task IDs are upper case, a prefix and a number: {example}"

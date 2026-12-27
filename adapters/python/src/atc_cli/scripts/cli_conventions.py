@@ -26,15 +26,17 @@ VERBOSE_HELP = "add detail lines after the verdict"
 
 
 class Refusal(Exception):
-    """A STOP or ERROR with its reason, detail and the concrete fix (CLI.md § Output)."""
+    """A STOP or ERROR with its reason, detail and the concrete fix (CLI.md § Output); ``extra`` holds the lines
+    after the hint."""
 
-    def __init__(self, token: str, detail: str, hint: str | None = None, code: int = STOP) -> None:
+    def __init__(self, token: str, detail: str, hint: str, code: int = STOP) -> None:
         super().__init__(f"{token} {detail}")
         self.token, self.detail, self.hint, self.code = token, detail, hint, code
+        self.extra: list[str] = []
 
     def lines(self) -> list[str]:
         head = f"ERROR {self.token} {self.detail}" if self.code == ERROR else f"STOP {self.token}: {self.detail}"
-        return [head, *([f"hint: {self.hint}"] if self.hint else [])]
+        return [head, f"hint: {self.hint}", *self.extra]
 
     def as_dict(self) -> dict:
         return {"verdict": EXIT_NAMES.get(self.code, str(self.code)), "reason": self.token, "detail": self.detail,
@@ -47,6 +49,25 @@ def after_change(refusal: Refusal, changed: Sequence[str]) -> Refusal:
         refusal.code = PARTIAL
         refusal.detail = f"{refusal.detail}; changed: {', '.join(changed)}"
     return refusal
+
+
+# The hints of the tokens `atc_testkit` refuses with, which it prints without one.
+TESTKIT_HINTS = {
+    "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",
+    "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
+    "SCRATCH_TREE_EXISTS": "atc scratch clean ID deletes the task's scratches",
+    "SHA_NOT_FOUND": "name a commit of the task's repository",
+    "MUTANTS_RUNNING": "wait for that run to end; one --mutants run uses a scratch at a time",
+    "TREE_NOT_PRISTINE": "atc scratch clean ID, then run again to export the tree anew",
+    "VENV_MISSING": "atc scratch clean ID, then run again to rebuild the scratch",
+}
+
+
+def from_testkit(error, hint: str | None = None, code: int | None = None) -> Refusal:
+    """The refusal ``error`` of `atc_testkit.locations.Refusal` as this package's, with ``hint`` and ``code`` in place
+    of the token's own hint and the error's own exit code when given."""
+    own = TESTKIT_HINTS.get(error.token, f"docs/TESTKIT.md and docs/ATC_HOME.md say what {error.token} asks for")
+    return Refusal(error.token, error.detail, hint or own, error.code if code is None else code)
 
 
 class Steps:

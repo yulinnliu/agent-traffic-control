@@ -262,7 +262,7 @@ def test_a_failed_update_puts_the_record_and_the_index_back(ws: Workspace, capsy
             def git(repo, *args, **kwargs):
                 if args[0] == "add":
                     raise (OSError("git cannot start") if failing == "start"
-                           else task_records.Refusal("GIT_FAILED", "git add", code=2))
+                           else task_records.Refusal("GIT_FAILED", "git add", "fix it", 2))
                 return real(repo, *args, **kwargs)
             patched.setattr(task_records, "git", git)
         else:
@@ -292,7 +292,7 @@ def test_an_update_says_when_the_record_could_not_be_put_back(ws: Workspace, cap
 
     def git(repo, *args, **kwargs):
         if args[0] == "commit":
-            raise task_records.Refusal("GIT_FAILED", "git commit", code=2)
+            raise task_records.Refusal("GIT_FAILED", "git commit", "fix it", 2)
         return subprocess.CompletedProcess(args, 1, "", "") if args[0] == "restore" else real(repo, *args, **kwargs)
     monkeypatch.setattr(task_records, "git", git)
     status, _, err = ws.cli(capsys, "update", "DEMO-0001", "--decision", "x", cwd=ws.repo)
@@ -319,6 +319,21 @@ def test_create_takes_a_brief_without_tests_as_none(ws: Workspace, tmp_path: Pat
     assert status == 0, err
     data = yaml.safe_load((created(ws) / TASKS_DIR / "DEMO-0001.yaml").read_text(encoding="utf-8"))
     assert data["tests"] == "none"
+
+
+@pytest.mark.parametrize("content", [None, b"# widget \xff\n"], ids=["missing", "not UTF-8"])
+@pytest.mark.parametrize("command", ["create", "update"])
+def test_a_brief_that_cannot_be_read_is_refused(ws: Workspace, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                                command: str, content: bytes | None) -> None:
+    brief = tmp_path / "brief.md"
+    if content is not None:
+        brief.write_bytes(content)
+    before = run_git(ws.repo, "for-each-ref")
+    argv = [command, *(["DEMO-0001"] if command == "update" else []), "--file", str(brief)]
+    status, out, err = ws.cli(capsys, *argv, cwd=ws.repo)
+    line, hint = err.splitlines()
+    assert (status, out) == (2, "") and line.startswith(f"ERROR FILE_UNREADABLE {brief}: ")
+    assert hint == f"hint: {task_records.FILE_HINT}" and run_git(ws.repo, "for-each-ref") == before
 
 
 def test_create_takes_the_repository_from_origin(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:

@@ -78,10 +78,7 @@ def resolve(repo: str, sha: str, task: tuple[str, str | None] | None = None) -> 
 
 def task_of(repo: str, task_id: str) -> tuple[str, str | None]:
     """(ID, branch) of the task record ``task_id`` in ``repo``; TASK_INVALID or UNKNOWN_TASK otherwise."""
-    if not task_records.RECORD_ID.fullmatch(task_id):
-        raise cli_conventions.Refusal("TASK_INVALID", f"{task_id!r} is not a task ID such as ATC-0101",
-                                      "name a task record ID such as ATC-0101", cli_conventions.ERROR)
-    branch, _record = task_records.task_record(Path(repo), task_id)
+    branch, _record = task_records.task_record(Path(repo), task_records.require_id(task_id))
     return task_id, branch
 
 
@@ -161,9 +158,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
         workspace = managed_worktree.load_workspace(root, environ)
         project = managed_worktree.project_named(workspace, args.project)
     except managed_worktree.Stop as stop:
-        found = stop.result
-        refusal = cli_conventions.Refusal(found.code, f"{found.target}: {found.detail}", found.hint())
-        return cli_conventions.refuse(refusal, args.json)
+        return cli_conventions.refuse(managed_worktree.refusal(stop.result), args.json)
     try:
         task = task_of(project.repo, args.task) if args.task is not None else None
         commit = resolve(project.repo, args.sha, task)
@@ -178,8 +173,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     except cli_conventions.Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
-        return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code),
-                                      args.json)
+        return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json)
     if args.json:
         print(json.dumps({"verdict": verdict, "project": project.name, "commit": commit,
                           "tree": str(path / testkit_checkout.TREE if args.remove and args.no_git else path),

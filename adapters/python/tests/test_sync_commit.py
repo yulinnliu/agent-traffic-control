@@ -262,7 +262,7 @@ def test_sync_targets_the_release_an_index_install_names(tmp_path: Path, tmp_pat
     monkeypatch.setattr(cli_conventions, "package_version", lambda: "0.0.3")
     with pytest.raises(sync_project.SyncStop) as stopped:
         sync_project.resolve_target(root, None)
-    assert stopped.value.code == "RELEASE_NOT_ON_MAIN" and f"v0.0.3 ({side[:12]})" in stopped.value.detail
+    assert stopped.value.token == "RELEASE_NOT_ON_MAIN" and f"v0.0.3 ({side[:12]})" in stopped.value.detail
 
 
 def test_a_project_ahead_of_the_latest_release_is_left_alone(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]) -> None:

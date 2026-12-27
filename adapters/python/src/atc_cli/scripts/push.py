@@ -28,7 +28,8 @@ REFUSE_HINTS = {
     "FETCH_FAILED": "restore access to origin (network, credentials), then run again",
     "MAIN_BEHIND_ORIGIN": "fast-forward local main to origin/main (git merge --ff-only origin/main), then run again",
     "MAIN_DIVERGED_FROM_ORIGIN": "the Owner decides how the local-only main commits reach origin",
-    "UNRECORDED_COMMITS": "only integrated or synced commits are pushed; integrate the topic with atc integrate ID",
+    "UNRECORDED_COMMITS": "only integrated or synced commits are pushed; integrate the topic with atc integrate ID; a "
+                          "repair of a broken check command follows docs/WORKFLOW.md § 5",
     "GATE_FAILED": "fix what the pre-push hook's output names, integrate the fix, then run again",
     "PUSH_FAILED": "read git's message, fix the remote or access, then run again",
     "REMOTE_MISMATCH": "origin/main is not at the pushed SHA; fetch and check again",
@@ -105,7 +106,7 @@ def assess(name: str, repo: Path, steps: cli_conventions.Steps) -> tuple[cli_con
     report, listing = gp.push_state(repo, "main")
     if report.verdict != "PUSH":
         steps.done("ledger", report.reason)
-        return cli_conventions.Refusal(report.reason, f"{name}: {report.detail}", REFUSE_HINTS.get(report.reason)), None
+        return cli_conventions.Refusal(report.reason, f"{name}: {report.detail}", REFUSE_HINTS[report.reason]), None
     if listing["origin_main_tip"] is None:
         steps.done("ledger", "origin has no main")
         return cli_conventions.Refusal("NO_ORIGIN_MAIN", f"{name}: origin has no main",
@@ -172,11 +173,10 @@ def git_failed(name: str, exc: Exception) -> cli_conventions.Refusal:
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
     if args.all and args.names:
-        return cli_conventions.refuse(cli_conventions.Refusal(
-            "USAGE", "name repositories or pass --all, not both", "atc push NAME... | --all",
-            cli_conventions.ERROR), args.json)
+        parser.error("name repositories or pass --all, not both")
     check = args.check or not (args.all or args.names)
     try:
         targets = repositories(root, args.names)

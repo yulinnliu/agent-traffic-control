@@ -526,15 +526,8 @@ class _Human:
         return getattr(self.stream, name)
 
 
-class _Parser(argparse.ArgumentParser):
-    """Argument errors take the `ERROR <TOKEN> <detail>` form of § Command results."""
-
-    def error(self, message: str):
-        raise Refused("USAGE", message)
-
-
 def build_parser() -> argparse.ArgumentParser:
-    parser = _Parser(prog="atc integrate", allow_abbrev=False, **cli_conventions.form(
+    parser = cli_conventions.Parser(prog="atc integrate", allow_abbrev=False, **cli_conventions.form(
         "Fast-forward main to a task's reviewed branch through a verified candidate. The Owner runs it.",
         "The reviewed SHA is the one the newest PASS review report of the task names\n"
         "(~/.atc/reports/ID-SHA-review.md), or --sha. The branch is the one the task record names; commits after\n"
@@ -570,7 +563,7 @@ def _print_stop_report(report: gp.Report, payload: dict, as_json: bool) -> None:
         print(json.dumps({**payload, "preflight": report.as_dict(), "refusal": _report_refusal(report)}, indent=2))
 
 
-def _print_refusal(refusal: Refused, payload: dict, as_json: bool) -> None:
+def _print_refusal(refusal: cli_conventions.Refusal, payload: dict, as_json: bool) -> None:
     print("\n".join(refusal.lines()), file=sys.stderr)
     if as_json:
         print(json.dumps({**payload, "refusal": refusal.as_dict()}, indent=2))
@@ -666,11 +659,7 @@ def _name_paths(target: Target) -> None:
 
 
 def main(argv: list[str] | None = None, root: Path = hw.ROOT, cwd: str | None = None) -> int:
-    try:
-        args = build_parser().parse_args(argv)
-    except Refused as refusal:
-        print("\n".join(refusal.lines()), file=sys.stderr)
-        return refusal.code
+    args = build_parser().parse_args(argv)
     with _human_streams(args.json), gp.memo():
         return _main(args, root, cwd)
 
@@ -730,9 +719,8 @@ def _main(args: argparse.Namespace, root: Path, cwd: str | None) -> int:
         code, result = integrate(target, steps)
         result = {**payload, **result}
     except locations.Refusal as refusal:
-        return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code),
-                                      args.json, **payload)
-    except Refused as refusal:
+        return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json, **payload)
+    except cli_conventions.Refusal as refusal:
         _print_refusal(refusal, payload, args.json)
         return refusal.code
     except (GitError, RuntimeError) as exc:
@@ -831,8 +819,8 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT, cwd: str | N
                 print(f"WARNING {warning}", file=sys.stderr)
             return verify(target, as_json, steps)
         except locations.Refusal as refusal:
-            return cli_conventions.refuse(cli_conventions.Refusal(refusal.token, refusal.detail, code=refusal.code), as_json)
-        except Refused as refusal:
+            return cli_conventions.refuse(cli_conventions.from_testkit(refusal), as_json)
+        except cli_conventions.Refusal as refusal:
             _print_refusal(refusal, {"command": "test"}, as_json)
             return refusal.code
         except (GitError, RuntimeError) as exc:

@@ -109,12 +109,12 @@ class ProblemsFound(Refusal):
         self.problems = problems
 
 
-def _stop(token: str, detail: str, hint: str | None = None) -> Refusal:
+def _stop(token: str, detail: str, hint: str) -> Refusal:
     """A refusal by the state found (shared/conformance/CLI.md § Exit codes)."""
     return Refusal(token, detail, hint)
 
 
-def _error(token: str, detail: str, hint: str | None = None) -> Refusal:
+def _error(token: str, detail: str, hint: str) -> Refusal:
     """Invalid input or a failed step (shared/conformance/CLI.md § Exit codes)."""
     return Refusal(token, detail, hint, cli_conventions.ERROR)
 
@@ -214,10 +214,8 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
     if url and not URL.match(url):
         raise _error("URL_INVALID", f"--url {url} is not a URL",
                       f"place an existing checkout at projects/{name} and run it without --url")
-    try:  # the content repository first: a workspace that cannot sync gets no clone and no registration
-        sync_project.content_repository(root)
-    except sync_project.SyncStop as stop:
-        raise _stop(stop.code, stop.detail, stop.hint)
+    # The content repository first: a workspace that cannot sync gets no clone and no registration.
+    sync_project.content_repository(root)
     project = root / "projects" / name
     if url:
         if not project.exists():
@@ -238,8 +236,6 @@ def _added(root: Path, name: str, url: str | None, skills: list[str], verbose: b
     try:
         with sync_project.exported_target(root, None) as target:
             return _add_from(root, name, project, skills, target, text, verbose)
-    except sync_project.SyncStop as stop:
-        raise _stop(stop.code, stop.detail, stop.hint)
     except ValueError as exc:
         raise _error("SYNC", f"{name}: {exc}", "the project's AGENTS.md, CLAUDE.md and .atc/ files must be UTF-8 text, "
                       "and the canonical skills valid; workspace.yaml is unchanged; then run the same atc add again")

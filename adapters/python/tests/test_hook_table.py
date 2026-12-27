@@ -1157,8 +1157,9 @@ def test_guard_reports_a_table_that_does_not_compose(workspace, home, capsys):
 def test_guard_refuses_a_missing_workspace_and_a_bare_yes(tmp_path, home, capsys):
     assert guard.main([], root=tmp_path, home=home) == 1
     assert capsys.readouterr().err.startswith("STOP WORKSPACE_MISSING: ")
-    (tmp_path / "workspace.yaml").write_text("version: 1\n", encoding="utf-8")
-    assert guard.main(["--yes"], root=tmp_path, home=home) == 2
+    with pytest.raises(SystemExit) as stopped:
+        guard.main(["--yes"], root=tmp_path, home=home)
+    assert stopped.value.code == 2 and "error: --yes goes with --reset" in capsys.readouterr().err
 
 
 def test_g55_sync_check_only_reports_the_hook(workspace, home, capsys, monkeypatch):

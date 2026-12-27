@@ -27,14 +27,6 @@ import verification_section
 from cli_conventions import Refusal
 
 ROOT = hw.ROOT
-TESTKIT_HINTS = {
-    "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
-    "SCRATCH_TREE_EXISTS": "atc scratch clean ID deletes the task's scratches",
-    "SHA_NOT_FOUND": "name a commit of the task's repository",
-    "MUTANTS_RUNNING": "wait for that run to end; one --mutants run uses a scratch at a time",
-    "TREE_NOT_PRISTINE": "atc scratch clean ID, then run again to export the tree anew",
-    "VENV_MISSING": "atc scratch clean ID, then run again to rebuild the scratch",
-}
 WORKTREE_VENV_HINT = ("run uv sync --locked in that directory, or the preparation the project's AGENTS.md names, then "
                       "run it again")
 SELECTED_MUTANTS = "mutants-selected.json"
@@ -260,7 +252,7 @@ def run_mutants(task: Task, args: argparse.Namespace, tests: list[str], environ:
     try:
         entries = mutant_run.read_mutants(args.mutants)
     except locations.Refusal as refusal:
-        raise Refusal(refusal.token, refusal.detail, f"write {mutant_run.MUTANTS_SHAPE}") from None
+        raise cli_conventions.from_testkit(refusal, f"write {mutant_run.MUTANTS_SHAPE}", cli_conventions.STOP) from None
     name, commit, directory = export(task, args.sha or task.tip(), environ)
     listing = Path(args.mutants).resolve()
     narrow = not tests
@@ -326,13 +318,9 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
     except Refusal as refusal:
         return cli_conventions.refuse(refusal, args.json)
     except locations.Refusal as refusal:
-        print(f"STOP {refusal.token}: {refusal.detail}", file=sys.stderr)
-        hint = TESTKIT_HINTS.get(refusal.token)
-        if refusal.token == "VENV_MISSING" and not (args.sha or args.mutants):
-            hint = WORKTREE_VENV_HINT
-        if hint:
-            print(f"hint: {hint}", file=sys.stderr)
-        return refusal.code
+        in_worktree = refusal.token == "VENV_MISSING" and not (args.sha or args.mutants)
+        return cli_conventions.refuse(
+            cli_conventions.from_testkit(refusal, WORKTREE_VENV_HINT if in_worktree else None), args.json)
 
 
 if __name__ == "__main__":
