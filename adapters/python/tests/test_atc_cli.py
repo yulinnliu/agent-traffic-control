@@ -337,6 +337,30 @@ def test_a_canonical_checkout_off_main_refuses_every_command_but_doctor_and_help
     assert "is on a detached HEAD" in capsys.readouterr().err
 
 
+def test_the_hook_is_removed_without_a_workspace_and_off_main(
+        canonical: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import guard
+    home, outside = tmp_path / "home", tmp_path / "outside"
+    for path in (home, outside):
+        path.mkdir()
+    monkeypatch.setattr(guard.ge, "default_home", lambda: home)
+    for name in ("ATC_ROOT", "CLAUDE_CONFIG_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(atc_cli, "GUARDED_CHECKOUT", None)
+    git(canonical, "switch", "-q", "-c", "topic")
+    for where, others in ((outside, "WORKSPACE_NOT_FOUND"), (canonical, "CHECKOUT_NOT_ON_MAIN")):
+        monkeypatch.chdir(where)
+        assert atc_cli.main(["guard", "--uninstall"]) == 0
+        assert capsys.readouterr().out == "UNINSTALLED guard (0 hook entries removed)\n"
+        for argv in (["guard"], ["guard", "--install"], ["guard", "--reset", "--yes"], ["sync", "--", "--uninstall"]):
+            assert atc_cli.main(argv) == 1
+            assert capsys.readouterr().err.startswith(f"STOP {others}: ")
+        with pytest.raises(SystemExit):
+            atc_cli.main(["guard", "--uninstall", "--install"])
+        assert "not allowed with argument" in capsys.readouterr().err
+    assert list(home.iterdir()) == []
+
+
 def test_a_dirty_canonical_checkout_warns_and_runs(canonical: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (canonical / "AGENTS.md").write_text("# edited\n", encoding="utf-8")
     assert atc_cli._guard("sync", [], canonical) is None

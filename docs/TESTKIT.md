@@ -1014,7 +1014,7 @@ every project.
   ```yaml
   - id: markdown-links
     name: Markdown relative links and anchors
-    entry: uv run --frozen python -m atc_testkit.docs --anchors --tracked --exclude "packages/hami-quant-research/hypotheses/H00[1-6]_*.md"
+    entry: uv run --frozen python -m atc_testkit.docs --anchors --tracked --exclude "docs/archive/A00[1-6]_*.md"
     language: system
     pass_filenames: false
     always_run: true

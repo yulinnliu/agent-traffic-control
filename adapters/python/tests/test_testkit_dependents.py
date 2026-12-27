@@ -132,7 +132,7 @@ def test_a_declared_test_below_a_selected_group_runs_once() -> None:
 
 
 class RewritingSelection(Selection):
-    """A project's selection that runs a file subset in place of its root group, as hami-quant-trading's does."""
+    """A project's selection that runs a file subset in place of its root group, as a project may do."""
 
     def __init__(self) -> None:
         super().__init__(test_order=("packages/a/tests", "packages/b/tests", "scripts/tests"))

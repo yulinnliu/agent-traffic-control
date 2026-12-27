@@ -330,7 +330,7 @@ def path_denial(table: dict, target: str, path: str) -> str | None:
         if g.within(path, protected):
             return (f"Refused: {target} is part of the PreToolUse hook (its state, its engine, its harness "
                     f"entries or an input the table is composed from, such as the workspace map) or of the "
-                    f"installed atc; the Owner changes it from their own terminal (`atc guard --install`/`--reset`, `uv tool install`).")
+                    f"installed atc; the Owner changes it from their own terminal (`atc guard --install`/`--reset`/`--uninstall`, `uv tool install`).")
     reason = rule_denial(table, target, path, WRITE_MODES)
     if reason:
         return reason

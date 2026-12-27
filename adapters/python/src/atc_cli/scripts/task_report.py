@@ -20,6 +20,7 @@ import task_records
 REPORTS = "reports"
 COMMANDS = ("test", "mutants")
 NOT_STATED = "not stated"
+NO_RUN = "Tests: MISSING"
 MOST_LINES = 40  # governance DELIVERY.md § 8.1
 MOST_CHARACTERS = 3000
 
@@ -64,7 +65,7 @@ def test_lines(task: str, sha: str, records: list[dict]) -> list[str]:
         counts = [f"{record[key]} {key}" for key in ("passed", "failed", "skipped") if isinstance(record.get(key), int)]
         before = [f"after {failed[command, stage]} failed run(s)"] if (command, stage) in failed else []
         lines.append("Tests: " + ", ".join([f"{record.get('result')} {command} {stage}", *counts, *before]))
-    return lines or [f"Tests: MISSING, no run recorded at {sha}"]
+    return lines or [f"{NO_RUN}, no run recorded at {sha}"]
 
 
 @dataclass(frozen=True)
@@ -96,16 +97,24 @@ def run_check(task: str, sha: str, root: Path) -> Checked:
                    hint, warnings)
 
 
-def target_path(directory: Path, task: str, sha: str, stated: Stated) -> tuple[Path, bool]:
-    """The first free name, and whether the report adds to one already there."""
+def target_path(directory: Path, task: str, sha: str, stated: Stated, tests: list[str]) -> tuple[Path, list[str]]:
+    """The first free name, and the test lines its report takes: ``tests``, the lines of the runs recorded now, for the
+    first report. A report that adds to one already there takes them when none before it names a run; without them
+    and without an option there is nothing to add."""
     first = path = directory / f"{task}-{sha}.md"
     number = 2
+    told = False
     while os.path.lexists(path):
+        told = told or any(line.startswith("Tests: ") and not line.startswith(NO_RUN) for line in
+                           path.read_text(encoding="utf-8", errors="replace").splitlines())
         path = directory / f"{task}-{sha}-{number}.md"
         number += 1
-    if path != first and not stated.lines(addition=True):
+    if path == first:
+        return path, tests
+    new = [] if told or tests[0].startswith(NO_RUN) else tests
+    if not new and not stated.lines(addition=True):
         raise Refusal("REPORT_EXISTS", str(first), f"{first} is final; give what you add as an option")
-    return path, path != first
+    return path, new
 
 
 def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as_json: bool = False) -> int:
@@ -121,11 +130,12 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
     if held and task_records.git(Path(held["worktree"]), "status", "--porcelain").stdout.strip():
         raise Refusal("WORKTREE_DIRTY", held["worktree"],
                       f"commit or remove the changes in {held['worktree']}, then run it again")
-    path, addition = target_path(locations.atc_home(environ) / REPORTS, task, sha, stated)
+    path, tests = target_path(locations.atc_home(environ) / REPORTS, task, sha, stated,
+                              test_lines(task, sha, elapsed.records(stages.pool_directory(environ))))
     lines = [f"Revision Delivery: {task}, {record.get('title') or branch}"]
     checked = Checked(None, None, None, None, [])
-    if addition:
-        lines += stated.lines(addition=True)
+    if path.name != f"{task}-{sha}.md":
+        lines += tests + stated.lines(addition=True)
     else:
         base = task_records.git(repo, "merge-base", task_records.MAIN, sha).stdout.strip()
         commits = task_records.git(repo, "rev-list", "--count", f"{base}..{sha}").stdout.strip()
@@ -134,7 +144,7 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
         options = stated.lines(addition=False)
         authority = [name for name, given in (record.get("authority") or {}).items() if given is True]
         lines += [f"Branch: {branch}", f"Range: {base}..{sha}, {commits} commits, {files} files", options[0],
-                  *test_lines(task, sha, elapsed.records(stages.pool_directory(environ))), f"Check: {checked.line}",
+                  *tests, f"Check: {checked.line}",
                   *checked.warnings,
                   f"Rulings: {len(record.get('decisions') or [])} decisions in the record", *options[1:-1],
                   f"Authority used: {', '.join(authority) or 'none'}", options[-1]]
@@ -147,11 +157,10 @@ def report(root: Path, environ: dict[str, str], task: str, stated: Stated, *, as
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
     if as_json:
-        print(json.dumps({"verdict": "WROTE", "path": str(path), "check_verdict": checked.verdict,
+        print(json.dumps({"verdict": "WROTE", "path": str(path), "test_lines": tests, "check_verdict": checked.verdict,
                           "check_reason": checked.reason, "check_line": checked.line, "hint": checked.hint,
                           "warnings": [line.removeprefix("WARNING ") for line in checked.warnings]}, indent=2))
     else:
-        print(f"WROTE {path}")
-        print("\n".join(line for line in (checked.line, f"hint: {checked.hint}" if checked.hint else None,
+        print("\n".join(line for line in (f"WROTE {path}", *tests, checked.line, f"hint: {checked.hint}" if checked.hint else None,
                                           *checked.warnings) if line))
     return cli_conventions.OK

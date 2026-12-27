@@ -60,7 +60,9 @@ def test_a_report_carries_range_tests_and_check(topic: Topic, monkeypatch: pytes
     topic.ran("related", sha=base)
     assert topic.write("--done", "the widget", "--deviation", "one", "--deviation", "two", "--guard", "g") == 0
     assert capsys.readouterr().out.splitlines() == [
-        f"WROTE {topic.reports / f'{TASK}-{topic.tip}.md'}", "CHECK FF FAST_FORWARD: demo"]
+        f"WROTE {topic.reports / f'{TASK}-{topic.tip}.md'}",
+        "Tests: PASS test related, 5 passed, 0 failed, 1 skipped, after 1 failed run(s)", "Tests: PASS test lint",
+        "CHECK FF FAST_FORWARD: demo"]
     assert asked == [[TASK, "--sha", topic.tip, "--check"]]
     assert topic.text().splitlines() == [
         f"Revision Delivery: {TASK}, the widget", f"Branch: {BRANCH}",
@@ -97,7 +99,7 @@ def test_a_report_carries_the_warnings_of_the_check(topic: Topic, code: int, ver
     monkeypatch.setattr(git_integrate, "main", check)
     warning = "WARNING DIFF_CHECK a.txt:1: trailing whitespace."
     assert topic.write() == 0
-    assert capsys.readouterr().out.splitlines()[1:] == [verdict, warning]
+    assert capsys.readouterr().out.splitlines()[2:] == [verdict, warning]
     lines = topic.text().splitlines()
     assert lines[lines.index(f"Check: {verdict}") + 1] == warning
     (topic.reports / f"{TASK}-{topic.tip}.md").unlink()
@@ -130,6 +132,23 @@ def test_a_second_report_holds_only_the_addition(topic: Topic, capsys: pytest.Ca
     assert topic.write() == 1
     err = capsys.readouterr().err
     assert err.startswith("STOP REPORT_EXISTS: ") and "\nhint: " in err and topic.text() == first
+
+
+def test_a_run_after_the_report_is_added_once(topic: Topic, capsys: pytest.CaptureFixture[str]) -> None:
+    head = f"Revision Delivery: {TASK}, the widget\n"
+    assert topic.write("--done", "x") == 0 and topic.write("--open", "tests to come") == 0
+    assert topic.text("-2") == head + "Open items:\n- tests to come\n", "no run is recorded yet"
+    (topic.reports / f"{TASK}-{topic.tip}-review.md").write_text("Tests: PASS, says a review\n", encoding="utf-8")
+    topic.ran("related")
+    capsys.readouterr()
+    assert topic.write("--json") == 0
+    tests = "Tests: PASS test related, 5 passed, 0 failed, 1 skipped"
+    assert json.loads(capsys.readouterr().out)["test_lines"] == [tests]
+    assert topic.text("-3") == f"{head}{tests}\n"
+    assert topic.write() == 1 and capsys.readouterr().err.startswith("STOP REPORT_EXISTS: ")
+    assert topic.write("--next", "a reviewer") == 0
+    assert topic.text("-4") == head + "Next action: a reviewer\n"
+    assert capsys.readouterr().out == f"WROTE {topic.reports / f'{TASK}-{topic.tip}-4.md'}\n"
 
 
 @pytest.mark.parametrize("option", ["x" * 3000, "\n".join("x" * 41)], ids=["characters", "lines"])

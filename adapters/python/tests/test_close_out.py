@@ -801,7 +801,7 @@ def test_the_consent_list_leaves_out_the_scratches_close_out_takes(atc_tmp: Path
 
 
 @pytest.mark.parametrize(("line", "parts"), [
-    ("CONSENT C:/a b/RIA-0208-log (1).txt (named for the task; why)", ("C:/a b/RIA-0208-log (1).txt", "named for the task; why)")),
+    ("CONSENT C:/a b/DEMO-0208-log (1).txt (named for the task; why)", ("C:/a b/DEMO-0208-log (1).txt", "named for the task; why)")),
     ("REFUSED C:/a b/x (error: denied (5))", ("C:/a b/x", "error: denied (5))")),
     ("DELETED C:/a b/x", ("C:/a b/x", "")),
 ])

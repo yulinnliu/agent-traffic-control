@@ -15,7 +15,7 @@ A repository's `AGENTS.md` declares its records in a section of its own:
 ```markdown
 ## Task records
 
-- Task prefix: HQ
+- Task prefix: DEMO
 ```
 
 The prefix is 2 to 8 characters, an uppercase letter followed by uppercase
@@ -219,12 +219,14 @@ Next action: <--next>
   label. Without `--guard` the `Guards` line is left out; any other option not
   given reads `not stated`, never `none`: the writer says so when there is none.
 - When the file exists, the options given go to `<ID>-<sha>-2.md`, then `-3`,
-  under the same first line, and no check runs.
-- Success prints `WROTE <path>`, then the check's verdict line, when it stops
+  under the same first line, and no check runs. When no report of that `sha`
+  names a run yet and one is recorded now, the new file starts with the
+  `Tests` lines, and no option is needed.
+- Success prints `WROTE <path>`, then the `Tests:` lines, the check's verdict line, when it stops
   its `hint:`, and its `WARNING` lines; exit 0 whatever that verdict is.
   `--json` has `path`, `check_verdict` (`CHECK`, `STOP` or `ERROR`),
-  `check_reason` (its token, `null` for `CHECK`), `check_line`, `hint` and
-  `warnings`. The command writes no verdict of its own and sends nothing.
+  `check_reason` (its token, `null` for `CHECK`), `test_lines`, `check_line`,
+  `hint` and `warnings`. The command writes no verdict of its own and sends nothing.
 
 It stops (exit 1) before anything is written:
 
@@ -232,7 +234,7 @@ It stops (exit 1) before anything is written:
 | --- | --- | --- |
 | `NO_BRANCH` | the record's branch does not exist here | `atc task list <ID> shows its status` |
 | `WORKTREE_DIRTY` | the branch's worktree has changes | `commit or remove the changes in <worktree>, then run it again` |
-| `REPORT_EXISTS` | the file exists and no option is given | `<path> is final; give what you add as an option` |
+| `REPORT_EXISTS` | the file exists, no option is given, and no run is recorded or a report of that `sha` already names one | `<path> is final; give what you add as an option` |
 | `REPORT_TOO_LONG` | past 40 lines or 3,000 characters | `shorten the options: <n> lines, <m> characters` |
 
 ## Close-out
@@ -282,8 +284,8 @@ cost (§ Cost).
    registry). A file or directory under `<tmp>` whose name starts with the task ID,
    both compared without case and with `-` and `_` skipped, where the
    name's own character right after that match is the end of the name or
-   not a digit (`hqt0062-probe`, `HQT_0062`, `HQT-0062-1bfe51e` for
-   `HQT-0062`, not `HQT-00621`), and that is not among those scratches,
+   not a digit (`demo0062-probe`, `DEMO_0062`, `DEMO-0062-1bfe51e` for
+   `DEMO-0062`, not `DEMO-00621`), and that is not among those scratches,
    prints
    `CONSENT <path> (...)`: the close never deletes it, and the Owner decides.
    Such lines change no exit code, and the summary line adds

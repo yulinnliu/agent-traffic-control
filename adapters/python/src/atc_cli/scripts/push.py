@@ -3,7 +3,7 @@
 
 Each repository is fetched, every commit in origin/main..main must come from a recorded integration or
 sync, and the checked SHA is pushed to origin/main and confirmed on the remote. Bare `atc push` checks
-every repository; `--all` lists each one and asks y/N before pushing it. The pre-push hook runs before git
+every repository; `--all` lists each one and asks y/N before pushing it, unless `--yes`. The pre-push hook runs before git
 connects to origin, and the push skips it. Each step's progress line, and the hook's and git's own output, go
 to stderr as they happen.
 """
@@ -68,6 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
         see="GIT_WORKFLOW.md § Publication boundary"))
     parser.add_argument("names", nargs="*", metavar="NAME", help="registered project names, or root")
     parser.add_argument("--all", action="store_true", help="every registered repository, each after a y/N question")
+    parser.add_argument("--yes", action="store_true", help="with --all: push each without asking")
     parser.add_argument("--check", action="store_true", help="fetch and list what would be pushed; push nothing")
     cli_conventions.add_verbose(parser)
     cli_conventions.add_json(parser)
@@ -171,6 +172,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
     args = parser.parse_args(argv)
     if args.all and args.names:
         parser.error("name repositories or pass --all, not both")
+    if args.yes and not args.all:
+        parser.error("--yes goes with --all")
+    if args.yes and args.check:
+        parser.error("--yes does not go with --check")
     check = args.check or not (args.all or args.names)
     try:
         targets = repositories(root, args.names)
@@ -198,7 +203,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT, answer=input) -> int:
                 with contextlib.redirect_stdout(sys.stderr if args.json else sys.stdout):
                     print("\n".join(gp.render_push(listing)))
                     try:
-                        reply = answer(f"push {name}? [y/N] ")
+                        reply = "y" if args.yes else answer(f"push {name}? [y/N] ")
                     except EOFError:
                         reply = ""
                 if reply.strip().lower() not in ("y", "yes"):

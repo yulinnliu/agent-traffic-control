@@ -872,6 +872,108 @@ def test_guard_and_doctor_report_the_working_directory_setting(workspace, home, 
         assert line.status == "WARN" and "atc guard --install" in line.detail and SETTING in line.detail
 
 
+def uninstall(home: Path, *args: str) -> int:
+    return guard.main(["--uninstall", *args], root=home / "no workspace", home=home)
+
+
+def files_of(home: Path) -> dict[str, Path]:
+    return {"claude": home / ".claude" / "settings.json", "codex": home / ".codex" / "hooks.json"}
+
+
+def test_uninstall_removes_both_entries_and_names_what_stays(workspace, home, capsys):
+    assert install(workspace, home) == 0
+    settings, baseline = files_of(home), paths(workspace, home)["baseline"]
+    capsys.readouterr()
+    assert uninstall(home) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "UNINSTALLED guard (2 hook entries removed)", f"  claude {settings['claude']}", f"  codex {settings['codex']}",
+        f"  kept the baseline under {baseline.parent}", f"  kept {SETTING} in {settings['claude']}"]
+    assert json.loads(settings["claude"].read_text(encoding="utf-8")) == {"env": {SETTING: "1"}}
+    assert json.loads(settings["codex"].read_text(encoding="utf-8")) == {} and baseline.is_file()
+    before = {name: (path.read_bytes(), path.stat().st_mtime_ns) for name, path in settings.items()}
+    assert uninstall(home, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("guard --uninstall", result)
+    assert (result["verdict"], result["settings"], len(result["keeps"])) == ("UNINSTALLED", {}, 2)
+    assert {name: (path.read_bytes(), path.stat().st_mtime_ns) for name, path in settings.items()} == before
+
+
+def test_uninstall_where_nothing_was_installed_creates_nothing(home, capsys):
+    assert uninstall(home) == 0
+    assert capsys.readouterr().out == "UNINSTALLED guard (0 hook entries removed)\n" and list(home.iterdir()) == []
+
+
+def test_uninstall_keeps_the_users_hooks_and_the_other_file(workspace, home, capsys):
+    own = {"type": "command", "command": "bash keep.sh"}
+    managed = {"type": "command", "command": "atc hook --harness claude"}
+    claude, codex = files_of(home).values()
+    claude.parent.mkdir()
+    claude.write_text(json.dumps({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [managed, own]}, {"matcher": "Edit", "hooks": [managed]},
+        {"matcher": "Read", "hooks": [own]}], "Stop": [{"hooks": [own]}]}, "model": "x"}), encoding="utf-8")
+    assert uninstall(home) == 0
+    assert "(1 hook entries removed)" in capsys.readouterr().out
+    after = json.loads(claude.read_text(encoding="utf-8"))
+    assert list(after) == ["hooks", "model"] and after["hooks"] == {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [own]}, {"matcher": "Read", "hooks": [own]}], "Stop": [{"hooks": [own]}]}
+    assert not codex.parent.exists()
+
+
+@pytest.mark.parametrize("text", ["{no json", "[]", '{"hooks": []}', '{"hooks": {"PreToolUse": {}}}',
+                                  '{"hooks": {"PreToolUse": ["x"]}}', '{"hooks": {"PreToolUse": [{"hooks": {}}]}}',
+                                  '{"hooks": {"PreToolUse": []}, "a": "\\xff"}'],
+                         ids=["not JSON", "a list", "hooks", "PreToolUse", "entry", "entry hooks", "not UTF-8"])
+@pytest.mark.parametrize("broken", ["claude", "codex"])
+def test_uninstall_changes_neither_file_when_one_cannot_be_read(workspace, home, capsys, broken, text):
+    assert install(workspace, home) == 0
+    settings = files_of(home)
+    settings[broken].write_bytes(text.encode("latin-1").replace(b"\\xff", b"\xff"))
+    before = {name: path.read_bytes() for name, path in settings.items()}
+    capsys.readouterr()
+    assert uninstall(home) == 1
+    line, hint = capsys.readouterr().err.splitlines()
+    assert line.startswith(f"STOP SETTINGS_INVALID: {settings[broken]}: ") and line.count(str(settings[broken])) == 1
+    assert hint == "hint: fix the file's JSON, then run atc guard --uninstall again"
+    assert {name: path.read_bytes() for name, path in settings.items()} == before
+
+
+def test_uninstall_refuses_an_env_that_is_no_object(home, capsys):
+    claude = files_of(home)["claude"]
+    claude.parent.mkdir()
+    claude.write_text('{"env": 3}', encoding="utf-8")
+    assert uninstall(home) == 1
+    assert capsys.readouterr().err.startswith(f"STOP SETTINGS_INVALID: {claude}: ")
+    assert claude.read_text(encoding="utf-8") == '{"env": 3}'
+
+
+@pytest.mark.parametrize("locked", ["claude", "codex"])
+def test_uninstall_says_which_file_it_wrote_before_one_it_could_not(workspace, home, capsys, monkeypatch, locked):
+    assert install(workspace, home) == 0
+    settings, write = files_of(home), ge.write_settings
+
+    def failing(path, doc):
+        if path == settings[locked]:
+            raise PermissionError("locked")
+        write(path, doc)
+    monkeypatch.setattr(ge, "write_settings", failing)
+    capsys.readouterr()
+    assert uninstall(home) == (2 if locked == "claude" else 3)
+    line, hint = capsys.readouterr().err.splitlines()
+    detail = f"{settings[locked]}: locked"
+    assert line == (f"ERROR WRITE_FAILED {detail}" if locked == "claude"
+                    else f"STOP WRITE_FAILED: {detail}; changed: {settings['claude']}")
+    assert hint == "hint: make the path the line names writable, then run it again"
+
+
+def test_install_keeps_the_order_of_the_users_file(workspace, home):
+    claude = files_of(home)["claude"]
+    claude.parent.mkdir()
+    claude.write_text('{"hooks": {"PreToolUse": [], "Stop": []}, "model": "x"}', encoding="utf-8")
+    assert install(workspace, home) == 0 and install(workspace, home) == 0
+    after = json.loads(claude.read_text(encoding="utf-8"))
+    assert list(after) == ["hooks", "model", "env"] and list(after["hooks"]) == ["PreToolUse", "Stop"]
+
+
 def test_g42_install_composes_before_writing(workspace, home):
     commit(workspace.parent / "projects" / "p", {"policies/hard-deny.yaml": "version: [\n"})
     assert install(workspace, home) == 1

@@ -34,15 +34,19 @@ def build_parser() -> argparse.ArgumentParser:
         "entries of ~/.claude/settings.json and ~/.codex/hooks.json (in the folder CLAUDE_CONFIG_DIR or\n"
         "CODEX_HOME names, when set), and in Claude Code's file the setting with which a cd lasts for one\n"
         f"call, {MAINTAIN}=1. --reset replaces the baseline with the\n"
-        "current inputs after listing what it drops: the one way to loosen the table. Both are the Owner's.",
-        exit="0 current, installed or reset; 1 STOP (an entry, the baseline, a table that does not compose, "
-             "a refused or declined reset); 2 ERROR; 3 PARTIAL, a settings file not written after the baseline",
+        "current inputs after listing what it drops: the one way to loosen the table. --uninstall removes the\n"
+        "hook entries and nothing else, and reads no workspace. All three are the Owner's.",
+        exit="0 current, installed, reset or uninstalled; 1 STOP (an entry, the baseline, a table that does not "
+             "compose, a refused or declined reset, a settings file --uninstall cannot read); 2 ERROR; 3 PARTIAL, a "
+             "settings file not written after the baseline or the other one",
         see="docs/ENFORCEMENT.md § PreToolUse hook"))
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--install", action="store_true",
                         help="write the baseline and the hook entries (the Owner's, once per host)")
     action.add_argument("--reset", action="store_true",
                         help="replace the baseline with the current inputs, after confirmation (the Owner's)")
+    action.add_argument("--uninstall", action="store_true",
+                        help="remove the hook entries from both settings files (the Owner's)")
     parser.add_argument("--yes", action="store_true", help="with --reset: write without asking")
     cli_conventions.add_json(parser)
     return parser
@@ -205,6 +209,45 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     return cli_conventions.OK
 
 
+def uninstall(home: Path, atc_home: Path, as_json: bool) -> int:
+    """Remove the hook's entries from both settings files. Neither the map nor the baseline is read, so that it works in
+    a workspace that is broken or gone; both files are read before one is written."""
+    found: dict[str, tuple[Path, dict]] = {}
+    keeps = []
+    directory = atc_home / hook_state.ENFORCEMENT
+    if any(directory.glob("baseline-*.json")):
+        keeps.append(f"the baseline under {directory}")
+    for harness, path in settings_files(home).items():
+        try:
+            doc = ge._settings(path)
+            removed = ge.without_hook(doc)
+            named = harness == "claude" and MAINTAIN in (doc.get("env") or {})
+        except (OSError, ValueError, TypeError) as exc:
+            cause = str(exc).removeprefix(f"{path}: ")
+            return _refuse("SETTINGS_INVALID", f"{path}: {cause}",
+                           "fix the file's JSON, then run atc guard --uninstall again", as_json)
+        if removed:
+            found[harness] = path, doc
+        if named:
+            keeps.append(f"{MAINTAIN} in {path}")
+    written: dict[str, str] = {}
+    for harness, (path, doc) in found.items():
+        try:
+            ge.write_settings(path, doc)
+        except OSError as exc:
+            return cli_conventions.refuse(cli_conventions.after_change(cli_conventions.Refusal(
+                "WRITE_FAILED", f"{path}: {exc}", "make the path the line names writable, then run it again",
+                cli_conventions.ERROR), list(written.values())), as_json)
+        written[harness] = str(path)
+    if as_json:
+        print(json.dumps({"verdict": "UNINSTALLED", "settings": written, "keeps": keeps}, indent=2))
+    else:
+        print(f"UNINSTALLED guard ({len(written)} hook entries removed)",
+              *(f"  {harness} {path}" for harness, path in written.items()), *(f"  kept {what}" for what in keeps),
+              sep="\n")
+    return cli_conventions.OK
+
+
 YES_HINT = "pass --yes to write it"
 
 
@@ -267,6 +310,8 @@ def main(argv: list[str] | None = None, root: Path = ROOT, home: Path | None = N
         parser.error("--yes goes with --reset")
     home = Path(home) if home is not None else ge.default_home()
     atc_home = ge.default_atc_home(home)
+    if args.uninstall:
+        return uninstall(home, atc_home, args.json)
     workspace = (root / "workspace.yaml").absolute()
     try:
         workspace_files.read_map(workspace)

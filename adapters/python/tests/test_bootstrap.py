@@ -487,6 +487,13 @@ def test_remove_check_and_a_declined_answer_change_nothing(tmp_path: Path, tmp_p
 
 
 @pytest.mark.unit
+def test_remove_with_yes_asks_nothing(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    root, project = _registered(tmp_path, tmp_path_factory)
+    assert bootstrap.remove(root, "demo", check=False, answer=lambda _prompt: pytest.fail("it asked"), yes=True) == 0
+    assert "demo:" not in (root / "workspace.yaml").read_text(encoding="utf-8") and project.is_dir()
+
+
+@pytest.mark.unit
 def test_remove_drops_an_entry_that_is_no_mapping(tmp_path: Path) -> None:
     write(tmp_path / "workspace.yaml", "version: 1\nprojects:\n  demo: 3\n  other:\n    repo: projects/other\n")
     assert bootstrap.remove(tmp_path, "demo", check=False, answer=lambda _prompt: "y") == 0

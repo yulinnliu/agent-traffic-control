@@ -467,6 +467,49 @@ def _settings(path: Path) -> dict:
     return doc
 
 
+def _unmanaged(doc: dict) -> tuple[list, bool]:
+    """The PreToolUse entries of the settings ``doc`` without the hooks that run the engine, and whether there was one.
+    The user's hooks of the same entry stay; an entry left without hooks goes. ValueError when a part it reads has
+    another type."""
+    hooks = {} if doc.get("hooks") is None else doc["hooks"]
+    if not isinstance(hooks, dict):
+        raise ValueError("hooks is not a JSON object")
+    entries = [] if hooks.get("PreToolUse") is None else hooks["PreToolUse"]
+    if not isinstance(entries, list):
+        raise ValueError("hooks.PreToolUse is not a list")
+    kept, removed = [], False
+    for entry in entries:
+        items = entry.get("hooks", []) if isinstance(entry, dict) else None
+        if not isinstance(items, list):
+            raise ValueError("an entry of hooks.PreToolUse is not an object with a list of hooks")
+        others = [hook for hook in items if not _managed(hook)]
+        if len(others) == len(items):
+            kept.append(entry)
+            continue
+        removed = True
+        if others:
+            kept.append({**entry, "hooks": others})
+    return kept, removed
+
+
+def without_hook(doc: dict) -> bool:
+    """Take every hook that runs the engine out of the settings ``doc``, and say whether there was one (`_unmanaged`).
+    Every other key stays; a `PreToolUse` and a `hooks` this leaves empty go."""
+    kept, removed = _unmanaged(doc)
+    if removed:
+        doc["hooks"]["PreToolUse"] = kept
+        if not kept:
+            del doc["hooks"]["PreToolUse"]
+        if not doc["hooks"]:
+            del doc["hooks"]
+    return removed
+
+
+def write_settings(path: Path, doc: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
 def install_hook(path: Path, group: dict, env: dict[str, str] | None = None) -> dict[str, str]:
     """Replace every PreToolUse entry running the engine with `group`, add each name of `env` the file's `env`
     lacks, keep the rest; the names added, with their values."""
@@ -477,15 +520,10 @@ def install_hook(path: Path, group: dict, env: dict[str, str] | None = None) -> 
     added = {name: value for name, value in (env or {}).items() if name not in present}
     if added:
         doc["env"] = {**present, **added}
-    hooks = doc.setdefault("hooks", {})
-    kept = []
-    for entry in hooks.get("PreToolUse") or []:
-        items = [hook for hook in entry.get("hooks", []) if not _managed(hook)] if isinstance(entry, dict) else []
-        if items:
-            kept.append({**entry, "hooks": items})
-    hooks["PreToolUse"] = [*kept, group]
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    kept, _ = _unmanaged(doc)
+    doc["hooks"] = doc.get("hooks") or {}
+    doc["hooks"]["PreToolUse"] = [*kept, group]
+    write_settings(path, doc)
     return added
 
 

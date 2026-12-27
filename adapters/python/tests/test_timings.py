@@ -99,7 +99,7 @@ NEW = {"project": "root", "atc_version": "0.9.0", "testkit_version": "0.16.0"}
 @pytest.mark.unit
 def test_the_report_groups_by_project_and_versions_and_skips_a_record_without_a_project() -> None:
     records = [
-        record(task="HQT-0001", seconds=4.0),
+        record(task="DEMO-0001", seconds=4.0),
         record(project="", seconds=4.0),
         record(**NEW, sha="b", passed=8, failed=1, skipped=1, selection="related"),
         record(**NEW, sha="c", command="verify", stage="checks", seconds=3.0),

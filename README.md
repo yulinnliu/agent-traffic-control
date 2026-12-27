@@ -224,7 +224,9 @@ clone's `main` is ahead of the installed release. Without the first section
 (governance `GIT_WORKFLOW.md` § Project verification section), and without the
 second `atc task create` stops with `NO_DECLARATION`. To install only the
 skills, as a plugin or a copy, without `atc` or the hook, see
-[`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace).
+[`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace). To stop
+using ATC, follow [`docs/WORKFLOW.md`](docs/WORKFLOW.md#leaving): removing the
+hook comes first.
 
 ## A task from start to finish
 

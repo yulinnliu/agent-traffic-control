@@ -498,7 +498,8 @@ def test_every_refusal_class_prints_its_hint_and_then_its_extra_lines() -> None:
 
 
 @pytest.mark.parametrize("argv", [
-    ["push", "--all", "demo"], ["guard", "--yes"], ["task", "create"], ["task", "create", "--scope", "s"],
+    ["push", "--all", "demo"], ["push", "demo", "--yes"], ["push", "--yes"], ["push", "--all", "--yes", "--check"],
+    ["remove", "demo", "--yes", "--check"], ["guard", "--yes"], ["guard", "--uninstall", "--yes"], ["task", "create"], ["task", "create", "--scope", "s"],
     ["task", "create", "a title", "--file", "TITLED"], ["task", "create", "--file", "UNTITLED"], ["integrate"],
 ], ids=" ".join)
 @pytest.mark.parametrize("as_json", [[], ["--json"]], ids=["text", "json"])

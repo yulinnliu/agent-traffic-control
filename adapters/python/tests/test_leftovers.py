@@ -63,8 +63,8 @@ def test_a_tmp_elsewhere_in_the_home_is_part_of_it(tmp_path: Path) -> None:
 
 
 def test_an_old_entry_of_tmp_nothing_accounts_for_is_named(ws: Workspace, environ: dict[str, str], atc_tmp: Path) -> None:
-    (atc_tmp / "RIA-0208-log.txt").write_text("x", encoding="utf-8")
-    stray = [aged(atc_tmp / "0cb"), aged(atc_tmp / "RIA-0208-log.txt")]
+    (atc_tmp / "DEMO-0208-log.txt").write_text("x", encoding="utf-8")
+    stray = [aged(atc_tmp / "0cb"), aged(atc_tmp / "DEMO-0208-log.txt")]
     for name in ("systmp", "candidates"):
         aged(atc_tmp / name)
     scratch.register(atc_tmp, aged(atc_tmp / "mine"), atc_tmp / "mine/tree", NOW - timedelta(days=8), task="DEMO-0001")

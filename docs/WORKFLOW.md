@@ -178,6 +178,13 @@ of the repository. A stop the Owner shows follows its `hint`;
 `VERIFICATION_FAILED` names the failing tests in the verifier's log, and the
 fix goes back to review.
 
+**When the check command on `main` is broken**, no candidate can pass, a
+repair's included, because the command is read from `main`. The Owner repairs
+it by hand, from their own terminal: commit the corrected argv file, and
+nothing else, on the project's `main`, then `git push origin main` there;
+`atc push` would stop on that commit with `UNRECORDED_COMMITS`. Then run the
+task's `atc integrate` again.
+
 ## 6. Coordinator: close
 
 ```text
@@ -222,7 +229,7 @@ when a line of the integration ledger names it in its `commits`, also after
 the Owner reset `main` below that integration's candidate; the listing marks
 such a group `candidate off main`. `atc integrate` adds the `commits` of
 older ledger lines while their commits still exist. `atc push --all` asks y/N
-per repository, also under `--json`, where the listing and the question go to
+per repository, or takes `--yes`, also under `--json`, where the listing and the question go to
 stderr; no answer is a no.
 
 `atc push` shows its progress on stderr, one line as each step of a
@@ -231,16 +238,16 @@ like the `ELAPSED` lines (`TESTKIT.md` § Stage times). A step whose own
 output follows also has a line as it starts, `0.0s START <what>`:
 
 ```text
-STEP fetch hami-quant 2.5s OK
-STEP ledger hami-quant 0.1s 3 commits in origin/main..main, 3 recorded
-STEP gate hami-quant 0.0s START 1a2b3c4d5e6f
+STEP fetch demo 2.5s OK
+STEP ledger demo 0.1s 3 commits in origin/main..main, 3 recorded
+STEP gate demo 0.0s START 1a2b3c4d5e6f
 <the pre-push hook's output, as it runs>
-STEP gate hami-quant 362.4s OK
-STEP push hami-quant 0.0s START 1a2b3c4d5e6f -> origin/main
+STEP gate demo 362.4s OK
+STEP push demo 0.0s START 1a2b3c4d5e6f -> origin/main
 <git push's output, as it runs>
-STEP push hami-quant 4.1s OK
-STEP read-back hami-quant 2.4s origin/main 1a2b3c4d5e6f
-PUSHED hami-quant 1a2b3c4 (3 commits)
+STEP push demo 4.1s OK
+STEP read-back demo 2.4s origin/main 1a2b3c4d5e6f
+PUSHED demo 1a2b3c4 (3 commits)
 ```
 
 - `fetch` is `git fetch origin`; `ledger` checks each commit of
@@ -444,4 +451,25 @@ lists each project's pin against the installed release.
 
 The canonical checkout stays the workspace that `atc` and every session
 read: task records, policies, governance and skills. Off `main` every `atc`
-command but `doctor` refuses with `CHECKOUT_NOT_ON_MAIN`.
+command but `doctor` and `guard --uninstall` refuses with `CHECKOUT_NOT_ON_MAIN`.
+
+## Leaving
+
+From your own terminal, while no agent session runs:
+
+1. `atc guard --uninstall`, first. Without `atc`, the entry in Claude Code's
+   settings blocks every call it guards, and Codex runs its calls unchecked.
+2. In each project, integrate and `atc push` what you keep, and close its
+   tasks with `atc task close <ID>`, with `--abandon` for one you drop.
+3. `atc remove <project>` for each. It keeps the checkout and its state.
+4. In a project, what ATC put there is ordinary files in Git: `.atc/`, the
+   `atc-*` folders in `.claude/skills/`, `.agents/skills/` and
+   `.dsh/skills/`, and the sections `## Integration verification` and
+   `## Task records` of `AGENTS.md`. Remove what you do not want and commit. A
+   project with atc-testkit keeps working without `atc`; `git config --unset
+   core.hooksPath` turns its pre-push gate off.
+5. `uv tool uninstall agent-traffic-control`.
+6. Delete `~/.atc` (reports, evidence, scratches) when you need none of it.
+   `state/` in the workspace folder holds your projects' data: move it before
+   you delete that folder. Remove `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`
+   from Claude Code's `settings.json` unless you set it yourself.

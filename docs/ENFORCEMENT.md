@@ -676,8 +676,16 @@ baseline); asks `[y/N]`, or takes `--yes` (`--json` writes only with
 `--yes`); then, under the lock, writes the baseline as the fresh table
 with the two settings files as protected paths and deletes the cache.
 
-**Agents.** The workspace policy denies agents `atc guard --install` and
-`--reset`, `atc hook --workspace`, `atc init --force` and `uv tool
+**Removal.** `atc guard --uninstall`, from the Owner's terminal, takes the
+managed entries out of both settings files and leaves the user's own hooks and
+every other key. It reads neither the map nor the baseline, so it runs without
+a workspace and off `main`, and it reads both files before it writes one: a
+file it cannot read stops it with `SETTINGS_INVALID` and neither changes. The
+baseline and `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR` stay, and it names
+them (`WORKFLOW.md` § Leaving).
+
+**Agents.** The workspace policy denies agents `atc guard --install`,
+`--reset` and `--uninstall`, `atc hook --workspace`, `atc init --force` and `uv tool
 install`/`upgrade`/`uninstall`, so they run from the Owner's terminal, which
 no hook sees. `atc guard` without an option reports the entries, the
 baseline, whether the table composes, what is retained and a missing working

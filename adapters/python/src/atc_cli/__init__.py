@@ -16,7 +16,7 @@ Workspace:
   remove      unregister a project
   sync        write and commit the files ATC owns in projects, or --check them
   doctor      diagnose runtime readiness; changes nothing
-  guard       check, --install or --reset the PreToolUse hook and its permission rules
+  guard       check, --install, --reset or --uninstall the PreToolUse hook
   checkout    make a clean tree of a project at a commit on its main, for a build
   scratch     list the registered scratches, or delete a task's
   hook        decide one PreToolUse hook call (the command the hook entry runs)
@@ -122,11 +122,17 @@ def scripts_on_path() -> None:
         sys.path.insert(0, str(SCRIPTS))
 
 
+def standalone(command: str, rest: list[str]) -> bool:
+    """Whether the call needs neither a workspace nor a checkout on `main`: `atc guard --uninstall`, which removes the
+    hook from the settings files whatever state the workspace is in. The parser refuses another action beside it."""
+    return command == "guard" and "--uninstall" in rest
+
+
 def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
     """STOP when the canonical checkout `atc` acts on is off `main`; warn when it is dirty. Applies only when that
     workspace directory is itself the governance checkout: `governance_checkout: .`, or a Git top level holding
     `atc-manifest.yaml` whether or not `workspace.yaml` says so."""
-    if command in GUARD_EXEMPT or any(arg in ("-h", "--help") for arg in rest):
+    if command in GUARD_EXEMPT or standalone(command, rest) or any(arg in ("-h", "--help") for arg in rest):
         return None
     scripts_on_path()
     import checkout_guard
@@ -243,7 +249,7 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
     try:
         root = resolve_root(explicit_root, dict(os.environ), Path.cwd())
     except WorkspaceNotFound as missing:
-        if command not in ROOTLESS and not any(arg in ("-h", "--help") for arg in rest):
+        if command not in ROOTLESS and not standalone(command, rest) and not any(arg in ("-h", "--help") for arg in rest):
             return refused(command, rest, "WORKSPACE_NOT_FOUND", f"no workspace.yaml in {missing} or any parent",
                            "run atc inside a workspace directory, pass --root DIR or set ATC_ROOT; atc init creates one", 1)
         root = Path.cwd().resolve()

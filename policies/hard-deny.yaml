@@ -61,7 +61,7 @@ commands:
       reason: Tests and verification run in the foreground (governance DELIVERY.md § Background work).
     - id: atc-guard-install-reset
       argv_prefix: [atc, guard]
-      with_args: [--install, --reset]
+      with_args: [--install, --reset, --uninstall]
       reason: The hook's settings entries and baseline change only from the Owner's own terminal.
     - id: atc-hook-workspace
       argv_prefix: [atc, hook]

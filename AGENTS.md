@@ -21,7 +21,7 @@ Then read `shared/governance/INDEX.md` and `CORE.md` from that exact same revisi
 ## Changing this repo
 
 - Read by default; editing this repo requires explicit task authority.
-- The installed `atc` is the Owner's `uv tool install` of a release tag (`docs/WORKFLOW.md` § Installing a release), never this checkout's working tree. This checkout is still what `atc` and every session read as the workspace (records, policies, governance, skills), so it stays on `main` with no tracked modification: off `main` every `atc` command but `doctor` refuses, and `atc-maintain` refuses to run here.
+- The installed `atc` is the Owner's `uv tool install` of a release tag (`docs/WORKFLOW.md` § Installing a release), never this checkout's working tree. This checkout is still what `atc` and every session read as the workspace (records, policies, governance, skills), so it stays on `main` with no tracked modification: off `main` every `atc` command but `doctor` and `guard --uninstall` refuses, and `atc-maintain` refuses to run here.
 - Authorized changes use a managed worktree under `worktrees/root/` from `atc task create --project root`; the Owner's `atc integrate <ID>` fast-forwards `main` here (`docs/WORKFLOW.md`).
 - A pull request from outside enters through a task and is never merged on GitHub (`docs/WORKFLOW.md` § A pull request from outside).
 - Integration, publication and deployment are separately governed actions.
@@ -39,7 +39,7 @@ Records live in `.atc/tasks/`; `docs/TASKS.md` specifies them and `atc task`.
 Tasks here are identified by record (governance `CORE.md` § Task identity).
 The working tree holds the current specification and the records of tasks
 in progress; a closed task's record and design leave it at the next
-`atc task create`, and earlier release notes at `release prepare`
+`atc task create` or `release prepare`, and earlier release notes at the latter
 (`docs/TASKS.md` § Closed records). Specs, code and tests cite the spec
 section that states a behaviour, never a design or a task.
 

@@ -311,10 +311,10 @@ def test_atc_test_summarises_a_stall_as_exit_124(tmp_path: Path) -> None:
 
 @pytest.mark.unit
 def test_a_grant_below_its_request_names_the_runs_holding_the_rest() -> None:
-    holders = ("verifier hami-quant pid 41 16 tokens for 12m",)
+    holders = ("verifier shop pid 41 16 tokens for 12m",)
     cut = workers.Grant(2, (1, 2), 0, 2, 18, 1, True, "", holders)
     assert cut.shared_line("parallel", 18) == ("SHARED host workers: parallel got 2 of 18 (host budget: 2 of 18 free, "
-                                               "1 run active); held by verifier hami-quant pid 41 16 tokens for 12m")
+                                               "1 run active); held by verifier shop pid 41 16 tokens for 12m")
     assert workers.Grant(18, tuple(range(18)), 0, 18, 18, 1, True, "", holders).shared_line("parallel", 18) == ""
     assert workers.Grant(2, (1, 2), 0, 2, 18, 0, True).shared_line("parallel", 18) == ""
     assert workers.Grant(2).shared_line("parallel", 18) == ""

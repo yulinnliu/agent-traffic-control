@@ -196,6 +196,8 @@ release 新時，`atc doctor` 會說明。沒有第一個章節，`atc add` 和 
 `NO_DECLARATION` 停下。只想裝 skill（plugin 或直接複製）、不用 `atc` 也不裝
 hook，見
 [`docs/OVERVIEW.md`](docs/OVERVIEW.md#skills-without-the-workspace)（英文）。
+不再使用 ATC 時，照 [`docs/WORKFLOW.md`](docs/WORKFLOW.md#leaving)（英文）的
+步驟做，第一步是先移除 hook。
 
 ## 一個任務從開始到結束
 

@@ -10,7 +10,8 @@ The workspace directory a command acts on is, in order: `--root DIR`,
 included) that holds `workspace.yaml`. Nothing else is required of it, and
 there is no fallback: with none of the three, a command stops with
 `STOP WORKSPACE_NOT_FOUND`, except `init`, which creates the workspace in the
-working directory, `doctor`, which reports on it, and `--help`.
+working directory, `doctor`, which reports on it, `guard --uninstall`, which
+reads none, and `--help`.
 `--root` is one global flag and may stand before or after the command
 (`atc --root DIR doctor` and `atc doctor --root DIR` are the same call);
 everything after a `--` belongs to the command, and `atc test` and `atc sync`
@@ -28,7 +29,7 @@ When the workspace directory a command acts on is itself the governance
 checkout (`workspace.yaml` names `governance_checkout: .`, or the directory
 is a Git top level holding `atc-manifest.yaml`) and a canonical
 checkout (no linked worktree), every command but `doctor`,
-`--help` and `--version` stops with `STOP CHECKOUT_NOT_ON_MAIN` while that
+`guard --uninstall`, `--help` and `--version` stops with `STOP CHECKOUT_NOT_ON_MAIN` while that
 checkout is off `main`, stops with `ERROR CHECKOUT_UNREADABLE` when its Git
 state cannot be read, and warns with `WARNING CHECKOUT_DIRTY` while it has
 tracked modifications: `atc` and every session read it as the workspace.
@@ -112,14 +113,14 @@ another command does what the call asked for, and exits 2.
 | 0 | OK | Done; a check found nothing; or a verdict was printed (`integrate --check` CHECK FF or CHECK NO_FF) |
 | 1 | STOP | A valid call was refused by the state it found, before it changed anything; or a check or validation found problems or drift |
 | 2 | ERROR | A usage error, invalid input, or a Git or runtime fault |
-| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or verifier turn (`VERIFIER_TURN_TIMEOUT`) past its limit included, `task close` and `scratch clean` after an item was deleted, `sync` after it changed a project or the workspace's own adapters, `push` after it pushed a repository, `add` after its clone or sync commit, `guard --install` after it wrote the baseline |
+| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or verifier turn (`VERIFIER_TURN_TIMEOUT`) past its limit included, `task close` and `scratch clean` after an item was deleted, `sync` after it changed a project or the workspace's own adapters, `push` after it pushed a repository, `add` after its clone or sync commit, `guard --install` after it wrote the baseline, `guard --uninstall` after it wrote one of the two settings files |
 | 8 | GUARD | An `atc-testkit` guard refused (`docs/TESTKIT.md`) |
 | 9 | REFUSED | `atc-testkit` refused before its run |
 | 124 | TIMEOUT | The run hit its time limit, its wait for host test workers passed its limit (`WORKER_WAIT_TIMEOUT`, `docs/TESTKIT.md` § Host worker budget), or a stage stalled (`STALL`, `docs/TESTKIT.md` § Running and logging) |
 | 130 | INTERRUPTED | The run was interrupted |
 
-`sync`, `push`, `add` and `guard --install` exit 3 in place of 1 and 2 once the
-action row 3 names for them has happened. A registered scratch is no change of a project or a setting:
+`sync`, `push`, `add`, `guard --install` and `guard --uninstall` exit 3 in
+place of 1 and 2 once the action row 3 names for them has happened. A registered scratch is no change of a project or a setting:
 `atc test ID --sha` and `atc checkout --no-git` keep their codes after one.
 `atc test ID` exits with pytest's own code (0 to 5), which is why the
 `atc-testkit` refusals take 8 and 9; `atc test --private` exits with its
@@ -153,8 +154,9 @@ stdout:
 
 Human lines stay on stderr, and `--json` never changes the exit code. A usage
 error is always text. A command that asks a question asks it on stderr under
-`--json` and reads the answer from stdin; `atc guard --reset --json` asks none,
-and writes only with `--yes`. A command that goes on past a refused item says on
+`--json` and reads the answer from stdin; `atc remove`, `atc push --all` and
+`atc guard --reset` take `--yes` in place of the answer. `atc guard --reset
+--json` asks none, and writes only with `--yes`. A command that goes on past a refused item says on
 that item why it was refused.
 
 These commands take no `--json`:
@@ -206,6 +208,7 @@ refusal can come before a command knows its fields and then lacks them.
 | `guard` | `entries`, `baseline.status`, `table.composes` |
 | `guard --install` | `baseline_path`, `settings` |
 | `guard --reset` | `drops_rules`, `drops_write_roots`, `adds_write_roots` |
+| `guard --uninstall` | `settings`, `keeps` |
 | `checkout` | `project`, `commit`, `tree`, `task_id` |
 | `scratch list` | `scratches[].project`, `scratches[].path`, `scratches[].tree`, `scratches[].created_utc`, `scratches[].task_id`, `scratches[].commit`, `scratches[].size` |
 | `scratch clean` | `task_id`, `items[].verdict`, `items[].path`, `items[].detail` |
@@ -228,7 +231,7 @@ read it, and any version may change it. Among them:
 | `test --timings` | `groups` | figures for a person |
 | `task cost`, `task close` | `tasks[].roles`, `mean`, `cost`, `cost_lines` | the lines of the cost store as stored, and figures from them |
 | `task close` | `counts` | counts of `items` |
-| `task list -v`, `task report` | `tasks[].worktree_state`, `findings`, `check_line` | detail lines |
+| `task list -v`, `task report` | `tasks[].worktree_state`, `findings`, `check_line`, `test_lines` | detail lines |
 | `integrate`, `test --candidate` | `resolved`, `preflight.evidence`, `push`, `authority`, `records_only`, `reason`, the candidate's parents and message, the paths of records, the recovery fields | how the verdict came about |
 | `sync` | `target.named`, `target.stops`, `checkouts[].summary`, `checkouts[].items[].detail`, `checkouts[].items[].hint` | text, or a repeat of `refusal` |
 | `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `write_roots`, `retained`, `inputs`, `against` | the table's sources |
@@ -247,7 +250,7 @@ its own version, and those of `atc-maintain` follow none.
 | Where | Tokens |
 | --- | --- |
 | Names of exit codes | `OK`, `STOP`, `ERROR`, `PARTIAL`, `GUARD`, `REFUSED`, `TIMEOUT`, `INTERRUPTED` |
-| Verdicts of a command or of one item | `ABSENT`, `ADDED`, `CHECK`, `CHECKOUT`, `CLEAN`, `CLOSED`, `CONSENT`, `CREATED`, `CURRENT`, `DELETE`, `DELETED`, `INITIALIZED`, `INSTALLED`, `KEPT`, `PUSHED`, `READY`, `RECOVERED`, `REMOVED`, `RENDERED`, `RESET`, `RESUMED`, `SKIPPED`, `UPDATED`, `WROTE` |
+| Verdicts of a command or of one item | `ABSENT`, `ADDED`, `CHECK`, `CHECKOUT`, `CLEAN`, `CLOSED`, `CONSENT`, `CREATED`, `CURRENT`, `DELETE`, `DELETED`, `INITIALIZED`, `INSTALLED`, `KEPT`, `PUSHED`, `READY`, `RECOVERED`, `REMOVED`, `RENDERED`, `RESET`, `RESUMED`, `SKIPPED`, `UNINSTALLED`, `UPDATED`, `WROTE` |
 | Any command: the workspace, the project, the task, the commit | `CHECKOUT_DIRTY`, `CHECKOUT_NOT_ON_MAIN`, `CHECKOUT_UNREADABLE`, `DECLINED`, `GIT_FAILED`, `ITEM_REFUSED`, `MAP_INVALID`, `MISSING_DEPENDENCY`, `NOT_A_REPOSITORY`, `NOT_ON_MAIN`, `NO_BRANCH`, `NO_MAIN`, `NO_WORKTREE`, `PROJECT_MISMATCH`, `RECORD_INVALID`, `RELEASE_MISMATCH`, `RUNTIME`, `SHA_INVALID`, `SHA_NOT_FOUND`, `TASK_INVALID`, `UNKNOWN_PROJECT`, `UNKNOWN_TASK`, `WORKSPACE_NOT_FOUND`, `WORKTREE_DIRTY`, `WRITE_FAILED` |
 | `init`, `add`, `remove` | `CLONE_FAILED`, `GOVERNANCE_SOURCE_INVALID`, `GOVERNANCE_SOURCE_UNKNOWN`, `NOT_ADDED`, `PROJECTS_REGISTERED`, `PROJECT_EXISTS`, `PROJECT_NAME_INVALID`, `PROJECT_NAME_RESERVED`, `PROJECT_PROBLEMS`, `SKILL_UNKNOWN`, `URL_INVALID`, `WORKSPACE_EXISTS`, `WORKTREES_PRESENT` |
 | `sync`, and the content it reads | `CHECKOUTS_STOPPED`, `CONTENT_CACHE_MISSING`, `CONTENT_FETCH_FAILED`, `CONTENT_SOURCE_UNKNOWN`, `DRIFT`, `EXPORT_FAILED`, `GIT_IDENTITY_MISSING`, `GOVERNANCE_CHECKOUT_INVALID`, `GOVERNANCE_CHECKOUT_UNSET`, `IGNORED_OUTPUT`, `INTEGRATION_BUSY`, `MANIFEST_INVALID`, `MANIFEST_SOURCE_MISSING`, `MANIFEST_TOO_NEW`, `NOT_INITIALIZED`, `NO_MANIFEST`, `NO_RELEASE_TAG`, `RELEASE_NOT_ON_MAIN`, `ROOT_ADAPTER_DRIFT`, `TESTKIT_CONTRACT_FAILED`, `UNMANAGED_CHANGE` |

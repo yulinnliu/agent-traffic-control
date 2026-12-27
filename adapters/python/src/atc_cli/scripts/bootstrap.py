@@ -321,9 +321,9 @@ def without_entry(text: str, section: str, name: str) -> str:
     return "\n".join(lines)
 
 
-def remove(root: Path, name: str, check: bool, answer=input, as_json: bool = False) -> int:
+def remove(root: Path, name: str, check: bool, answer=input, as_json: bool = False, yes: bool = False) -> int:
     """Under ``as_json`` the list and the question go to stderr; the answer is read as without it."""
-    return _printed(as_json, lambda: _remove(root, name, check, answer))
+    return _printed(as_json, lambda: _remove(root, name, check, (lambda _prompt: "y") if yes else answer))
 
 
 def _remove(root: Path, name: str, check: bool, answer) -> dict:
@@ -397,6 +397,7 @@ def build_parser(command: str) -> argparse.ArgumentParser:
         exit="0 removed, or under --check listed; 1 STOP (worktrees present, declined); 2 ERROR", see=see))
     parser.add_argument("name", metavar="NAME", help="the registered project")
     parser.add_argument("--check", action="store_true", help="list what the run would change; change nothing")
+    parser.add_argument("--yes", action="store_true", help="remove it without asking")
     cli_conventions.add_json(parser)
     return parser
 
@@ -407,12 +408,15 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     if command not in ("init", "add", "remove"):
         print("usage: atc init | add | remove ...", file=sys.stderr)
         return cli_conventions.ERROR
-    args = build_parser(command).parse_args(argv[1:])
+    parser = build_parser(command)
+    args = parser.parse_args(argv[1:])
     if command == "init":
         return init(root, args.governance_source, args.force, as_json=args.json)
     if command == "add":
         return add(root, args.name, args.url, [s for s in args.skills.split(",") if s], args.verbose, args.json)
-    return remove(root, args.name, args.check, as_json=args.json)
+    if args.yes and args.check:
+        parser.error("--yes does not go with --check")
+    return remove(root, args.name, args.check, as_json=args.json, yes=args.yes)
 
 
 if __name__ == "__main__":

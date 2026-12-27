@@ -713,4 +713,4 @@ governance sync recorded in `<git common dir>/atc/integrations.jsonl`. It
 pushes exactly the `main` tip it checked, as `<sha>:refs/heads/main`, and
 reads `origin/main` back. `atc push --check`, and bare `atc push`, list each
 repository's commits and push nothing; `atc push --all` asks y/N per
-repository.
+repository, or takes `--yes`.

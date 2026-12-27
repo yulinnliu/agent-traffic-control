@@ -157,6 +157,12 @@ def test_all_accepted_pushes_the_repository(ws: Path, capsys: pytest.CaptureFixt
     assert origin_main(ws) == integrated
 
 
+def test_all_with_yes_pushes_each_without_asking(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tip = integrated_main(ws)
+    assert push.main(["--all", "--yes"], root=ws, answer=lambda _prompt: pytest.fail("it asked")) == 0
+    assert capsys.readouterr().out.count("PUSHED ") == 1 and origin_main(ws) == tip
+
+
 def test_no_origin_main_refuses_the_first_publication(ws: Path, capsys: pytest.CaptureFixture[str]) -> None:
     add_origin(ws)
     base = main_tip(ws)
