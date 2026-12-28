@@ -173,11 +173,14 @@ and the hook refuses installing `atc` or the hook to an agent.
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install agent-traffic-control
+uv tool install --python 3.12 agent-traffic-control
 cd atc
 atc init                                    # workspace.yaml, projects/ worktrees/ state/
 atc guard --install                         # the hook, once per machine
 ```
+
+The install names `--python 3.12` because `atc` runs on Python 3.12 only and
+uv may otherwise pick another version.
 
 `atc init` lists in `agent_write_roots` the folders outside the workspace an
 agent may write to: the temporary directory, `~/.claude` and `~/.atc`, where
@@ -258,7 +261,9 @@ writer first builds it (`uv sync --locked`). The writer commits its change befor
 reports.
 
 With `<ID>` the task's ID and `<sha>` the reviewed commit, the commands of a
-`standard` task are:
+`standard` task are as below. The coordinator's, writer's and reviewer's lines
+run inside an agent session (in a plain terminal `atc task create` stops with
+`HARNESS_UNKNOWN`); the Owner's run in your own terminal.
 
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator: record, branch, worktree

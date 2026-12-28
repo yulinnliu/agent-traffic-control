@@ -147,11 +147,14 @@ atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install agent-traffic-control
+uv tool install --python 3.12 agent-traffic-control
 cd atc
 atc init                                    # 建立 workspace.yaml 和 projects/ worktrees/ state/
 atc guard --install                         # 安裝 hook，每台機器一次
 ```
+
+安裝指令寫明 `--python 3.12`，因為 `atc` 只支援 Python 3.12，不寫的話 uv
+可能挑到別的版本。
 
 `atc init` 會在 `agent_write_roots` 列出 workspace 以外 agent 可以寫入的
 資料夾：暫存目錄、`~/.claude`，以及存放報告和審查的 `~/.atc`。
@@ -225,7 +228,9 @@ workspace 資料夾執行。新的 worktree 沒有執行環境：writer 先建�
 （`uv sync --locked`）。writer 要先 commit 變更再跑 `atc test`，因為
 `atc task report` 只列出它所報告的那個 commit 的測試執行。
 
-`<ID>` 是任務 ID，`<sha>` 是審過的 commit，`standard` 等級的任務指令如下：
+`<ID>` 是任務 ID，`<sha>` 是審過的 commit，`standard` 等級的任務指令如下。coordinator、writer、reviewer 的那幾行在 agent
+session 裡執行（在一般終端機跑 `atc task create` 會以 `HARNESS_UNKNOWN` 停下）；
+Owner 的那幾行在你自己的終端機執行。
 
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator：任務紀錄、branch、worktree

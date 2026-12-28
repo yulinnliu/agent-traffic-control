@@ -30,6 +30,8 @@ import cli_conventions
 
 DISTRIBUTION = "agent-traffic-control"
 SUBDIRECTORY = "adapters/python"
+# The Python `requires-python` declares, named in an install from the package index, where uv may pick another one.
+PYTHON = "3.12"
 ROOT_NAME = "root"
 TASK_GUARDED = ("create", "update", "resume", "report", "close")
 TEST_EXEMPT = ("--timings", "--private")
@@ -121,7 +123,7 @@ def install_command(source: str, revision: str, subdirectory: str = SUBDIRECTORY
 
 def index_install_command(version: str) -> str:
     """The Owner's command that installs ``version`` of `atc` from the package index."""
-    return f'uv tool install --force "{DISTRIBUTION}=={version}"'
+    return f'uv tool install --force --python {PYTHON} "{DISTRIBUTION}=={version}"'
 
 
 def reinstall_command(record: object = READ) -> str:

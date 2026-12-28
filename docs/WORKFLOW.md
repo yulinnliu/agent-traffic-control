@@ -381,7 +381,7 @@ Or the same release from PyPI, where the distribution is
 `v<version>`:
 
 ```text
-uv tool install --force "agent-traffic-control==<version>"
+uv tool install --force --python 3.12 "agent-traffic-control==<version>"
 ```
 
 An install from PyPI records no commit. `atc` takes its release from its

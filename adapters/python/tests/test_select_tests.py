@@ -272,7 +272,7 @@ def test_a_suffixless_guarded_file_adds_the_tests_that_name_it(graph):
 
 
 @pytest.mark.parametrize(("path", "readers"), [
-    ("README.md", ["tests/test_shell_install.py"]),
+    ("README.md", ["tests/test_install_commands.py", "tests/test_shell_install.py"]),
     ("GLOSSARY.md", ["tests/test_shell_install.py"]),
     ("AGENTS.md", ["tests/test_integration_verify.py", "tests/test_shell_install.py"]),
 ])
@@ -283,8 +283,9 @@ def test_top_level_markdown_is_guarded(graph, path, readers):
 
 
 @pytest.mark.parametrize(("path", "readers"), [
-    (f"{ADAPTER}/README.md", ["tests/test_atc_cli.py"]),
-    ("docs/WORKFLOW.md", None),
+    (f"{ADAPTER}/README.md", ["tests/test_atc_cli.py", "tests/test_install_commands.py"]),
+    ("docs/WORKFLOW.md", ["tests/test_install_commands.py"]),
+    ("docs/LAYOUT.md", None),
     ("docs/TESTKIT.md", ["tests/test_minimal_project.py"]),
     (".out-of-scope/README.md", None),
     (f"{ADAPTER}/atc-testkit/README.md", ["tests/test_testkit_evidence.py", "tests/test_testkit_release.py"]),

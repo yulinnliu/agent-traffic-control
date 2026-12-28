@@ -87,6 +87,10 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 "tests/test_manifest_content.py" = ["atc-manifest.yaml"]
 "tests/test_atc_cli.py" = ["adapters/python/README.md"]
 "tests/test_bootstrap.py" = ["workspace.yaml.example"]
+"tests/test_install_commands.py" = [
+    "README.md", "README.zh-TW.md", "docs/OVERVIEW.md", "docs/WORKFLOW.md", "docs/releases",
+    "adapters/python/README.md", "adapters/python/PYPI.md",
+]
 # Reads the token list and the strings of every module, imported or not.
 "tests/test_token_list.py" = [
     "shared/conformance/CLI.md", "adapters/python/src/atc_cli", "adapters/python/atc-testkit/src/atc_testkit",

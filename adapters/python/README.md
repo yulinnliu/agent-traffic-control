@@ -23,7 +23,7 @@ other host from GitHub:
 ```sh
 uv tool install --force "git+file:///<checkout>@vX.Y.Z#subdirectory=adapters/python"
 uv tool install --force "git+https://github.com/yulinnliu/agent-traffic-control@vX.Y.Z#subdirectory=adapters/python"
-uv tool install --force "agent-traffic-control==X.Y.Z"
+uv tool install --force --python 3.12 "agent-traffic-control==X.Y.Z"
 ```
 
 From PyPI the release is the tag `vX.Y.Z` the version names.

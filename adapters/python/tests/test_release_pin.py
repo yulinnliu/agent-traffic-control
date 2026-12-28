@@ -422,13 +422,13 @@ def test_an_index_install_without_its_tag_or_repository_is_not_guarded(ws: Ws, m
 
 def test_an_index_release_names_the_index_in_its_install_command(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
     index_install(monkeypatch, "0.6.0")
-    assert release_pin.reinstall_command() == 'uv tool install --force "agent-traffic-control==0.6.0"'
+    assert release_pin.reinstall_command() == 'uv tool install --force --python 3.12 "agent-traffic-control==0.6.0"'
     other = put(ws.root, {"README.md": "next\n"})
     git(ws.root, "tag", "v0.7.0")
     ws.pin(other)
     refusal = ws.check("integrate", "DEMO-0001", release=release_pin.installed(repo=lambda: ws.root))
     assert refusal.hint == ('the project is ahead of the installed release; the Owner runs '
-                            'uv tool install --force "agent-traffic-control==0.7.0"')
+                            'uv tool install --force --python 3.12 "agent-traffic-control==0.7.0"')
 
 
 def test_the_dispatcher_stops_an_index_install_on_a_project_pinned_elsewhere(
