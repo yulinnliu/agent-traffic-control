@@ -1,0 +1,29 @@
+task_id: ATC-0158
+title: Share the host between projects
+repository: yulinnliu/agent-traffic-control
+base_sha: 3889b7e0f250c0a1a136703285ee39aee876093a
+scope: 'Work of several projects on one host waits only for what it lacks, and waiting costs no agent tokens. `atc` already queues test workers and full verifications. It does not know memory or graphics work, verifications outside the worker pool, quiet windows, deadlines or an order among several waiters, so coordinators settle these by messages. - One host registry of who runs and who waits: project, work, memory, graphics memory, expected time, priority, start and end. It extends the worker tokens and the verifier turn; it does not stand beside them. - One command that registers, waits, runs and releases, for work that `atc` does not start itself, so a session starts it in the background and only its end wakes the session. - What `atc` starts itself (tests, verifications) takes part by the same rules, a verifier outside the pool included. - Work that waited long keeps its place; a holder whose process is gone is cleared; quiet windows and limits are host settings; the Owner changes the
+  order with one command. - Each wait is recorded: how long, and what it waited for. The design comes first. Thresholds and the order rules are settled from the host measurement that runs until 2027-01-04; the design states which values wait for it, and makes each a setting with a default.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 3889b7e0f250c0a1a136703285ee39aee876093a
+branch: claude+ATC-0158
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-28, opens this task: 「發布後開 task」, after 「現在各個 Coordinator 等主機的效率和實際機械使用的效率是否有達到最高效率? 是否可以有量測並正式建立資源分配辦法與規則?」.'
+- 'Owner 2026-12-28, on the rules: 「像這類的有沒有辦法訂好預設規則不用再讓問我，哪些是真正需要和大家共享資源排隊，哪些是可以併行處理，但確實也要可以有彈性的調整機制讓我可以變更優先權」.'
+- 'Owner 2026-12-28, on a registry in place of messages: 「是否要有一個註冊表，實現類似觀察者模式」, then 「好，記進發布後那個 task 的待辦」.'
+- 'Owner 2026-12-28, on queueing: 「當機器資源足夠時候，並不用一個接一個等對吧?」 and 「我不想要浪費機器效能在不對的排隊規則」.'
+- 'Coordinator 2026-12-28, not an Owner ruling: the starting proposal has no resident program and no broadcast; the command''s name and options are the design''s to propose.'
+- 'Owner 2026-12-28, design § 1 choice 1, when a waiter''s place is kept: 「20 分鐘（建議）」.'
+- 'Owner 2026-12-28, design § 1 choice 2, how long a verification waits for its start: 「120 分鐘（建議）」, for every project.'
+- 'Owner 2026-12-28, design § 1 choice 3, a test run inside a quiet window: 「用 2 個 worker 跑（建議）」; full verifications and drawings wait for its end.'
+- 'Owner 2026-12-28, on the quiet windows: 「應該是寫成額外的客製化規則? 不應該硬性綁定在ATC泛用規則對嗎? 由各個使用者自己訂定」'
+- 'Coordinator 2026-12-28, not an Owner ruling, how the line above is met: the windows stay a setting that is empty by default; the number of workers a test run gets inside one becomes a setting too, 2 its default; the examples use times unrelated to any real host.'
+- 'Owner 2026-12-28: 「核准，開始寫」, on the design that passed review at bc646bba927d2745c7bfd381be205013e904c7a5, with its two reworded rows of GIT_WORKFLOW.md (design § 11.5) and the stated limit that with test_worker_pool = 0 a quiet window does not cut test runs.'
