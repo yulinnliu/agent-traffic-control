@@ -63,7 +63,19 @@ def test_a_pull_request_run_validates_and_never_releases():
     assert "pull_request" in triggers
     assert document["permissions"] == {"contents": "read"}
     assert "github.ref_type == 'tag'" in document["jobs"]["release-build"]["if"]
-    assert document["jobs"]["release-draft"]["needs"] == "release-build"
+    assert document["jobs"]["release-draft"]["needs"] == ["release-build", "release-install"]
+
+
+def test_no_release_is_drafted_before_the_built_wheels_install_on_linux_and_windows():
+    document, _ = workflow("validate.yml")
+    job = document["jobs"]["release-install"]
+    assert job["needs"] == "release-build"
+    assert job["permissions"] == {"contents": "read"}
+    assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "windows-latest"]
+    [step] = [step for step in job["steps"] if "run" in step]
+    assert step["env"]["UV_FIND_LINKS"] == "${{ runner.temp }}/release/dist"
+    assert step["env"]["UV_PYTHON_PREFERENCE"] == "only-managed"
+    assert "< README.md" in step["run"] and '/atc" --version' in step["run"]
 
 
 def test_only_the_publish_jobs_hold_the_upload_permission():

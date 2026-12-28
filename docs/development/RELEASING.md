@@ -150,9 +150,11 @@ integrated:
    ```
 
 2. Tag the release commit and push the tag. The tag's run of `validate.yml`
-   refuses a tag that is not on `origin/main`, builds the assets, the two
-   wheels among them, and drafts
-   the GitHub Release with the notes as its body:
+   refuses a tag that is not on `origin/main` and builds the assets, the two
+   wheels among them. On Linux and Windows it then installs those wheels by
+   `README.md`'s first-install command, with a Python uv downloads, and
+   starts `atc --version`. Only when both pass does it draft the GitHub
+   Release with the notes as its body:
 
    ```text
    git tag -a v<version> -m "atc <version>"

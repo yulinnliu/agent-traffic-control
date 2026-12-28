@@ -197,8 +197,52 @@ jobs:
           path: ${{ runner.temp }}/release
           if-no-files-found: error
 
-  release-draft:
+  # The built wheels, installed before any Release exists by the first-install command of the tag's README.md,
+  # where uv finds no Python and downloads its own.
+  release-install:
     needs: release-build
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      ATC_VERSION: ${{ needs.release-build.outputs.atc }}
+      TESTKIT_VERSION: ${{ needs.release-build.outputs.testkit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      - name: README.md's install command installs the built wheels and atc starts
+        shell: bash
+        env:
+          UV_FIND_LINKS: ${{ runner.temp }}/release/dist
+          UV_PYTHON_PREFERENCE: only-managed
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/python
+        run: |
+          set -eu
+          command=$(tr -d '\r' < README.md | grep -E '^uv tool install .*agent-traffic-control' | grep -v 'git+')
+          test "$(printf '%s\n' "$command" | wc -l)" -eq 1 || { echo "README.md gives more than one install command:" >&2; echo "$command" >&2; exit 1; }
+          echo "$command"
+          cd "$RUNNER_TEMP"
+          bash -c "$command"
+          version=$("$(uv tool dir --bin)/atc" --version | tr -d '\r')
+          echo "$version"
+          test "$version" = "atc $ATC_VERSION (atc-testkit $TESTKIT_VERSION)" \
+            || { echo "the installed atc is not the release's $ATC_VERSION" >&2; exit 1; }
+
+  release-draft:
+    needs: [release-build, release-install]
     runs-on: ubuntu-latest
     permissions:
       contents: write
