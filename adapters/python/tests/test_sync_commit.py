@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -403,8 +404,8 @@ def test_a_project_git_cannot_compare_with_origin_stops_before_writing(
     def unreadable(*_args: object) -> dict:
         raise git_preflight.GitError("git rev-list: bad object")
     monkeypatch.setattr(sync_project.gp, "origin_state", unreadable)
-    assert sync_project.main(["demo"], root=root) != 0
-    assert " GIT_FAILED: git rev-list: bad object" in capsys.readouterr().out
+    assert sync_project.main(["demo"], root=root) == 2
+    assert " ERROR GIT_FAILED git rev-list: bad object" in capsys.readouterr().out
     assert not (project / ".atc").exists() and records(project) == []
 
 
@@ -593,6 +594,66 @@ def test_a_run_that_stops_after_a_project_changed_exits_3_and_names_it(
     assert not (projects["b"] / ".atc").exists()
 
 
+def test_a_stop_has_the_word_and_the_code_of_its_token_whether_the_project_is_named_or_not(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    root, projects = three_projects(tmp_path, tmp_path_factory)
+    assert sync_project.main([], root=root) == 0
+    real, stops = sync_project.check_project_checkout, {}
+
+    def check(path: Path) -> None:
+        if path.name in stops:
+            raise sync_project.SyncStop(stops[path.name], "found")
+        real(path)
+
+    def ended(*argv: str) -> tuple[int, dict, list[str]]:
+        capsys.readouterr()
+        code = sync_project.main([*argv, "--json"], root=root)
+        printed = capsys.readouterr()  # with `--json` the human lines are on stderr
+        return code, json.loads(printed.out), printed.err.splitlines()
+    monkeypatch.setattr(sync_project, "check_project_checkout", check)
+    with sync_project.exported_target(root, None) as target, monkeypatch.context() as patch:
+        # The rendering is the same for every token: one export, and no change to any project.
+        patch.setattr(sync_project, "exported_target", lambda *_args, **_kwargs: contextlib.nullcontext(target))
+        patch.setattr(sync_project, "build_plan", lambda *_args, **_kwargs: [])
+        errors = [token for token in sync_project.STOP_HINTS if token in ("GIT_FAILED", "NO_MAIN")]
+        others = [token for token in sync_project.STOP_HINTS if token not in errors]
+        for tokens in ([one] for one in errors), (others[at:at + 3] for at in range(0, len(others), 3)):
+            for group in tokens:
+                stops = dict(zip("abc", group))
+                code, word = (2, "ERROR") if group[0] in errors else (1, "STOP")
+                for argv in ([], [*stops], *([["--check"], [*stops, "--check"]] if code == 2 else [])):
+                    got, result, lines = ended(*argv)
+                    refusal = result["refusal"]
+                    assert (got, refusal["verdict"], refusal["reason"]) == (code, word, "CHECKOUTS_STOPPED"), argv
+                    said = {event["project"]: event for event in result["checkouts"] if "stops" in event}
+                    assert list(said) == [*stops]
+                    for name, token in stops.items():
+                        line = f"  ERROR {token} found" if code == 2 else f"  STOP {token}: found"
+                        assert lines[lines.index(f"{name} stopped") + 1] == line and f"{name} current" not in lines
+                        assert (said[name]["summary"], said[name]["stops"][0]["verdict"]) == ("stopped", word)
+    stops = {}
+    for stops["a"], stops["b"] in (("GIT_FAILED", "CHECKOUT_DIRTY"), ("CHECKOUT_DIRTY", "GIT_FAILED")):
+        got, result, lines = ended()
+        assert (got, result["refusal"]["verdict"]) == (2, "ERROR")
+        assert "ERROR CHECKOUTS_STOPPED a, b stopped or collide" in lines
+    del stops["a"]
+    with monkeypatch.context() as patch:  # two stops of one project, the ERROR first
+        patch.setattr(sync_project, "verification_gate", lambda path, _tree: (
+            sync_project.SyncStop("VERIFICATION_SECTION_MISSING", "found") if path.name == "b" else None))
+        got, _, lines = ended("--check")
+        at = lines.index("b stopped")
+        assert (got, lines[at + 1], lines[at + 3]) == (2, "  ERROR GIT_FAILED found",
+                                                       "  STOP VERIFICATION_SECTION_MISSING: found")
+    stops["a"] = "CHECKOUT_DIRTY"
+    (projects["b"] / "CLAUDE.md").unlink()  # a stop beside a change keeps the change's counts
+    run_git(projects["b"], *COMMIT, "gone", "-a")
+    assert "b +1 ~1" in ended("--check")[2]
+    del stops["b"]
+    got, result, _ = ended()
+    assert (got, result["refusal"]["verdict"], result["changed"]) == (3, "PARTIAL", ["b"])
+
+
 def test_a_change_after_the_stopped_project_counts_too(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory,
                                                        capsys: pytest.CaptureFixture[str]) -> None:
     root, projects = three_projects(tmp_path, tmp_path_factory)
@@ -632,9 +693,9 @@ def test_a_taken_back_commit_is_no_change(tmp_path: Path, tmp_path_factory: pyte
                                           capsys: pytest.CaptureFixture[str]) -> None:
     root, project = committed_workspace(tmp_path, tmp_path_factory)
     refusing_hook(project)
-    assert sync_project.main(["demo", "--json"], root=root) == 1
+    assert sync_project.main(["demo", "--json"], root=root) == 2
     result = json.loads(capsys.readouterr().out)
-    assert result["changed"] == [] and result["refusal"]["verdict"] == "STOP"
+    assert result["changed"] == [] and result["refusal"]["verdict"] == "ERROR"
     assert git_out(project, "status", "--porcelain") == ""
 
 
@@ -788,9 +849,9 @@ def test_a_failed_commit_takes_the_rendered_files_back(tmp_path: Path, tmp_path_
     else:
         hook = refusing_hook(project, REWRITE if case == "hook rewrites" else "")
     head = git_out(project, "rev-parse", "HEAD")
-    assert sync_project.main(["demo"], root=root) == 1
+    assert sync_project.main(["demo"], root=root) == 2
     out = capsys.readouterr().out
-    assert "STOP GIT_FAILED: " in out and "; the rendered files were taken back" in out
+    assert "ERROR GIT_FAILED " in out and "; the rendered files were taken back" in out
     assert git_out(project, "status", "--porcelain", "--untracked-files=all") == ""
     assert git_out(project, "rev-parse", "HEAD") == head and records(project) == []
     assert not (project / ".atc").exists() and (project / ".agents/skills/old-skill/SKILL.md").is_file()
@@ -807,7 +868,7 @@ def test_what_a_refusing_hook_changes_outside_the_synced_files_stays(tmp_path: P
     run_git(project, "add", "-A")
     run_git(project, *COMMIT, "other")
     refusing_hook(project, "echo theirs >> other.md; echo theirs > .atc/theirs.md")
-    assert sync_project.main(["demo"], root=root) == 1
+    assert sync_project.main(["demo"], root=root) == 2
     changed = sorted(sync_project.changed_paths(project))
     assert changed == [".atc/theirs.md", "other.md"]
     assert "theirs" in (project / "other.md").read_text(encoding="utf-8")
@@ -832,7 +893,7 @@ def test_a_broken_testkit_contract_has_its_own_stop(tmp_path: Path, tmp_path_fac
     assert sync_project.main(argv, root=root) == 1
     out = capsys.readouterr().out
     assert "STOP TESTKIT_CONTRACT_FAILED: testkit contract unavailable" in out
-    assert "hint: fix them in the project and commit (docs/TESTKIT.md § Adoption)" in out and "not ATC-managed" not in out
+    assert "hint: correct them in the project and commit (docs/TESTKIT.md § Adoption)" in out and "not ATC-managed" not in out
     assert git_out(project, "status", "--porcelain") == "" and not (project / ".atc").exists()
     assert sync_project.main([*argv, "--json"], root=root) == 1
     [event] = [e for e in json.loads(capsys.readouterr().out)["checkouts"] if e["project"] == "demo"]

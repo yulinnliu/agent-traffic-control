@@ -55,7 +55,7 @@ REFUSAL: cli_conventions.Refusal | None = None
 # The `--json` result's `problems`: what the validation of `--check` found.
 PROBLEMS: list[str] = []
 # The checkouts of the last `run` with a stop or a collision, as its lines name them.
-STOPPED: list[str] = []
+STOPPED: dict[str, int] = {}
 # What the run changed, the `--json` result's `changed`: projects, and `workspace` or `root` for its own adapters.
 CHANGED: list[str] = []
 POINTER_LINE = re.compile(rf"^{re.escape(validator.POINTER_MARKER)}.*$", re.MULTILINE)
@@ -471,8 +471,8 @@ STOP_HINTS = {
                            "(docs/WORKFLOW.md § Installing a release)",
     "EXPORT_FAILED": "check the content repository's Git state",
     "NO_MANIFEST": "name a revision that carries atc-manifest.yaml",
-    "MANIFEST_INVALID": "fix atc-manifest.yaml in a topic of the governance repository",
-    "MANIFEST_SOURCE_MISSING": "fix atc-manifest.yaml in a topic of the governance repository",
+    "MANIFEST_INVALID": "correct atc-manifest.yaml in a topic of the governance repository",
+    "MANIFEST_SOURCE_MISSING": "correct atc-manifest.yaml in a topic of the governance repository",
     "MANIFEST_TOO_NEW": "first install a newer release of atc",
     "GOVERNANCE_CHECKOUT_INVALID": cli_conventions.GOVERNANCE_CHECKOUT_HINT,
     "CONTENT_SOURCE_UNKNOWN": "set governance_source (<owner>/<repo>) or governance_checkout in workspace.yaml",
@@ -482,7 +482,7 @@ STOP_HINTS = {
     "GIT_FAILED": "check the project's Git state",
     "GIT_IDENTITY_MISSING": 'set both, then run it again: git config --global user.name "<name>"; '
                             'git config --global user.email "<email>"',
-    "TESTKIT_CONTRACT_FAILED": "fix them in the project and commit (docs/TESTKIT.md § Adoption), then run it again",
+    "TESTKIT_CONTRACT_FAILED": "correct them in the project and commit (docs/TESTKIT.md § Adoption), then run it again",
 }
 # The section the contract's problem names for a testkit older than the oldest accepted (`atc_testkit.check`).
 TESTKIT_UPGRADE = "docs/TESTKIT.md § Upgrading a project's testkit"
@@ -502,8 +502,9 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
                 commit: str | None = None, stops: Sequence[cli_conventions.Refusal] = (),
                 said: str | None = None) -> None:
     """One line for a checkout, then its collisions and stops with their hints; ``verbose`` lists each changed
-    file by its path relative to the checkout. ``said`` stands for the plan's summary where none was made."""
-    said = said or summary(plan)
+    file by its path relative to the checkout. ``said`` stands for the plan's summary where none was made; a checkout
+    with a stop and no change reads `stopped`, since `current` would say that nothing is wrong with it."""
+    said = said or ("stopped" if stops and not changes(plan) else summary(plan))
     if EVENTS is not None:
         event = {"project": name, "repo": str(project_path), "summary": said,
                  "items": [{"action": item.action, "path": str(item.path), "detail": item.detail,
@@ -512,7 +513,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
         if commit is not None:
             event["commit"] = commit
         if stops:
-            event["stops"] = [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint} for stop in stops]
+            event["stops"] = [stop.as_dict() for stop in stops]
         EVENTS.append(event)
     line = f"{name} {said}"
     if commit:
@@ -525,8 +526,7 @@ def report_plan(name: str, project_path: Path, plan: list[PlanItem], mode: str, 
     if any(item.action == "collision" for item in plan):
         print(f"  hint: {COLLISION_HINT}")
     for stop in stops:
-        print(f"  STOP {stop.token}: {stop.detail}")
-        print(f"  hint: {stop.hint}")
+        print("\n".join(f"  {line}" for line in stop.lines()))
 
 
 def changes(plan: list[PlanItem]) -> bool:
@@ -851,7 +851,8 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
     directories ``tools`` names for them (`skill_harnesses`; every one for a project it does not name), the
     opt-in skills ``adopt`` names included. The checkout's own adapters are reported only when they would
     change; ``render_root`` writes them. The SyncStop of a workspace root a sync commit cannot render from goes on
-    to the caller; STOPPED holds the checkouts that stopped or collide."""
+    to the caller; STOPPED holds the checkouts that stopped or collide, each with the exit code of its stops, and the
+    highest is the run's."""
     import managed_worktree as hw  # here, so that `atc doctor` starts and reports it when it is missing
     import testkit_contract
     tools = tools or {}
@@ -878,7 +879,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             if root_changes or verbose:
                 report_plan("workspace", root, root_plan, mode, verbose)
             if root_collision:
-                STOPPED.append("workspace")
+                STOPPED["workspace"] = cli_conventions.STOP
             else:
                 if root_changes:
                     CHANGED.append("workspace")
@@ -889,7 +890,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         if root_changes or render_root or not targets:
             report_plan("root", root, root_plan, "sync" if render_root else mode, verbose)
         if root_collision:
-            STOPPED.append("root")
+            STOPPED["root"] = cli_conventions.STOP
         if render_root or mode == "check":
             has_pending |= root_changes
         if render_root and not root_collision:
@@ -906,7 +907,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             continue
         if problem is not None:
             report_plan(name, project_path, [], mode, verbose, stops=[problem], said="not read")
-            STOPPED.append(name)
+            STOPPED[name] = problem.code
             continue
         ahead = behind_lock(project_path, root, target)
         if ahead:
@@ -937,10 +938,10 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
         project_collision = any(item.action == "collision" for item in plan)
         if stops:
             report_plan(name, project_path, plan, mode, verbose, stops=stops)
-            STOPPED.append(name)
+            STOPPED[name] = max(stop.code for stop in stops)
             continue
         if project_collision:
-            STOPPED.append(name)
+            STOPPED[name] = cli_conventions.STOP
         has_pending |= any(item.action in ("create", "update", "prune") for item in plan)
         sha = None
         if commit and not project_collision:
@@ -948,7 +949,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
                 sha = sync_and_commit(name, project_path, plan, source, revision, tags)
             except SyncStop as stop:
                 report_plan(name, project_path, plan, mode, verbose, stops=[stop])
-                STOPPED.append(name)
+                STOPPED[name] = stop.code
                 continue
         elif not commit and (not project_collision or mode == "check"):
             if mode == "sync" and changes(plan):
@@ -956,7 +957,7 @@ def run(mode: str, targets: list[tuple[str, Path]], root: Path = ROOT, commit: b
             apply_plan(plan, mode)
         report_plan(name, project_path, plan, mode, verbose, commit=sha)
     if STOPPED:
-        return cli_conventions.STOP
+        return max(STOPPED.values())
     if mode == "check" and has_pending:
         return refused("DRIFT", "the files above would change",
                        f"atc sync{''.join(' ' + name for name, _ in targets) if len(targets) == 1 else ''}")
@@ -970,7 +971,7 @@ def build_parser() -> argparse.ArgumentParser:
         "governance/) and one managed adapter per baseline skill in each harness directory skill_harnesses\n"
         "selects, rendered from the latest release tag on main or the --revision SHA. Managed adapters with no\n"
         "canonical skill or in an unselected harness directory are deleted. Each project's changes are one commit\n"
-        "on its main. One line per project: +created ~updated -deleted !collisions, or current, and the commit.",
+        "on its main. One line per project: +created ~updated -deleted !collisions, current or stopped, and the commit.",
         exit="0 current or synced; 1 STOP with nothing changed (drift or project problems under --check, a\n"
              "collision, a sync precondition); 2 ERROR with nothing changed; 3 PARTIAL, stopped after a project or the\n"
              "workspace's own adapters changed",
@@ -1065,12 +1066,12 @@ def run_at_target(mode: str, targets: list[tuple[str, Path]], root: Path, revisi
             code = run(mode, targets, root, commit=commit, verbose=verbose, target=target, tools=tools)
             if STOPPED:
                 code = refused("CHECKOUTS_STOPPED", f"{', '.join(STOPPED)} stopped or collide",
-                               "the lines of each one name the fix")
+                               "the lines of each one name the fix", code)
             return after(target, code) if after else code
     except cli_conventions.Refusal as stop:
         if EVENTS is not None and TARGET_EVENT is None:
             TARGET_EVENT = {"revision": None, "tag": None, "named": revision is not None,
-                            "stops": [{"reason": stop.token, "detail": stop.detail, "hint": stop.hint}]}
+                            "stops": [stop.as_dict()]}
         return refused(stop.token, stop.detail, stop.hint, stop.code)
 
 

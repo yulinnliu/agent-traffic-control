@@ -550,6 +550,26 @@ def test_project_beside_an_id_only_confirms_the_project(ws: Workspace, capsys: p
         assert status == 0, err
 
 
+def test_list_of_one_task_audits_its_worktree_alone(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    for title in ("widget", "gadget"):
+        assert ws.cli(capsys, "create", title, cwd=ws.repo)[0] == 0
+    first, second = created(ws), created(ws, task="DEMO-0002")
+    (first.parent / "stray").mkdir()
+
+    def listed(*argv: str) -> str:
+        status, out, err = ws.cli(capsys, "list", *argv, "-v", cwd=ws.repo)
+        assert status == 0, err
+        return out
+    out = listed("DEMO-0001")
+    assert first.name in out.splitlines()[1] and second.name not in out and "stray" not in out
+    assert second.name in listed() and "stray" in listed()
+    run_git(first, "checkout", "-q", "--detach")  # no worktree has its branch; the folder still is the task's
+    out = listed("DEMO-0001")
+    assert out.splitlines()[1].startswith("IDENTITY_MISMATCH ") and first.name in out.splitlines()[1] and second.name not in out
+    assert json.loads(listed("DEMO-0002", "--json"))["findings"] == []
+    assert listed("DEMO-0001", "--status", "integrated") == "no tasks\n"
+
+
 def test_list_folds_invalid_record_warnings_per_repository(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
     commit(ws.repo, {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "gone"),
                      ".atc/tasks/DEMO-0002.yaml": "- not\n- a mapping\n",

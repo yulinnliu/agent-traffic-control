@@ -91,7 +91,8 @@ An old command or option is a usage error, exit 2.
 | a command given a registered project, or a task of it, whose folder is missing, is no repository or has no `main`: a token that differs by command, or exit 0 (`atc sync NAME`) | `NOT_INITIALIZED` or `NOT_A_REPOSITORY`, exit 1; `NO_MAIN`, exit 2 |
 | bare `atc push` and `atc push --all` with a project whose folder is missing: `ERROR GIT_FAILED`, exit 2 | `SKIPPED <name>` with `WARNING NOT_INITIALIZED`, and the exit code of the others |
 | `atc task list --all` with a project that has no `main`: `ERROR NO_MAIN`, exit 2, nothing listed | a `WARNING` with the token, the other projects' tasks, exit 0 |
-| `atc sync --check` exits 0 for a project that `atc sync` would stop on | exit 1 with that stop |
+| `atc sync --check` exits 0 for a project that `atc sync` would stop on | exit 1 with that stop, 2 when it is an `ERROR` |
+| `atc sync` over every project with one that has no `main` or that Git refuses: exit 1, or 0 under `--check` | `ERROR NO_MAIN` or `ERROR GIT_FAILED` for that project, exit 2 |
 | `SHA_NOT_FOUND` of `atc test ID --sha`, exit 9 | exit 1 |
 | `atc init --force` with a project registered, or on a `workspace.yaml` that cannot be read, rewrites it | stops with `PROJECTS_REGISTERED`, exit 1, or `MAP_INVALID`, exit 2, and changes nothing |
 | `atc task create` in the workspace root, without `--project`, opens a task of the root | `UNKNOWN_PROJECT`, exit 2; `--project root` opens it |
@@ -104,7 +105,7 @@ An old command or option is a usage error, exit 2.
 | `atc integrate` without an ID prints `ERROR USAGE` | prints the usage line, exit 2 |
 | `atc-maintain guard --check --live-hook-table` | `--live-claude-hooks FILE`, `--live-codex-hooks FILE` |
 | `atc doctor` exits 1 on a NOTE | exits 1 on an ERROR alone |
-| `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, `PROJECT_PROBLEMS` |
+| `atc add` stopped by sync or validation leaves the project registered | registers nothing: `NOT_ADDED`, exit 1, or 2 when sync met an `ERROR`; `PROJECT_PROBLEMS`, exit 1 |
 | **first**: `atc-testkit` older than 0.22.0 | the testkit of 1.0.0, which its release notes name, vendored under 0.x from step 2 of `TESTKIT.md` § Upgrading a project's testkit |
 | **first**: `[tool.atc-testkit]` `lint_scope` | no key |
 | **first**: reports `atc-verification-report/1`, `/2` | `/3` (`shared/conformance/verification-evidence/README.md` § Report); another one gives `REPORT_SCHEMA_UNSUPPORTED` and no record |

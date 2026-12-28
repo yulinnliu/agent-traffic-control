@@ -704,6 +704,13 @@ def test_unregistered_candidate_checkout_is_rejected(tmp_path: Path, tmp_path_fa
     validator.FAILURES.clear()
 
 
+@pytest.mark.unit
+def test_no_hint_repeats_the_fix_doctor_puts_before_it() -> None:
+    for token in sync_project.STOP_HINTS:
+        detail = doctor._stopped("sync target", sync_project.SyncStop(token, "found")).detail
+        assert "; fix: " in detail and "fix: fix" not in detail
+
+
 def test_doctor_distinguishes_not_initialized_from_error(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
     root, _project = make_workspace(tmp_path, tmp_path_factory, committed=True)
     assert sync_project.main(["demo"], root=root) == 0

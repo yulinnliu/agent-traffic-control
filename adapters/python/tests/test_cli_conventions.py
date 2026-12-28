@@ -896,8 +896,9 @@ MISSING: dict[str, Answer] = {**OVER_ALL, "push": WARNS, "push --check": WARNS, 
 
 
 def gone_past(token: str) -> dict[str, Answer]:
-    """`sync` of every project goes on past one that stops, names the token in its line and exits 1 for the run."""
-    return {**OVER_ALL, **{label: (token, 1) for label in ("sync", "sync --check", "sync --revision REVISION")}}
+    """`sync` of every project goes on past one that stops, and ends with the word and the code it has when named."""
+    code = 2 if token in ("GIT_FAILED", "NO_MAIN") else 1
+    return {**OVER_ALL, **{label: (token, code) for label in ("sync", "sync --check", "sync --revision REVISION")}}
 
 
 STATES: dict[str, State] = {
@@ -1018,6 +1019,8 @@ def test_a_state_has_one_answer(state: str, world: World, monkeypatch: pytest.Mo
             head = f"STOP {token}: " if expected == 1 else f"ERROR {token} "
             right = (code == expected and at is not None and lines[at].startswith(head)
                      and any(line.startswith("hint: ") for line in lines[at + 1:]))
+        if any("fix: fix " in line for line in lines):
+            wrong.append(f"{label}: a hint repeats `fix`")
         if not right:
             said = [line for line in lines if line.startswith(("ERROR ", "WARNING "))] if label == "doctor" else (
                 lines[at:at + 3] if at is not None else lines[-4:])

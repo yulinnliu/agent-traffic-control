@@ -193,9 +193,9 @@ def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd
     if args.status:
         rows = [row for row in rows if row["status"] == args.status]
     findings: list[str] = []
-    if args.verbose:
+    if args.verbose and (rows or args.task is None):
         for p in projects:
-            findings += worktree_findings(root, environ, ws, p.name, rows)
+            findings += worktree_findings(root, environ, ws, p.name, rows, args.task)
     found = task_records.overlaps({p.name: Path(p.repo) for p in projects}, rows)
     if args.json:
         for row in rows:
@@ -207,8 +207,10 @@ def list_main(args: argparse.Namespace, root: Path, environ: dict[str, str], cwd
     return cli_conventions.OK
 
 
-def worktree_findings(root: Path, environ: dict[str, str], ws, name: str, rows: list[dict]) -> list[str]:
-    """``-v``: attach each row's worktree and whether it is removable; return the findings no row explains."""
+def worktree_findings(root: Path, environ: dict[str, str], ws, name: str, rows: list[dict],
+                      task: str | None = None) -> list[str]:
+    """``-v``: attach each row's worktree and whether it is removable; return the findings no row explains, with
+    ``task`` only those in a folder named for it (`hw.identity`)."""
     try:
         results = hw.audit(hw.context(root, environ, name), environ)
     except hw.Stop as stop:
@@ -222,7 +224,7 @@ def worktree_findings(root: Path, environ: dict[str, str], ws, name: str, rows: 
             row["worktree"] = [f"{where}: {result.detail or result.code}"]
             row["worktree_state"] = {"worktree": str(Path(result.target)), "reason": result.code, "detail": result.detail,
                                      "removable": result.evidence.get("removable")}
-        else:
+        elif task is None or Path(result.target).name.endswith(hw.identity("", task)):
             findings.append(f"{result.code} {where}" + (f" ({result.detail})" if result.detail else ""))
     return findings
 

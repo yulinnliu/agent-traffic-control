@@ -274,9 +274,9 @@ def _add_from(root: Path, name: str, project: Path, skills: list[str], target, t
     again = (f"fix what the lines above name; commit and push any change you make in {folder}, then run the same "
              "atc add again")
     tools = validate_workspace.load_skill_harnesses(root / "workspace.yaml", text)
-    if sync_project.run("sync", [(name, project)], root, commit=True, verbose=verbose, target=target, tools=tools,
-                        adopt=skills):
-        raise _stop("NOT_ADDED", f"{name}: sync stopped; {unchanged}", again)
+    if code := sync_project.run("sync", [(name, project)], root, commit=True, verbose=verbose, target=target,
+                                tools=tools, adopt=skills):
+        raise Refusal("NOT_ADDED", f"{name}: sync stopped; {unchanged}", again, code)
     problems = validate_workspace.project_problems(root, [name], target.tree, target.repo, map_text=text)
     if problems:
         print(*(f"PROBLEM {p}" for p in problems), sep="\n")

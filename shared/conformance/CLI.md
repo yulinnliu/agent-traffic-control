@@ -131,6 +131,18 @@ it, as `integrate`, `test ID --candidate`, `task`, `checkout` and `scratch` do, 
 followed by `hint: <concrete fix>`; `atc integrate` adds the lines of
 governance `GIT_WORKFLOW.md` § Command results.
 
+`sync` and `push` over several projects go on past a project's own stop, print it
+as `STOP` or `ERROR`, the word its token has when that project is named, and exit
+with the highest code of these stops, or 3 as above. Apart from that:
+
+- Without names, a project whose folder is missing sets no code: `sync` prints
+  its `NOT_INITIALIZED` line, `push` prints `SKIPPED` with a `WARNING`.
+- A named project whose repository no command can work in, a missing folder
+  included, refuses the whole call before any project is handled.
+- A `RUNTIME` fault ends a `sync` at the project it met, and the later ones are not reached.
+- `task list --all` only reads: a repository it cannot read gives a `WARNING`
+  with the token and leaves the exit code 0.
+
 ## Output
 
 A success prints one verdict line; `-v` adds the detail lines, and detail that
@@ -203,7 +215,7 @@ refusal can come before a command knows its fields and then lacks them.
 | `sync --check` | `problems` |
 | `sync`, a checkout with changes | `checkouts[].items[].action`, `checkouts[].items[].path` |
 | `sync`, a committed checkout | `checkouts[].commit` |
-| `sync`, a stopped checkout | `checkouts[].stops[].reason`, `checkouts[].stops[].detail`, `checkouts[].stops[].hint` |
+| `sync`, a stopped checkout | `checkouts[].stops[].verdict`, `checkouts[].stops[].reason`, `checkouts[].stops[].detail`, `checkouts[].stops[].hint` |
 | `sync`, an absent checkout | `checkouts[].status` |
 | `doctor` | `error_count`, `warning_count`, `note_count`, `not_initialized_count`, `checks[].name`, `checks[].status`, `checks[].detail` |
 | `guard` | `entries`, `baseline.status`, `table.composes` |

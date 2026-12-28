@@ -287,6 +287,19 @@ def test_a_stopped_add_registers_nothing_and_the_same_command_continues(
 
 
 @pytest.mark.integration
+def test_an_add_that_git_stops_ends_with_the_code_of_its_error(released: Path, capsys: pytest.CaptureFixture[str],
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    new_project(released / "projects" / "second", "# AGENTS.md\n\n" + VERIFICATION_SECTION)
+
+    def failed(path: Path) -> None:
+        raise sync_project.SyncStop("GIT_FAILED", "git status: broken")
+    monkeypatch.setattr(sync_project, "check_project_checkout", failed)
+    assert bootstrap.add(released, "second", None, []) == 2
+    out, err = capsys.readouterr()
+    assert "  ERROR GIT_FAILED git status: broken\n" in out and err.startswith("ERROR NOT_ADDED second: sync stopped; ")
+
+
+@pytest.mark.integration
 def test_add_of_a_registered_project_uses_the_folder_of_the_map(
         released: Path, remote: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert bootstrap.add(released, "absent", None, []) == 1

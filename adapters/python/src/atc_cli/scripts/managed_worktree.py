@@ -209,7 +209,7 @@ def repository_problem(name: str, repo: str, root: str = "") -> cli_conventions.
             "name a registered project; the tasks of every one: atc task list --all")
     if not is_top:
         return cli_conventions.Refusal("NOT_A_REPOSITORY", f"{name}: {repo} is not the top of a Git checkout",
-                                       "fix its repo path in workspace.yaml, or clone the project there")
+                                       "correct its repo path in workspace.yaml, or clone the project there")
     if not sha:
         return cli_conventions.Refusal("NO_MAIN", f"{name}: {repo} has no main branch", cli_conventions.NO_MAIN_HINT,
                                        cli_conventions.ERROR)
