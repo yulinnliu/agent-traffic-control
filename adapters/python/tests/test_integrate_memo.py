@@ -58,12 +58,13 @@ def test_one_integration_asks_each_question_once(repo: Path, asked: list) -> Non
     tip = topic(repo, {"a.txt": "a2\n"})
     asked.clear()
     assert integrate(repo, "topic", tip) == 0
-    assert repeats(asked) == []
+    common_directory = ("rev-parse", "--path-format=absolute", "--git-common-dir")
+    assert repeats(asked) == [common_directory]
     assert all(generation is not None for _repo, _args, generation in asked)
     record_reads = [args for _repo, args, _gen in asked if args == ("show", f"{tip}:.atc/tasks/{task_id('topic')}.yaml")]
     assert len(record_reads) == 1
     # Once per wrapper: `integration_slot` and `git_preflight` pass different environments.
-    common = [args for _repo, args, _gen in asked if args == ("rev-parse", "--path-format=absolute", "--git-common-dir")]
+    common = [args for _repo, args, _gen in asked if args == common_directory]
     assert len(common) == 2
 
 
@@ -171,12 +172,14 @@ def move_main_only(repo: Path) -> None:
 def test_a_move_after_preflight_is_ref_drift(repo: Path, monkeypatch: pytest.MonkeyPatch,
                                              capsys: pytest.CaptureFixture[str], change) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
-    real = gi.merge_preflight
+    real, asked_before = gi.merge_preflight, []
 
     def preflight_then_change(at: Path, branch: str, reviewed: str, main: str):
         report = real(at, branch, reviewed, main)
-        remembered(at, main, "HEAD")
-        change(repo)
+        if asked_before:  # the first one asks whether the run needs the verifier, before the slot
+            remembered(at, main, "HEAD")
+            change(repo)
+        asked_before.append(report)
         return report
 
     monkeypatch.setattr(gi, "merge_preflight", preflight_then_change)

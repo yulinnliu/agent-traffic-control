@@ -116,7 +116,7 @@ another command does what the call asked for, and exits 2.
 | 0 | OK | Done; a check found nothing; or a verdict was printed (`integrate --check` CHECK FF or CHECK NO_FF) |
 | 1 | STOP | A valid call was refused by the state it found, before it changed anything; or a check or validation found problems or drift |
 | 2 | ERROR | A usage error, invalid input, or a Git or runtime fault |
-| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or verifier turn (`VERIFIER_TURN_TIMEOUT`) past its limit included, `task close` and `scratch clean` after an item was deleted, `sync` after it changed a project or the workspace's own adapters, `push` after it pushed a repository, `add` after its clone or sync commit, `guard --install` after it wrote the baseline, `guard --uninstall` after it wrote one of the two settings files |
+| 3 | PARTIAL | Stopped after the action began: `integrate` and `test ID --candidate` after their candidate exists, a wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or for the verification's own start (`VERIFIER_TURN_TIMEOUT`) past its limit included, the second before the candidate exists, `task close` and `scratch clean` after an item was deleted, `sync` after it changed a project or the workspace's own adapters, `push` after it pushed a repository, `add` after its clone or sync commit, `guard --install` after it wrote the baseline, `guard --uninstall` after it wrote one of the two settings files |
 | 8 | GUARD | An `atc-testkit` guard refused (`docs/TESTKIT.md`) |
 | 9 | REFUSED | `atc-testkit` refused before its run |
 | 124 | TIMEOUT | The run hit its time limit, its wait for host test workers passed its limit (`WORKER_WAIT_TIMEOUT`, `docs/TESTKIT.md` § Host worker budget), or a stage stalled (`STALL`, `docs/TESTKIT.md` § Running and logging) |
@@ -249,7 +249,7 @@ read it, and any version may change it. Among them:
 
 | Result | Left out | Why |
 | --- | --- | --- |
-| `doctor` | `worker_pool`, `verifier_turn`, `memory`, `leftovers`, `checks[].follows` | readings of the host, whose checks carry their conclusion |
+| `doctor` | `worker_pool`, `host`, `memory`, `leftovers`, `checks[].follows` | readings of the host, whose checks carry their conclusion |
 | `host` | `running`, `waiting`, `first` | readings of the host |
 | `test --timings` | `groups` | figures for a person |
 | `task cost`, `task close` | `tasks[].roles`, `mean`, `cost`, `cost_lines` | the lines of the cost store as stored, and figures from them |

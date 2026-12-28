@@ -14,11 +14,11 @@ import sys
 import tempfile
 import time
 
-from atc_testkit import elapsed, locations, owner, scratch, stages, workers as host_workers
+from atc_testkit import elapsed, host, locations, owner, scratch, stages, workers as host_workers
 import cli_conventions
 import git_preflight as gp
 import task_records
-import verifier_turn
+import verification_start
 from git_preflight import GitError, git, git_ok, rev
 from integration_evidence import (
     EVIDENCE_SCHEMA, FAIL, PASS, REPORT_SCHEMA_UNSUPPORTED, REUSED, SCHEMA_WARNING, candidate_record_path, host_platform,
@@ -105,12 +105,13 @@ def record_candidate(t: Target, verdict: str, expected_main: str, built: Built, 
 def _verify_candidate(
     argv: list[str], candidate_dir: Path, candidate_sha: str, expected_main: str, reviewed: str,
     timeout: float, captures: Path, report_path: Path, built: Built, testkit_inputs: dict[str, str] | None = None,
-    echo: Callable[[str], None] | None = None, program: str = "",
+    echo: Callable[[str], None] | None = None, program: str = "", claim: host.Claim | None = None,
 ) -> str | None:
     """Run the verifier in the candidate; return the isolation warning, if any. ``built`` gets the log's path as soon
     as the log is whole, so that a refusal after it names the log. The verifier's stdout goes
     to the log as it runs, each line also to ``echo``. ``testkit_inputs`` are the only task, project and version
-    the verifier's stage-time records name (docs/TESTKIT.md § Stage times)."""
+    the verifier's stage-time records name (docs/TESTKIT.md § Stage times). ``claim`` is the host's room the run holds
+    for the verifier; it ends with it."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     for name in (elapsed.TASK_VARIABLE, elapsed.PROJECT_VARIABLE, elapsed.VERSION_VARIABLE):
         env.pop(name, None)
@@ -127,19 +128,17 @@ def _verify_candidate(
     wait_file = Path(name)
     env[host_workers.WAIT_FILE] = str(wait_file)
     env[host_workers.MAX_WAIT] = f"{timeout:g}"
-    inputs = testkit_inputs or {}
     try:
-        # one verifier at a time on the host; the wait is outside the verifier's clock (docs/WORKFLOW.md § 5)
-        with verifier_turn.turn(os.environ, project=inputs.get(elapsed.PROJECT_VARIABLE, ""),
-                                task=inputs.get(elapsed.TASK_VARIABLE, ""), candidate=candidate_sha,
-                                log=verifier_log(candidate_dir), timeout=timeout, say=echo or _say):
-            live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
-            returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file,
-                                                               live, echo, program)
+        live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
+        returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file, live,
+                                                           echo, program, claim)
         gp.memo_invalidate()  # the verifier is another process and may change the candidate or its refs
         queued = host_workers.wait_total(wait_file)
     finally:
         wait_file.unlink(missing_ok=True)
+    waited_out = bool(returncode) and stderr.lstrip().startswith(host_workers.WAIT_TIMEOUT)
+    if claim is not None:
+        verification_start.ended(claim, returncode, not waited_out, os.environ)
     if queued:
         stdout += f"\nqueued for host test workers: {queued:.0f}s (not counted toward the {timeout:g}s budget)\n"
     log = write_verifier_log(verifier_log(candidate_dir), argv, candidate_dir, returncode, stdout, stderr)
@@ -150,7 +149,7 @@ def _verify_candidate(
             f"{BUDGET_EXCEEDED}",
             after_candidate=True, extra=failure_extra(log, stdout, stderr),
         )
-    if returncode and stderr.lstrip().startswith(host_workers.WAIT_TIMEOUT):
+    if waited_out:
         lines = stderr.strip().splitlines()
         raise stop(
             host_workers.WAIT_TIMEOUT,
@@ -231,14 +230,14 @@ def build_and_verify(
     repo: Path, main_before: str, reviewed: str, verdict: str, argv: list[str], timeout: float, built: Built, *,
     branch: str, records_only: bool, timeout_source: str = "", steps: cli_conventions.Steps | None = None,
     reuse: dict | None = None, reuse_reason: str | None = None, command: str = "integrate",
-    tasks: list[str] | None = None, project: str = "", program: str = "",
+    tasks: list[str] | None = None, project: str = "", program: str = "", claim: host.Claim | None = None,
 ):
     """Build the candidate `atc integrate` would build in a detached worktree under `<tmp>/candidates` (the
     reviewed commit on `FF`, the merge on `NO_FF`), verify it with the verifier, or the record check for a
     records-only range, and remove it when the block ends. It takes no slot and creates no ref (`atc test --candidate`,
     governance `VERIFICATION.md` § Independent review). ``steps`` reports the `candidate` and `verify` steps and the
     verifier's lines as it prints them; ``tasks`` and ``project`` name its stage-time records. ``program`` is the file
-    started for ``argv[0]`` (`integration_target.check_executable`).
+    started for ``argv[0]`` (`integration_target.check_executable`), ``claim`` the host's room held for the verifier.
 
     With ``reuse``, a passing `atc test --candidate` record of the same candidate stands in for the verifier: an `FF`
     candidate is the reviewed commit and needs no worktree, a `NO_FF` one is built and must hold its tree."""
@@ -316,7 +315,7 @@ def build_and_verify(
             with _verdict_of(built), cli_conventions.timed_step(steps, "verify", start) as outcome:
                 built.warning = _verify_candidate(
                     argv, candidate_dir, candidate_sha, main_before, reviewed, timeout, places.systmp, report_path,
-                    built, testkit_inputs, None if steps is None else _echo, program,
+                    built, testkit_inputs, None if steps is None else _echo, program, claim,
                 )
                 outcome.value = PASS
             built.report, built.evidence_reason = read_report(report_path)
@@ -331,10 +330,6 @@ def build_and_verify(
             built.cleanup_warning = _remove_candidate(repo, candidate_dir)
         else:
             owner.marker(candidate_dir).unlink(missing_ok=True)
-
-
-def _say(line: str) -> None:
-    print(line, file=sys.stderr, flush=True)
 
 
 def _echo(line: str) -> None:

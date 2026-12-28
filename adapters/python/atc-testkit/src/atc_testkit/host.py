@@ -355,6 +355,9 @@ def look(environ: Mapping[str, str], settings: Settings) -> Host:
     """One reading for a person: it removes no row and makes no directory."""
     from . import stages
     directory = stages.pool_directory(environ)
+    not_real = locations.not_a_real_directory(directory)
+    if not_real:
+        raise locations.Refusal(workers.POOL_UNSUITABLE, not_real, workers.POOL_EXIT)
     if not (directory / workers.POOL_FILE).exists():
         return Host(workers.available_memory(), settings.pool, True)
     pool = workers.Pool(directory, settings.pool)
@@ -674,6 +677,7 @@ class Claim:
     """Work that may run now, registered or not; what it used is known once it ends."""
     need: Need
     waited: float = 0.0
+    queued: bool = False  # it did not start on its first look, so what it read before may have changed
     peak: int | None = None
     seconds: float | None = None
     code: int | None = None
@@ -682,6 +686,11 @@ class Claim:
     _began: float = 0.0
     _done: threading.Event = field(default_factory=threading.Event)
     _thread: threading.Thread | None = None
+
+    @property
+    def registered(self) -> bool:
+        """Whether the host's registry holds it; false inside a verification or a test run and with ``CI`` set."""
+        return self._row is not None
 
     def watch(self, tree: Tree) -> None:
         """Sample the memory ``tree`` uses every ``SAMPLE_SECONDS``, until ``unwatch``."""
@@ -757,12 +766,13 @@ def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None],
     except OSError as error:
         raise workers.unavailable(pool.directory, error) from error
     wait, stopped = _Wait(need, row, pool, chosen, say, began, clock), None
-    held = None
+    held, queued = None, False
     try:
         row.update(**entry(need), waiting_since=time.time())
         while not wait.started():
+            queued = True
             sleep(workers.POLL_SECONDS)
-        held = Claim(need, wait.waited, _row=row, _clock=clock, _began=clock())
+        held = Claim(need, wait.waited, queued, _row=row, _clock=clock, _began=clock())
         yield held
     except BaseException as error:
         stopped = INTERRUPTED if isinstance(error, KeyboardInterrupt) else getattr(error, "token", type(error).__name__)

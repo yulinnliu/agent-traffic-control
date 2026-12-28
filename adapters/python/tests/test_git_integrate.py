@@ -359,11 +359,13 @@ def test_subdirectory_is_refused(repo: Path, capsys: pytest.CaptureFixture[str])
 def test_main_moved_after_preflight_stops(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     tip = topic(repo, {"a.txt": "a2\n"})
     real = gi.merge_preflight
-    moved = []
+    asked, moved = [], []
 
     def preflight_then_advance(*args):
         report = real(*args)
-        moved.append(commit(repo, "c.txt", "c\n"))
+        if asked:  # the first one asks whether the run needs the verifier, before the slot
+            moved.append(commit(repo, "c.txt", "c\n"))
+        asked.append(report)
         return report
 
     monkeypatch.setattr(gi, "merge_preflight", preflight_then_advance)
@@ -1751,7 +1753,8 @@ def test_the_default_integration_output_is_one_line_naming_the_log(
     assert log.parent == atc_tmp / "candidates"
     text = log.read_text(encoding="utf-8")
     assert "\n--- stdout ---\n" in text and "\n--- stderr ---\n" in text and text.endswith("\nexit: 0\n")
-    assert not_warnings(captured.err) == []
+    start, end = not_warnings(captured.err)
+    assert start == "START host: waited 0s" and end.startswith("END host: exit 0 after ")
 
 
 @pytest.fixture

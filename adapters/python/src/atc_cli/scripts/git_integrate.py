@@ -8,18 +8,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
-from contextlib import contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 
-from atc_testkit import locations
+from atc_testkit import host, locations
 import git_preflight as gp
 import cli_conventions
 import managed_worktree as hw
 import task_records
+import verification_start
 from git_preflight import GitError, git, git_ok, is_ancestor, merge_preflight, rev
 from integration_candidate import Built, RECORDS_ONLY, VERIFIER_FAILURES, build_and_verify, record_candidate
 from integration_evidence import (
@@ -411,9 +414,48 @@ def _record_run(t: Target, built: Built, main_before: str, reuse: dict | None, r
     return "WRITE_FAILED evidence" if result.get("evidence_reason") == "WRITE_FAILED" else "OK"
 
 
-def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[int, dict]:
+class ClaimNeeded(Exception):
+    """The run needs the verifier and holds no room of the host for it: a record it counted on is gone."""
+
+
+def needs_verifier(t: Target, *, reuse: bool = True) -> bool:
+    """Whether this run will start the verifier, from what `--check` reads and with no lock: not when it stops before
+    a candidate, checks records only or, with ``reuse``, finds a record it reuses."""
+    if t.binding.records_only:
+        return False
+    report = merge_preflight(t.repo, t.branch, t.reviewed, t.main)
+    if report.verdict == "STOP":
+        return False
+    main_tip = report.evidence["main_tip"]
+    if t.carried_from:
+        try:
+            carry_over(t.repo, t.main, t.carried_from, t.reviewed, main_tip)
+        except Refused:
+            return False
+    return not reuse or reuse_check(t, report.verdict, main_tip)[0] is None
+
+
+def _claim(held: ExitStack, t: Target, label: str, request: argparse.Namespace, root: Path,
+           steps: cli_conventions.Steps | None, payload: dict, *, anew: bool = False) -> tuple[host.Claim, Target]:
+    """The host's room for the verification of ``t``, held until ``held`` ends, and the target to go on with: after a
+    wait, or with ``anew``, the one ``request`` resolves to now, since `main` may have moved. The caller holds no
+    slot, so `atc sync` works during the wait. A refusal's result says in ``payload`` that nothing was verified."""
+    try:
+        claim = held.enter_context(verification_start.claimed(t, request.task, label, os.environ))
+    except (locations.Refusal, Refused):
+        payload.update(t.request(), verification="NOT_RUN")
+        raise
+    if not (claim.queued or anew):
+        return claim, t
+    gp.memo_invalidate()
+    return claim, resolve(request, root, steps)
+
+
+def integrate(t: Target, steps: cli_conventions.Steps | None = None,
+              claim: host.Claim | None = None) -> tuple[int, dict]:
     """Integrate ``t``; ``steps`` prints a line as each step ends, on stderr (docs/WORKFLOW.md § 5. The Owner
-    integrates)."""
+    integrates). ``claim`` is the host's room held for the verifier; when it turns out to be needed without one, the
+    run leaves the slot, with nothing changed, by ``ClaimNeeded``."""
     repo, main, branch, reviewed = t.repo, t.main, t.branch, t.reviewed
     with IntegrationSlot(repo):
         gp.memo_invalidate()  # the run reads the refs as of the slot, not as `resolve` read them
@@ -447,6 +489,8 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
             reuse, reuse_reason, _path = reuse_check(t, report.verdict, main_before)
             result["verification_reuse"] = reuse_reason
         cli_conventions.step_done(steps, "preflight", report.verdict + (f" reuse {reuse_reason}" if reuse_reason else ""))
+        if claim is None and reuse is None and not t.binding.records_only:
+            raise ClaimNeeded
         built = Built()
         moved = Moved()
         try:
@@ -454,7 +498,7 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None) -> tuple[in
                 repo, main_before, reviewed, report.verdict, t.verify_argv, t.timeout, built,
                 branch=branch, records_only=t.binding.records_only, timeout_source=t.timeout_source,
                 steps=steps, reuse=reuse, reuse_reason=None if reuse else reuse_reason,
-                tasks=t.binding.tasks, project=t.project, program=t.program,
+                tasks=t.binding.tasks, project=t.project, program=t.program, claim=claim,
             ):
                 built.fill(result)
                 with cli_conventions.timed_step(steps, "fast-forward") as outcome:
@@ -531,13 +575,15 @@ def build_parser() -> argparse.ArgumentParser:
         "The reviewed SHA is the one the newest PASS review report of the task names\n"
         "(~/.atc/reports/ID-SHA-review.md), or --sha. The branch is the one the task record names; commits after\n"
         "the reviewed SHA stop it, and a branch rebased onto main carries the approval over when every patch-id\n"
-        "matches. The verifier and its timeout are the ones AGENTS.md on main declares.\n\n"
+        "matches. The verifier and its timeout are the ones AGENTS.md on main declares. It starts when the host\n"
+        "has room for it; WAIT, START and END lines on stderr say what it waits for and what it used.\n\n"
         "Progress goes to stderr, also under --json: 'STEP <step> <name> <seconds>s <result>' as each of fetch,\n"
         "preflight, candidate, verify, fast-forward and ledger ends, a refusal's token as the result where a step\n"
         "stops. verify also has a line as it starts naming the verifier's log, and the verifier's lines follow\n"
         "as '  verify: ' lines while it runs. --check prints no step line.",
-        exit="0 integrated, or CHECK FF / CHECK NO_FF; 1 STOP before a candidate exists; 2 ERROR; 3 STOP after the "
-             "candidate exists, main unchanged, a required recovery, or main moved and the ledger not written",
+        exit="0 integrated, or CHECK FF / CHECK NO_FF; 1 STOP before a candidate exists; 2 ERROR; 3 a wait for the "
+             "verification's start past its limit, or STOP after the candidate exists, main unchanged, a required "
+             "recovery, or main moved and the ledger not written",
         see="GIT_WORKFLOW.md § Integrate, § Command results"))
     parser.add_argument("task", metavar="ID", help="the task record ID; its prefix names the repository")
     parser.add_argument("--sha", metavar="SHA", help="the reviewed SHA: " + SHA_FORM + " (default: the newest PASS "
@@ -701,7 +747,16 @@ def _main(args: argparse.Namespace, root: Path) -> int:
             print(f"WARNING {warning}", file=sys.stderr)
         if args.check:
             return check(target, args.json)
-        code, result = integrate(target, steps)
+        with ExitStack() as held:
+            start = partial(_claim, held, target, f"atc integrate {request.task}", request, root, steps, payload)
+            claim = None
+            if needs_verifier(target):
+                claim, target = start()
+            try:
+                code, result = integrate(target, steps, claim)
+            except ClaimNeeded:
+                claim, target = start(anew=True)
+                code, result = integrate(target, steps, claim)
         result = {**payload, **result}
     except locations.Refusal as refusal:
         return cli_conventions.refuse(cli_conventions.from_testkit(refusal), args.json, **payload)
@@ -730,9 +785,10 @@ def _main(args: argparse.Namespace, root: Path) -> int:
     return code
 
 
-def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None) -> int:
+def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None,
+           claim: host.Claim | None = None) -> int:
     """`atc test ID --candidate`: preflight as `--check` does, then `build_and_verify` with no slot; ``steps`` reports
-    each step on stderr."""
+    each step on stderr. ``claim`` is the host's room held for the verifier."""
     payload = {"command": "test", **t.request(), "resolved": t.resolved()}
     gp.memo_invalidate()  # the run reads the refs anew, not as `resolve` read them
     if steps is not None:
@@ -758,7 +814,7 @@ def verify(t: Target, as_json: bool, steps: cli_conventions.Steps | None = None)
         with build_and_verify(
             t.repo, main_before, t.reviewed, report.verdict, t.verify_argv, t.timeout, built,
             branch=t.branch, records_only=t.binding.records_only, timeout_source=t.timeout_source, steps=steps,
-            command="verify", tasks=t.binding.tasks, project=t.project, program=t.program,
+            command="verify", tasks=t.binding.tasks, project=t.project, program=t.program, claim=claim,
         ):
             pass
     except Refused as refusal:
@@ -786,23 +842,28 @@ def run_candidate(task: str, sha: str | None, root: Path = hw.ROOT,
                   as_json: bool = False) -> int:
     """`atc test ID --candidate [--sha SHA]`: the candidate `atc integrate ID` would build, verified without the
     Integration Slot, a ref update or authority; the SHA defaults to the branch tip the record names."""
+    payload = {"command": "test"}
     with _human_streams(as_json), gp.memo():
         try:
             locations.enter()
             steps = cli_conventions.Steps("")
-            target = resolve(target_args(task, sha or branch_tip(task, root), root, check=True, verify_only=True),
-                             root, steps)
+            request = target_args(task, sha or branch_tip(task, root), root, check=True, verify_only=True)
+            target = resolve(request, root, steps)
             _name_paths(target)
             for warning in target.warnings:
                 print(f"WARNING {warning}", file=sys.stderr)
-            return verify(target, as_json, steps)
+            with ExitStack() as held:
+                claim = None
+                if needs_verifier(target, reuse=False):
+                    claim, target = _claim(held, target, f"atc test {task} --candidate", request, root, steps, payload)
+                return verify(target, as_json, steps, claim)
         except locations.Refusal as refusal:
-            return cli_conventions.refuse(cli_conventions.from_testkit(refusal), as_json)
+            return cli_conventions.refuse(cli_conventions.from_testkit(refusal), as_json, **payload)
         except cli_conventions.Refusal as refusal:
-            return cli_conventions.refuse(refusal, as_json, command="test")
+            return cli_conventions.refuse(refusal, as_json, **payload)
         except (GitError, RuntimeError) as exc:
             return cli_conventions.refuse(
-                Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), as_json, command="test")
+                Refused("GIT_FAILED" if isinstance(exc, GitError) else "RUNTIME", str(exc)), as_json, **payload)
 
 
 if __name__ == "__main__":

@@ -23,7 +23,6 @@ from atc_testkit import children, locations, stages, workers as host_workers
 import checkout_guard
 import cli_conventions
 import sync_project
-import verifier_turn
 import validate_workspace as validator
 
 try:
@@ -157,13 +156,26 @@ def worker_pool_checks(environ: dict[str, str], pool: dict | None = None) -> lis
     return checks
 
 
-def verifier_turn_checks(environ: dict[str, str], turn: dict | None = None) -> list[Check]:
-    """The host's verifier turn as doctor's lines: the turn, then one line per run waiting for it. They never change
-    doctor's exit code."""
-    turn = verifier_turn.status(environ) if turn is None else turn
-    checks = [Check("verifier turn", "WARN" if turn["state"] == "error" else "READY", turn["detail"])]
-    checks += [Check("verifier turn waiter", "READY", found["line"]) for found in turn.get("waiters", ())]
-    return checks
+def host_work(environ: dict[str, str]) -> dict:
+    """The work registered on the host (docs/WORKFLOW.md § Sharing the host) as `atc host` reads it, as the `host`
+    field of `--json`; it removes nothing."""
+    try:
+        import host_command
+        found = host_command.reading(environ, time.time())
+    except locations.Refusal as refusal:
+        return {"state": "error", "reason": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
+    except (ImportError, SyntaxError) as error:  # doctor reports the gap and goes on
+        return {"state": "error", "detail": f"not read: {error}"}
+    summary, *work = host_command.lines(found)
+    return {"state": "read", **found, "detail": summary.removeprefix("OK host: "),
+            "lines": [line.strip() for line in work]}
+
+
+def host_checks(found: dict) -> list[Check]:
+    """The registered work as doctor's lines: the counts, then one line per work. They never change doctor's exit
+    code."""
+    return [Check("host", "WARN" if found["state"] == "error" else "READY", found["detail"]),
+            *(Check("host work", "READY", line) for line in found.get("lines", ()))]
 
 
 ENV_IN_USE = "ATC_ENV_IN_USE"
@@ -495,7 +507,7 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
              record: object = None, readings: dict | None = None) -> list[Check]:
     """``checkout`` is the canonical checkout the guard reads, by default ``root``; ``record`` stands for the
     installed `direct_url.json` in tests. ``readings``, when given, receives the host readings the lines are built
-    from, under their `--json` field names: `worker_pool`, `verifier_turn`, `memory` and `leftovers`. A
+    from, under their `--json` field names: `worker_pool`, `host`, `memory` and `leftovers`. A
     `workspace.yaml` that cannot be used ends the list after the host's own checks: what comes later would read an
     empty map and name faults that are not there."""
     import content
@@ -522,8 +534,8 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
     )
     readings["worker_pool"] = worker_pool(environ)
     checks += worker_pool_checks(environ, readings["worker_pool"])
-    readings["verifier_turn"] = verifier_turn.status(environ)
-    checks += verifier_turn_checks(environ, readings["verifier_turn"])
+    readings["host"] = host_work(environ)
+    checks += host_checks(readings["host"])
     checks += environment_checks()
     readings["memory"] = memory(environ)
     checks += memory_checks(environ, readings["memory"])
@@ -575,8 +587,8 @@ def diagnose(root: Path = ROOT, environ: dict[str, str] | None = None, checkout:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc doctor", allow_abbrev=False, **cli_conventions.form(
         "Diagnose local Agent Traffic Control runtime readiness; changes nothing.",
-        "Prints one verdict line and the checks that are not READY; -v prints every check and the host test\n"
-        "worker pool: the runs holding or waiting for workers.",
+        "Prints one verdict line and the checks that are not READY; -v prints every check, the work\n"
+        "registered on the host and the host test worker pool: the runs holding or waiting for workers.",
         exit="0 no check reports ERROR; 1 a check reports ERROR; 2 usage error",
         see="README.md § Commands"))
     cli_conventions.add_verbose(parser)
@@ -600,7 +612,7 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
                   "not_initialized_count": not_initialized,
                   "checks": [{"name": c.name, "status": c.status, "detail": c.detail,
                               **({"follows": "installed atc"} if c.status == "NOTE" else {})} for c in checks],
-                  "worker_pool": readings["worker_pool"], "verifier_turn": readings["verifier_turn"],
+                  "worker_pool": readings["worker_pool"], "host": readings["host"],
                   "memory": readings["memory"], "leftovers": readings["leftovers"]}
         if refusal is not None:
             return cli_conventions.refuse(refusal, True, **result)

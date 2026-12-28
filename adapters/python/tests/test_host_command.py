@@ -148,6 +148,12 @@ def test_first_and_clear_together_are_a_usage_error(root: Path, pool: Path,  # n
     assert stopped.value.code == 2 and "not allowed with" in capsys.readouterr().err
 
 
+def test_a_registry_that_is_no_directory_is_refused(root: Path, pool: Path,  # noqa: F811
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    pool.write_text("x", encoding="utf-8")
+    assert printed(root, capsys, code=9)[0].startswith("STOP WORKER_POOL_UNSUITABLE: ")
+
+
 def test_a_bad_setting_is_refused(root: Path, pool: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
                                   capsys: pytest.CaptureFixture[str]) -> None:
     config = tmp_path / "config.toml"

@@ -363,7 +363,7 @@ def test_doctor_takes_json_and_refuses_unknown_arguments(monkeypatch: pytest.Mon
                                                          capsys: pytest.CaptureFixture[str]) -> None:
     import doctor
     monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
-        worker_pool={"state": "off", "detail": "off"}, verifier_turn={}, memory=None, leftovers={}) or [
+        worker_pool={"state": "off", "detail": "off"}, host={}, memory=None, leftovers={}) or [
         doctor.Check("x", "ERROR", "d"), *[doctor.Check("w", "WARN", "d")] * 2, doctor.Check("n", "NOT_INITIALIZED", "d")])
     assert doctor.main(["--json"]) == 1
     result = json.loads(capsys.readouterr().out)
@@ -511,14 +511,13 @@ def test_each_token_that_takes_its_hint_from_a_table_has_a_row() -> None:
     import managed_worktree
     import push
     import sync_project
-    import verifier_turn
-    from atc_testkit import workers
+    from atc_testkit import host, workers
     tables = {"Refused": integration_stop.NEXT, "stop": integration_stop.NEXT, "SyncStop": sync_project.STOP_HINTS,
               "Result": managed_worktree.HINTS}
     relays = {"task_authority": ("Stop", integration_stop.NEXT), "content": ("ContentError", sync_project.STOP_HINTS),
               "manifest": ("ManifestError", sync_project.STOP_HINTS)}
     needed: list[tuple[str, str, dict]] = [
-        ("verifier_turn", verifier_turn.TIMEOUT, integration_stop.NEXT),
+        ("verification_start", host.TURN_TIMEOUT, integration_stop.NEXT),
         ("integration_candidate", workers.WAIT_TIMEOUT, integration_stop.NEXT)]
     for module, call_, name in constructed():
         if not call_.args:

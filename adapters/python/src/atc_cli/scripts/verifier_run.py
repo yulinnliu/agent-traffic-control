@@ -15,7 +15,7 @@ import sys
 import tempfile
 import time
 
-from atc_testkit import cores, stages, workers as host_workers
+from atc_testkit import cores, host, stages, workers as host_workers
 from integration_stop import Refused, program_hint
 
 WAIT_GRACE = 30.0  # seconds past the verifier's own wait limit before its clock ends it
@@ -184,10 +184,10 @@ class _Follow:
 def run_verifier(
     argv: list[str], cwd: Path, env: dict[str, str], timeout: float, captures: Path,
     wait_file: Path | None = None, live: Path | None = None, echo: Callable[[str], None] | None = None,
-    program: str = "",
+    program: str = "", claim: host.Claim | None = None,
 ) -> tuple[int | None, str, str, str | None]:
     """Run the verifier with a bounded wall clock and end its whole process tree. ``program``, when given, is the
-    file started for ``argv[0]``.
+    file started for ``argv[0]``. ``claim``, when given, samples the memory of that tree.
 
     Output goes to files rather than pipes so a descendant that outlives the verifier cannot hold the wait open past
     the timeout: stdout is appended to ``live``, the log `start_verifier_log` began, else to a temporary file in
@@ -217,6 +217,8 @@ def run_verifier(
                 raise Refused("VERIFIER_NOT_STARTED", f"could not start candidate verifier {argv[0]}: {exc}",
                               hint=program_hint(argv[0])) from exc
             tree.adopt(process)
+            if claim is not None:
+                claim.watch(host.Tree(None if tree.job is None else int(tree.job), process.pid))
             started = time.monotonic()
             returncode: int | None = None
             while True:
@@ -232,6 +234,8 @@ def run_verifier(
                         follow.pump()
             tree.terminate(process)
         finally:
+            if claim is not None:
+                claim.unwatch()
             tree.close()
         if follow is not None:
             follow.pump(final=True)

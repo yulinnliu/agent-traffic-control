@@ -86,7 +86,8 @@ def test_a_killed_holder_frees_its_row_and_its_tokens(pool: Path, config: Path, 
     assert workers.Pool(pool, 3).free() == 0 and size == 3
     first.process.kill()
     first.process.wait()
-    with claimed(pool, config, said, heavy):
+    with claimed(pool, config, said, heavy) as claim:
+        assert claim.registered
         assert [row["pid"] for row in rows(pool)] == [os.getpid()]
         assert workers.Pool(pool, 3).free() == 0
     assert workers.Pool(pool, 3).free() == 3 and rows(pool) == []

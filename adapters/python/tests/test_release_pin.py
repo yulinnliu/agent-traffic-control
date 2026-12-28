@@ -524,7 +524,7 @@ def test_g67_g73_the_error_root_line_exits_1_and_its_note_is_counted(monkeypatch
                                                root_line: doctor.Check, extra: doctor.Check, code: int) -> None:
     checks = [doctor.Check("workspace root", "READY", "/w"), root_line, extra]
     monkeypatch.setattr(doctor, "diagnose", lambda root, readings: readings.update(
-        worker_pool={}, verifier_turn={}, memory=None, leftovers={}) or checks)
+        worker_pool={}, host={}, memory=None, leftovers={}) or checks)
     assert doctor.main([]) == code
     out = capsys.readouterr().out
     assert out.splitlines()[0].endswith(f"{int(code)} note(s)")
