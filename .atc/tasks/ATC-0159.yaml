@@ -1,0 +1,22 @@
+task_id: ATC-0159
+title: Name the Python version in the PyPI install commands
+repository: yulinnliu/agent-traffic-control
+base_sha: 3889b7e0f250c0a1a136703285ee39aee876093a
+scope: '`uv tool install agent-traffic-control`, the first command a new user runs, fails where uv picks Python 3.14: `PyYAML==6.0.2` has no Windows wheel for it and the source build needs a C++ compiler. Where uv picks 3.13 it installs on a version `atc` does not declare (`requires-python = ">=3.12,<3.13"`; uv does not apply the upper bound to a package from the index). An install from a Git source picks 3.12 by itself. - Every command that installs `atc` from PyPI names the supported version with `--python 3.12`: `README.md`, `README.zh-TW.md`, `docs/OVERVIEW.md`, `docs/WORKFLOW.md` § Installing a release, `adapters/python/README.md`, `adapters/python/PYPI.md`, and the command `atc` prints for a PyPI install (`index_install_command` in `release_pin.py`). The published notes of 1.0.0 are included if they give the command. - One short sentence at the first-install command says why the version is named. - A test keeps the version in these commands equal to the one `requires-python` declares.
+  - Out of scope: supporting 3.13 or 3.14, a newer PyYAML, a version bump, a release.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 3889b7e0f250c0a1a136703285ee39aee876093a
+branch: claude+ATC-0159
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-28, on the failed install of the published 1.0.0: 「開 task 修」'
+- 'Owner 2026-12-28, asked whether an install by the README in a clean environment joins the checks before a release: 「加進 ATC-0159」'
+- 'Coordinator 2026-12-28, not an Owner ruling, the added scope: before a release is published, the built wheels are installed by the first-install command as README.md gives it, on a machine where uv finds no Python and picks one itself, and `atc --version` starts. A CI step that runs before the draft release exists is preferred, Windows included; what CI cannot do becomes a step of docs/development/RELEASING.md.'
+- 'Owner 2026-12-28: 「併進去修」, on the three small findings of the public install test of 1.0.0: (1) the README does not say that its task commands run inside an agent session, so a plain terminal gets HARNESS_UNKNOWN; (2) a fresh clone lists the last release task with the state unknown in `atc task list --all`; (3) `atc guard --install` writes `~/.codex/hooks.json` on a home without Codex.'
