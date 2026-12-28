@@ -104,13 +104,13 @@ from reading is sent as a FAIL with no test or mutant run after it.
    Its stages skip each test file a clean run on the same inputs passed, the
    writer's included, and print `REUSED <n> files, RUN <m> files`. Run it while no integration runs. Quote its last line
    in the verified line; a refusal is a blocker finding, except
-   `WORKER_WAIT_TIMEOUT` and `VERIFIER_TURN_TIMEOUT`. A `WAIT host workers`
-   line means the run is queued for the host's test workers, and a
-   `WAIT verifier turn` line that another verifier holds the host's turn;
-   neither is stuck. Both waits are outside the timeout; a wait past its
-   limit stops with `WORKER_WAIT_TIMEOUT` naming the runs ahead, or with
-   `VERIFIER_TURN_TIMEOUT` naming the turn's holder, without judging the
-   candidate, and `atc doctor -v` shows both. Rerun it once they finish.
+   `WORKER_WAIT_TIMEOUT` and `VERIFIER_TURN_TIMEOUT`.
+   A `WAIT host:` line means that the verification waits for its start, and a
+   `WAIT host workers` line that a run waits for test workers; neither is stuck,
+   and both waits are outside the timeout. `atc host` shows what the first waits
+   for, `atc doctor -v` who holds the workers. A wait past its limit stops with
+   `VERIFIER_TURN_TIMEOUT` or `WORKER_WAIT_TIMEOUT` without judging the
+   candidate; rerun it.
    Under `strict` you write the mutants yourself, starting from the guard
    list of the step report and adding any guard your own search (step 5)
    finds: one single-string mutant per guard, one at a time, restored after

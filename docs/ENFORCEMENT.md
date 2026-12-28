@@ -216,8 +216,9 @@ by token, with a rule's `argv_prefix`:
   to the command they launch;
 - `cmd [switches] /c` (`/k`, `/r`) resolves to each command of its line, given as
   words or quoted as one string, split at `&`, `&&`, `|` and `||`;
-- `atc test --private -- <command>` is itself and `<command>`: each is compared,
-  the command as if it were the call;
+- `atc test --private -- <command>` and `atc run ID ... -- <command>` are
+  themselves and `<command>`: each is compared, the command as if it were the
+  call;
 - redirections are dropped with their targets, wherever they stand: glued to a
   word (`git push origin main>file`, `git push origin main</dev/null`), before
   the command or between its words. Bash has `<`, `<>`, `<&`, `<<`, `<<-`,
@@ -295,8 +296,8 @@ at the end of this section. The write targets of a shell call
   `ionice`, `timeout`, `stdbuf`, `nohup`, `time`, `command`, `exec`,
   `builtin`, `setsid`, `chrt`, `taskset` and `flock` are looked through; `xargs`
   running a writing command is refused, since its operands come from input.
-  The command behind `atc test --private --` is read the same way, in both shells
-  as a program's argv;
+  The command behind `atc test --private --` or `atc run ... --` is read the same
+  way, in both shells as a program's argv;
 - PowerShell `New-Item` (joined with `-Name`, and the `-Target`/`-Value` of
   a `SymbolicLink`, `Junction` or `HardLink`), `Remove-Item`, `Clear-Content`
   and their aliases on every path; `Set-Content`, `Add-Content`, `Out-File`,
@@ -409,9 +410,10 @@ one that does not is read by its variables' last assignments. They stand when
   loop that changes directory holds the command or ended before it;
 - no variable or value outside quotes holds white space or a glob.
 
-The code of a nested shell, also behind a wrapper or `atc test --private --`, gets
-such values of its own only when the calling shell expands nothing in the words
-that start it (no variable, known or not, no command's output, no expression),
+The code of a nested shell, also behind a wrapper, `atc test --private --`
+or `atc run ... --`, gets such values of its own only when the calling shell
+expands nothing in the words that start it (no variable, known or not, no
+command's output, no expression),
 its location is settled, and it starts plainly: with no option but those that
 leave the directory and the profile's choice alone (`-c`, `-l`, `-NoProfile`,
 `-ExecutionPolicy` and the like), not behind `env -u`, not after an assignment of

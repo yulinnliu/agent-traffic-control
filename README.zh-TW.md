@@ -228,9 +228,10 @@ workspace 資料夾執行。新的 worktree 沒有執行環境：writer 先建�
 （`uv sync --locked`）。writer 要先 commit 變更再跑 `atc test`，因為
 `atc task report` 只列出它所報告的那個 commit 的測試執行。
 
-`<ID>` 是任務 ID，`<sha>` 是審過的 commit，`standard` 等級的任務指令如下。coordinator、writer、reviewer 的那幾行在 agent
-session 裡執行（在一般終端機跑 `atc task create` 會以 `HARNESS_UNKNOWN` 停下）；
-Owner 的那幾行在你自己的終端機執行。
+`<ID>` 是任務 ID，`<sha>` 是審過的 commit，`standard` 等級的任務指令如下。
+coordinator、writer、reviewer 的那幾行在 agent session 裡執行（在一般終端機跑
+`atc task create` 會以 `HARNESS_UNKNOWN` 停下）；Owner 的那幾行在你自己的
+終端機執行。
 
 ```sh
 atc task create "Fix the date parser" --project my-project  # coordinator：任務紀錄、branch、worktree

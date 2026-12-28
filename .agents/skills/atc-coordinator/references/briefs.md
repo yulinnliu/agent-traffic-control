@@ -38,8 +38,8 @@ Work rules:
   - Before each review, fold fixes and updates into the open commits they
     correct; what corrects a frozen commit is a new commit (governance
     GIT_WORKFLOW.md § Before formal review).
-  - No background shells, no polling (governance DELIVERY.md § Background
-    work).
+  - No background shells but `atc run`, no polling (governance DELIVERY.md
+    § Background work).
   - No version bump unless shared/conformance/CLI.md requires it.
   - Commands for the Owner are plain `atc ...` lines, one per command, with
     no environment prefix (governance GIT_WORKFLOW.md § Owner-run commands).

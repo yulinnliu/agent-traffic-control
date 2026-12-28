@@ -141,9 +141,9 @@ when every patch-id matches; the command still names the reviewed SHA, and
 as `reviewed`, with the reviewed SHA as `carried_over_from`. A command naming
 the rebased tip integrates it as a direct approval without
 `carried_over_from`. The check's `verification_reuse` tells the Owner
-how long it takes: `REUSED` takes seconds, any other value runs the verifier.
-Only the Owner runs it; the hard-deny policy refuses it to an agent except
-with `--check`.
+how long it takes: `REUSED` and `RECORDS_ONLY` take seconds, any other value
+runs the verifier. Only the Owner runs it; the hard-deny policy refuses it
+to an agent except with `--check`.
 
 While it runs, stderr shows one
 `STEP <step> <project> <seconds>s <result>` line per step: `fetch`,
@@ -153,20 +153,16 @@ names the verifier's log, and the verifier's lines follow as `  verify: `
 lines while it runs (`TESTKIT.md` § Running and logging). Stdout keeps the
 verdict lines and the `--json` object; `--check` prints no step line.
 
-The `verify` step first takes the host's verifier turn: one verifier runs
-on the host at a time, of any project. The run takes it after its candidate
-exists and gives it back when the verifier's process tree has ended. A run
-that finds the turn held prints, as a `  verify: ` line,
-`WAIT verifier turn: held by <project> <task> pid <pid> for <time>; <n> waiting`
-when it starts waiting and every 30 seconds after, and takes the turn when it
-is free; waiters take it in no set order. The wait is outside the verifier's
-timeout, which starts once the turn is held. The verifier's program is looked
-up on `PATH` before the candidate is built, and the file found is what starts,
-so a `.cmd` such as `npm` runs on Windows. A run that has waited its
-verifier timeout stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main`
-unchanged) without judging the candidate, and writes no record. A reused
-verification takes no turn, and neither does a verifier run whose own process
-or an ancestor holds it (`TESTKIT.md` § Host worker budget).
+A run that needs the verifier first waits for its start (§ Sharing the host),
+before it takes the repository's Integration Slot, so `atc sync` of the project
+goes on meanwhile. After a wait it reads `main` anew. The wait is outside the
+verifier's timeout. A run that has waited `host_verification_max_wait_minutes`
+stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main` unchanged), judges nothing
+and writes no record. A reused verification and a records-only range wait for
+nothing, and neither does a verifier run inside another verification or a test
+run; inside `atc run` it stops with `HOST_NESTED`. The verifier's program is
+looked up on `PATH` before the wait, and the file found is what starts, so a
+`.cmd` such as `npm` runs on Windows.
 
 The coordinator reads completion from Git at its next turn: the task's line
 in `<git common dir>/atc/integrations.jsonl` with the reviewed SHA as
@@ -317,6 +313,69 @@ git cherry-pick main..FETCH_HEAD
 - **The writer's own commits follow**: a missing test, a fix the review asks
   for, a document the change makes untrue. From there the task is like any
   other.
+
+## Sharing the host
+
+Projects on one host run side by side and wait only for what they lack.
+Verifications (`atc integrate`, `atc test ID --candidate`) take part by
+themselves. Other large work goes through `atc run`:
+
+```text
+atc run <ID> --memory 11 --gpu-memory 10 --minutes 10 -- python draw.py
+```
+
+It registers the work, waits, runs the command and releases. Memory is in GiB;
+a first claim is a guess. A session starts it in the background and is woken by
+its end. The `END` line on stderr gives the peak to claim next time. The memory
+is read every 5 seconds, so the peak of a command that ends sooner may read too
+low.
+
+`atc run` ends its command's whole process tree, and only that. Start a server
+the command needs inside the command, or, when it stays up outside, name the
+port it listens on: `--server 8500`. What that server grows by during the run
+then counts as the work's memory, so claim it in `--memory`. Work that names
+the same port runs one after another. What you do in the server by hand
+meanwhile counts too. `atc run` stops with `HOST_SERVER_NOT_FOUND` when nothing
+listens there; where the server's memory cannot be read, the `START` line says
+so and nothing is measured.
+
+Name the processors the command keeps busy with `--processors`, 1 when absent. A
+command of 1 or 2 runs beside anything the memory allows, while all of them
+together keep to the processors outside the worker pool, 2 at least. One of 3 or
+more takes that many of the pool's workers, so test runs get fewer meanwhile. A
+verification takes its workers from the pool itself, one verification at a time;
+one of a project named in `host_outside_pool` takes the number given there,
+whatever it is.
+
+Work starts when the host has its memory, its graphics memory, its processors
+and the server it names, and when it would end before the next quiet window. Two
+kinds of work do not wait for that: an `atc run` of 1 or 2 processors without
+graphics memory starts inside a window too, and work longer than the longest
+time between two windows less 10 minutes starts at any time outside one; its
+`START` line names the window it runs into. When nothing else runs, the first
+one that no window holds back starts whatever memory it claims, and its `START`
+line says when memory is tight.
+
+Among those that wait, what `atc host --first` names goes first, then what has a
+`--finish-by HH:MM`, then work that has waited `host_keep_place_minutes`, then
+the shorter, then the earlier. Later work may start first when it fits, until
+the place of the earlier one is kept, which is after `host_keep_place_minutes`,
+and at once for what `--first` names: then nothing after it starts that takes
+what it lacks. What a window holds back keeps nothing from the others.
+
+A wait has an end. An `atc run` that has waited `host_run_max_wait_minutes`
+stops with `HOST_WAIT_TIMEOUT`, and one that can no longer end by its
+`--finish-by` with `HOST_TOO_LATE`; a verification stops as § 5 says.
+
+`atc host` shows what runs and what waits, and why. `atc host --first NAME`
+puts a task or a project first until midnight, and `--clear` ends that;
+running work is never stopped.
+
+Nothing that queues by itself starts inside `atc run`: `atc test`, a
+verification or another `atc run` stops there with `HOST_NESTED`. Run them one
+after another. The settings, quiet windows among them, are `ATC_HOME.md` § Host
+settings; `atc` ships no window. With `test_worker_pool = 0` test runs neither
+wait nor count here, and no window cuts them; `HOST_NESTED` stays.
 
 ## Build trees
 

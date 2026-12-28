@@ -59,9 +59,10 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
     candidates/                 candidate trees, verifier reports and logs of `atc integrate` and `atc test ID --candidate`
   run/                          the host worker pool (`TESTKIT.md` § Host worker budget); never deleted
     workers.lock                the pool's tokens, one locked byte each
-    workers/                    one row per process using the pool, locked for its life
-    verifier.lock               the host's verifier turn, one locked byte
-    verifier-turn/              one row per verifier run holding or waiting for the turn, locked for its life
+    workers/                    one row per process using the pool or registered on the host, locked for its life
+    host-first.json             what `atc host --first` named
+    host.jsonl                  one record per piece of registered work (`WORKFLOW.md` § Sharing the host)
+    verifications/              memory and length of recent verifications, `<project>.json`
     memory/                     per-project worker memory of recent runs, `<project>.json`
     timings.jsonl               one record per timed stage (`TESTKIT.md` § Stage times)
     costs.jsonl                 one record per closed task and role (`TASKS.md` § Cost)
@@ -94,6 +95,14 @@ missing file or key means the default.
 | `nonpaged_pool_warn_gib` | the kernel nonpaged pool, in GiB, above which `atc doctor` warns of a leaking driver (`TESTKIT.md` § Host worker budget), a TOML integer from 1 to 1024; `max(4, physical memory / 8)` when absent |
 | `test_worker_max_wait` | the seconds a run without a timeout of its own may wait for host workers in total, a TOML integer from 1 to 86400; 1800 when absent |
 | `test_stall_seconds` | the seconds a test stage may write no output before it is ended as `STALL` (`TESTKIT.md` § Running and logging), a TOML integer 0 or from 60 to 86400; `0` turns the watchdog off; 600 when absent; `ATC_TEST_STALL_SECONDS` overrides it |
+| `host_memory_reserve_gib` | the memory, in GiB, kept free beside registered work (`WORKFLOW.md` § Sharing the host), a TOML integer from 0 to 1024; 3 when absent |
+| `host_graphics_memory_gib` | the graphics memory, in GiB, that graphics jobs may claim together, a TOML integer from 1 to 1024; one graphics job at a time when absent |
+| `host_keep_place_minutes` | the minutes registered work waits before its place is kept, which `atc host --first` does at once, a TOML integer from 1 to 1440; 20 when absent |
+| `host_verification_max_wait_minutes` | the minutes a verification waits for its start at most, a TOML integer from 1 to 1440; 120 when absent |
+| `host_run_max_wait_minutes` | the same for `atc run`, a TOML integer from 1 to 1440; 480 when absent |
+| `host_quiet` | the quiet windows, a TOML array of local times such as `["03:00-03:30"]`; one may cross midnight, and some time must be left between them; none when absent |
+| `host_quiet_workers` | the most workers of a test run that starts inside a quiet window (`TESTKIT.md` § Host worker budget), a TOML integer from 1 to the logical CPU count; 2 when absent |
+| `host_outside_pool` | the projects whose verifier does not use the worker pool, each with the processors it needs, a TOML table such as `{ my-project = 16 }`, each from 1 to the pool's size; empty when absent. A project whose verifier does use the pool does not belong here: its tests would run on one worker |
 
 With `CI` set the file is not read. An entry point reads it in its own
 process, before a run's environment points `HOME` into the run's working
@@ -248,10 +257,13 @@ every `atc test` run removes them (§ Deleting).
 
 `~/.atc/run` is outside `<tmp>`, and no ATC command deletes it: a new
 `workers.lock` beside a process still holding the old one would split the
-pool. A stale row in `run/workers/` is removed by the next run that reads it,
-and one in `run/verifier-turn/` by the next verifier run that waits.
+pool. A stale row in `run/workers/` is removed by the next run that reads it.
 `run/memory/` is a measurement the next runs rebuild; deleting it by hand
 only returns the projects to the default worker memory until they run.
+`run/verifications/` is a measurement in the same way: without it a
+verification claims 5 GiB and its timeout. `run/host.jsonl` only grows, and
+nothing is decided by it. `run/verifier.lock` and `run/verifier-turn/` are left
+from atc 1.0.0 and may be deleted.
 `run/timings.jsonl` and `run/costs.jsonl` only grow, and no ATC command
 deletes, integrates or refuses anything by them. Deleting the first by hand
 loses the history of stage times, and a step report written afterwards says

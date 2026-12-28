@@ -126,6 +126,32 @@ What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
   available physical memory: for private memory it is an upper bound of the RAM
   a worker uses, so memory committed and never written makes the ceiling grant
   fewer workers. File-mapped pages use RAM without commit; they are reclaimable.
+- Registered work (`docs/WORKFLOW.md` § Sharing the host) keeps its row in the
+  same directory, with `kind` (`run` or `verification`; a row without it is a
+  test run), `project`, `task`, `memory` and `used` in bytes, `processors`,
+  `pooled` (true for a verification whose own testkit takes the tokens),
+  `gpu_memory`, `server`, `minutes`, `finish_by` and `blocks`, what test runs
+  leave alone for its kept place: `memory`, `tokens`. With `granted_at` set it
+  runs.
+- One byte of `workers.lock` far above the tokens is the decision byte. A
+  waiter holds it while it reads the registry, decides and writes its start, so
+  two never start on the same room. Who cannot get it decides nothing in that
+  pass.
+- A registered row's `reserved` is 0. The testkit inside a verification
+  subtracts every other row's `reserved` for 60 seconds, so anything else would
+  cut a verification's workers by its own claim, in every vendored version.
+- `used` is the sum of the working sets of the tree's processes, rewritten every
+  5 seconds: on Windows of the Job's processes, on Linux of the process group,
+  null elsewhere. Committed memory is not used, because graphics drivers commit
+  memory that is never resident, and the claim would look taken when it is not.
+- A named server's growth is taken for each process that listens on the port,
+  with its descendants, above the least it held since the work started, and not
+  above its start: a server that first drops an old model and then loads a new
+  one has taken the new one whole. One that starts to listen later has a least
+  of 0.
+- A test run that pauses for a kept place gives the turnstile back. Else a
+  verification that runs could not get tokens for its own tests, and the place
+  would wait for a verification that waits for the pause.
 
 ## Lint stage of an export
 

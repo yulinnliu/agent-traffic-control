@@ -715,7 +715,7 @@ def tasks(name: str, repo: Path) -> list[dict]:
 
 
 OVERLAP_SHOWN = 5
-# The ledger is each clone's own, so a fresh clone has it of no task the record of which is still on `main`.
+# The ledger is each clone's own, so a fresh clone has no integration of a task whose record is still on `main`.
 UNKNOWN_MEANS = ("unknown: this clone records no integration of that task that is on main, "
                  "such as one run on another machine")
 

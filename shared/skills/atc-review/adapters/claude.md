@@ -35,7 +35,9 @@
   another, and several together outlast the 5-minute cache. A short read may
   go beside it. Each wait keeps the cache alive; ending the turn, Monitor
   included, loses the cache and wakes the coordinator. After 12 waits end the
-  turn with one line naming the run: its completion wakes you.
+  turn with one line naming the run: its completion wakes you. When the
+  output's last line starts with `WAIT host:`, end the turn that way at once:
+  the wait may be long, and its polls cost tokens.
 - Model and effort per role: the `atc-coordinator` skill's Claude adapter,
   "Model by role".
 - On Claude desktop the wrap_up recap and the session's closing message are

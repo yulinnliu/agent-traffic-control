@@ -666,9 +666,9 @@ codes are in `shared/conformance/CLI.md` § Exit codes:
 | Exit | Meaning |
 | --- | --- |
 | 0 | Integrated, or a `CHECK FF` or `CHECK NO_FF` line |
-| 1 | Stopped before a candidate exists: a preflight `STOP` verdict, a missing `## Integration verification` section, ref drift found before the candidate, a failed fetch, a local `main` behind or diverged from `origin/main`, a required rebase, or a refused carry-over |
+| 1 | Stopped before a candidate exists: a preflight `STOP` verdict, a missing `## Integration verification` section, ref drift found before the candidate, a failed fetch, a local `main` behind or diverged from `origin/main`, a required rebase, a refused carry-over, or a start inside `atc run` (`HOST_NESTED`) |
 | 2 | `ERROR`: an invalid invocation or a Git or runtime fault |
-| 3 | Stopped after the candidate exists: the verifier failed or timed out, its wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) or for the host's verifier turn (`VERIFIER_TURN_TIMEOUT`) passed its limit and left the candidate unjudged, the candidate changed, or the refs drifted before the update, each with `main` unchanged; or a required recovery, where `main` or its checkout no longer matches the candidate after the update, found by that update or at the start of a later run; or an integration whose candidate is on `main` and whose line could not be written to `integrations.jsonl`, found by that integration or at the start of a later run |
+| 3 | Stopped by a wait for the verification's start past its limit (`VERIFIER_TURN_TIMEOUT`), before a candidate exists, or stopped after the candidate exists: the verifier failed or timed out, its wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) passed its limit and left the candidate unjudged, the candidate changed, or the refs drifted before the update, each with `main` unchanged; or a required recovery, where `main` or its checkout no longer matches the candidate after the update, found by that update or at the start of a later run; or an integration whose candidate is on `main` and whose line could not be written to `integrations.jsonl`, found by that integration or at the start of a later run |
 
 The first stderr line of a refusal takes one of these forms:
 
@@ -695,7 +695,7 @@ The first stderr line of a refusal takes one of these forms:
 | Carry-over refused | The rebased tip needs a fresh review; integrate the SHA that review names |
 | Ref drift, before the candidate or before the update | Run again; the preflight reassesses the table against the new refs |
 | Verifier failed or timed out, or the candidate changed | Correct the cause on the topic branch with a new commit and re-review it, or correct the project's verifier, then run again |
-| Wait for the host's test workers or verifier turn passed its limit | Run again once the host is free; `atc doctor -v` names the runs holding the workers or the turn |
+| Wait for the host's test workers or for the verification's start passed its limit | Run again once the host is free; `atc doctor -v` names what holds the workers and what runs and waits on the host |
 | Required recovery | Reconcile `main` and its checkout with the retained candidate ref the detail names before any other integration of this repository |
 | Ledger not written | Make the ledger the detail names writable, then run the same command again; it writes the line from the retained recovery ref |
 

@@ -364,7 +364,7 @@ set) use no pool.
   ID --mutants`), else
   `test_worker_max_wait`, else 1800 seconds. A run past it stops with
   `WORKER_WAIT_TIMEOUT`, the time it waited, the runs it waited behind and
-  `hint: atc doctor -v`: exit 124 from the gate, the CI runner, `atc test ID`
+  `hint: atc doctor`: exit 124 from the gate, the CI runner, `atc test ID`
   and `atc test ID --mutants`; the verifier refuses with it (§ Integration
   verifier), and `atc integrate` stops with it without judging the
   candidate.
@@ -372,18 +372,28 @@ set) use no pool.
   runs waiting (`--json`: the `worker_pool` field), or `not read:` and the
   refusal when the host file or the pool is unusable; it removes nothing. A run
   shows the tokens it holds now. One `doctor` run reads the pool, the
-  verifier turn, memory and the leftovers (`ATC_HOME.md` § Leftovers) once
-  each: a `--json` field is the reading its check lines were built from.
-- The host's verifier turn (`atc test ID --candidate`, docs/WORKFLOW.md § 5)
-  shares the pool's directory: `verifier.lock`, one locked byte, and a row
-  per run holding or waiting for it in `verifier-turn/`. The verifier that
-  holds the turn still takes its tokens. The turn's wait, like the tokens',
-  is outside the verifier's clock. A verifier run is nested, and takes no
-  turn, when the turn's holder row belongs to its own process or one of its
-  ancestors. `atc doctor -v` shows the turn's holder and each waiter
-  (`--json`: the `verifier_turn` field); a stale row is removed by the next
-  run that waits, never by `doctor`, and a turn `doctor` cannot read gives a
+  registered work, memory and the leftovers (`ATC_HOME.md` § Leftovers) once
+  each: a `--json` field is the reading its check lines were built from. The
+  registered work is in the `host` field; one `doctor` cannot read gives a
   `WARN` line that leaves the exit code alone.
+- Registered work, a verification or `atc run` (`docs/WORKFLOW.md` § Sharing
+  the host), writes its row into the same directory. A run counts the memory
+  that work has claimed and not yet taken as used, but for the verification it
+  runs inside. An `atc run` of 3 processors or more, and a verification of a
+  project in `host_outside_pool`, holds a token for each of its processors. A
+  run inside `atc run` is refused with `HOST_NESTED` (exit 9).
+- A run that has not taken its tokens pauses while registered work whose place
+  is kept lacks memory or free tokens that a pause can give it, unless it runs
+  inside a verification. It gives the turnstile back while it pauses, the pause
+  counts as its wait, and its `WAIT host workers` line names that work.
+- Inside a window of `host_quiet` (`ATC_HOME.md` § Host settings) `atc test
+  ID`, its `--mutants` and the CI runner's `--stages` take at most
+  `host_quiet_workers` workers, a flag's count included, and the `workers:`
+  line names the window. The integration verifier, the pre-push gate and a run
+  inside a verification are not cut.
+- `test_worker_pool = 0` turns all of this off for test runs, the cut in a quiet
+  window included, but for `HOST_NESTED`; registered work still queues among
+  itself.
 - The pool's rows, the process trees that end with their holder and the recorded
   memory cost are `docs/development/TESTKIT_INTERNALS.md` § Host worker pool.
 - On Windows `atc doctor -v` reports the physical memory available and the
@@ -1478,23 +1488,14 @@ not hold the pool for the small ones.
 ### `atc test ID --candidate [--sha SHA]`
 
 Runs the integration verifier on the candidate `atc integrate ID` would
-build, from the reviewed SHA (the newest PASS review report, or `--sha`),
-moving no ref. It writes the candidate record that `atc integrate` reuses
+build, from `--sha`, or else from the tip of the task's branch, moving no ref.
+It writes the candidate record that `atc integrate` reuses
 (`shared/conformance/verification-evidence/README.md` § Candidate record). The
 last line is `PASS candidate <sha> FF|NO_FF`, or the verifier's refusal token.
 
-One verifier runs on the host at a time, of any project. The run takes the
-host's verifier turn after its candidate exists and before the verifier
-starts, and gives it back when the verifier's process tree has ended. A run
-that finds the turn held prints
-`WAIT verifier turn: held by <project> <task> pid <pid> for <time>; <n> waiting`
-when it starts waiting and every 30 seconds after, and takes the turn when it
-is free; waiters take it in no set order. The wait is outside the verifier's
-timeout, which starts once the turn is held. A run that has waited its
-verifier timeout stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main`
-unchanged) without judging the candidate, and writes no record. A verifier
-run whose own process or an ancestor holds the turn, a test's verifier for
-example, takes none (§ Host worker budget).
+The run is registered work: it waits for its start before the candidate is
+built, by the rules of `docs/WORKFLOW.md` § Sharing the host, and its wait is
+outside the verifier's timeout.
 
 ### `atc scratch clean ID`, `atc scratch list [ID]`
 

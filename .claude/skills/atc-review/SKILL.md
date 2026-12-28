@@ -99,6 +99,19 @@ A tree that runs source child processes needs a `.venv`:
 - A worktree's `.venv` junction comes out as the link alone, with
   `cmd //c rmdir` on its literal path, before the worktree's own cleanup.
 
+## Large work on a shared host
+
+`atc test` and verifications queue by themselves. Start through `atc run
+<task> --memory GIB --minutes N -- <command>` any other work that takes 4 GiB
+of memory or more, uses the graphics card (`--gpu-memory`), or keeps 3 or more
+processors busy for over 5 minutes (`--processors`). Run it in the background
+and end the turn: its end wakes you. Keep `atc test` and verifications out of
+it; they stop there with `HOST_NESTED`. Claim the peak its last `END` line gave.
+Work that uses a server which stays up outside the command names its port,
+`--server PORT`, and claims what the server loads for it.
+Send no message to other sessions about it. `atc host` shows what a wait is
+for.
+
 ## Writer: the design step
 
 A task that needs a design first starts with it: the writer's first step
@@ -240,7 +253,9 @@ is sent back.
   another, and several together outlast the 5-minute cache. A short read may
   go beside it. Each wait keeps the cache alive; ending the turn, Monitor
   included, loses the cache and wakes the coordinator. After 12 waits end the
-  turn with one line naming the run: its completion wakes you.
+  turn with one line naming the run: its completion wakes you. When the
+  output's last line starts with `WAIT host:`, end the turn that way at once:
+  the wait may be long, and its polls cost tokens.
 - Model and effort per role: the `atc-coordinator` skill's Claude adapter,
   "Model by role".
 - On Claude desktop the wrap_up recap and the session's closing message are

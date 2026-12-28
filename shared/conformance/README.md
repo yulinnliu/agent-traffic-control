@@ -59,7 +59,10 @@ sharing a pool, a killed holder's tokens coming back, a stale row, the
 floor and the turnstile, the wait limit, nested runs, the memory ceiling on
 CI and elsewhere) needs live processes holding locks. Its cases are
 `tests/test_testkit_workers.py` and `tests/test_integrate_worker_wait.py`,
-which a second implementation ports.
+which a second implementation ports. Registered work (`docs/WORKFLOW.md`
+§ Sharing the host) is the same: its cases are `tests/test_host_rules.py`,
+`tests/test_host_claim.py`, `tests/test_servers.py`,
+`tests/test_run_command.py` and `tests/test_verification_start.py`.
 
 Verification evidence (the report a verifier hands to `atc integrate`, the
 record the adapter writes, and the reuse verdicts `REUSE` and `RUN: <reason>`)

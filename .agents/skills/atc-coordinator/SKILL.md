@@ -118,6 +118,10 @@ decisions), so no file maps the two.
   for it. For a text-only task, as that section defines it, put the choices to
   the Owner when the writer reports them, and start the reviewer once, on the
   final text.
+- **The shared host.** The host orders large work by itself (`atc-review`
+  "Large work on a shared host"); send no message about memory, processors or
+  turns. When the Owner names what goes first, run `atc host --first <task ID
+  or project>` and quote the words in your reply; `atc host --clear` ends it.
 
 ## Steps
 
@@ -163,10 +167,10 @@ decisions), so no file maps the two.
    (governance `GIT_WORKFLOW.md` § Integrate).
    - On `preflight.verdict` `FF` or `NO_FF` with no `refusal`, or a
      `CHECKOUT_NOT_ON_MAIN` refusal for a root checkout, give the Owner the
-     reviewed SHA, that verdict, `verification_reuse` (`REUSED` takes
-     seconds; any other value runs the verifier, up to its timeout) and the
-     command of governance `GIT_WORKFLOW.md` § Owner-run commands, filled
-     in.
+     reviewed SHA, that verdict, `verification_reuse` (`REUSED` and
+     `RECORDS_ONLY` take seconds; any other value waits for room on the
+     host, then runs the verifier, up to its timeout) and the command of
+     governance `GIT_WORKFLOW.md` § Owner-run commands, filled in.
    - On a `refusal` whose `hint` names a rebase (`REBASE_REQUIRED`, or
      `OVERLAP` or `CONFLICT` of an unpublished topic), the writer rebases
      and reports the new tip. Run

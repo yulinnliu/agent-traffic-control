@@ -99,6 +99,19 @@ A tree that runs source child processes needs a `.venv`:
 - A worktree's `.venv` junction comes out as the link alone, with
   `cmd //c rmdir` on its literal path, before the worktree's own cleanup.
 
+## Large work on a shared host
+
+`atc test` and verifications queue by themselves. Start through `atc run
+<task> --memory GIB --minutes N -- <command>` any other work that takes 4 GiB
+of memory or more, uses the graphics card (`--gpu-memory`), or keeps 3 or more
+processors busy for over 5 minutes (`--processors`). Run it in the background
+and end the turn: its end wakes you. Keep `atc test` and verifications out of
+it; they stop there with `HOST_NESTED`. Claim the peak its last `END` line gave.
+Work that uses a server which stays up outside the command names its port,
+`--server PORT`, and claims what the server loads for it.
+Send no message to other sessions about it. `atc host` shows what a wait is
+for.
+
 ## Writer: the design step
 
 A task that needs a design first starts with it: the writer's first step
