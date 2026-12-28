@@ -20,7 +20,6 @@ LEDGER = "atc/integrations.jsonl"
 PLACEHOLDER = "TODO(release)"
 GUIDANCE = "Governance and skills"
 GUIDANCE_PATHS = ("shared/governance", "shared/skills")
-PROJECTS_LINK = "../TESTKIT.md#upgrading-a-projects-testkit"
 TESTKIT_PROJECT = "adapters/python/atc-testkit/pyproject.toml"
 SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 TAG = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
@@ -55,6 +54,12 @@ PINS = (
     Pin("shared/templates/project/pyproject.toml", re.compile(r"vendor/atc_testkit-(\d+\.\d+\.\d+)-py3"), "testkit"),
 )
 TESTKIT_SOURCE, TESTKIT_PIN = PINS[4].path, PINS[4].pattern
+
+
+def projects_link(atc: str) -> str:
+    """The address `### Projects` links to: the notes are the GitHub Release body, where a relative link is broken."""
+    return (f"https://github.com/yulinnliu/agent-traffic-control/blob/v{atc}/docs/TESTKIT.md"
+            "#upgrading-a-projects-testkit")
 
 
 def version(text: str) -> tuple[int, int, int]:
@@ -188,7 +193,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         return problems, notes  # released: the version is tagged, the notes are history
     if version(atc) <= tag[1]:
         problems.append(f"RELEASE_NOT_AHEAD atc {atc} is not above the last tag {tag[0]}")
-    problems += notes_problems(root, path, text, tag[0], testkit)
+    problems += notes_problems(root, path, text, tag[0], atc, testkit)
     return problems, notes
 
 
@@ -197,7 +202,7 @@ def guidance_changed(root: Path, tag: str) -> bool:
     return git(root, "diff", "--name-only", tag, "--", *GUIDANCE_PATHS) != ""
 
 
-def notes_problems(root: Path, path: str, text: str, tag: str, testkit: str) -> list[str]:
+def notes_problems(root: Path, path: str, text: str, tag: str, atc: str, testkit: str) -> list[str]:
     """The sections and task list of release notes in preparation."""
     problems = []
     tagged = TESTKIT_PIN.search(git(root, "show", f"{tag}:{TESTKIT_SOURCE}") or "")
@@ -211,8 +216,8 @@ def notes_problems(root: Path, path: str, text: str, tag: str, testkit: str) -> 
     projects = section(upgrade, "Projects", 3)
     if projects is None:
         problems.append(f"RELEASE_SECTION_MISSING {path}: ### Projects under ## Upgrade")
-    elif PROJECTS_LINK not in projects:
-        problems.append(f"RELEASE_SECTION_MISSING {path}: ### Projects does not link to {PROJECTS_LINK}")
+    elif projects_link(atc) not in projects:
+        problems.append(f"RELEASE_SECTION_MISSING {path}: ### Projects does not link to {projects_link(atc)}")
     if PLACEHOLDER in text:
         problems.append(f"RELEASE_PLACEHOLDER {path}: {text.count(PLACEHOLDER)} {PLACEHOLDER} left")
     listed = TASK_LINE.findall(section(text, "Tasks") or "")
@@ -240,7 +245,8 @@ def scaffold(atc: str, testkit: str, tasks: list[str], testkit_changed: bool, gu
               f"2. {todo} § Upgrade.", "",
               "### Projects", "",
               f"{todo} § Projects: this version's delta only. A project that upgrades its",
-              f"vendored atc-testkit follows [Upgrading a project's testkit]({PROJECTS_LINK}).", "",
+              "vendored atc-testkit follows",
+              f"[Upgrading a project's testkit]({projects_link(atc)}).", "",
               "## Assets", "", "Verify the downloads with `sha256sum -c SHA256SUMS`.", ""]
     return "\n".join(parts)
 

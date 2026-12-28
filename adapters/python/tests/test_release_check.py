@@ -32,6 +32,8 @@ PINNED = {
     ".atc/tasks/ATC-0001.yaml": "task_id: ATC-0001\n",
 }
 
+PROJECTS_LINK = ("https://github.com/yulinnliu/agent-traffic-control/blob/v0.9.0/docs/TESTKIT.md"
+                 "#upgrading-a-projects-testkit")
 DESIGNS = f"{release.task_records.DESIGN_DIR}/"
 
 
@@ -274,7 +276,10 @@ def test_a_tag_git_cannot_compare_with_counts_as_a_guidance_change(repo: Path) -
     ("## Breaking\n", "## Changes\n", "## Breaking"),
     ("## Assets\n", "## Downloads\n", "## Assets"),
     ("### Projects\n", "### Repositories\n", "### Projects under ## Upgrade"),
-    (release.PROJECTS_LINK, "../TESTKIT.md", f"### Projects does not link to {release.PROJECTS_LINK}"),
+    pytest.param(PROJECTS_LINK, "../TESTKIT.md#upgrading-a-projects-testkit",
+                 f"### Projects does not link to {PROJECTS_LINK}", id="relative-link"),
+    pytest.param("/blob/v0.9.0/", "/blob/v0.8.0/", f"### Projects does not link to {PROJECTS_LINK}",
+                 id="link-at-another-tag"),
 ])
 def test_each_required_section_is_named_when_missing(repo: Path, old: str, new: str, problem: str) -> None:
     release.main(["prepare", "0.9.0"], root=repo)

@@ -76,7 +76,8 @@ While the version has no tag, which is from `prepare` until the Owner tags:
   differs from the last tag's, `## Governance and skills` when a file under
   `shared/governance/` or `shared/skills/` differs from the last tag,
   `## Tasks`, `## Upgrade` with `### Projects` linking to `docs/TESTKIT.md`
-  § Upgrading a project's testkit, and `## Assets`
+  § Upgrading a project's testkit by its full address at the version's tag
+  (`https://github.com/…/blob/v<atc version>/…`), and `## Assets`
   (`RELEASE_SECTION_MISSING`);
 - no `TODO(release)` is left (`RELEASE_PLACEHOLDER`), so the scaffold cannot
   be committed until it is written;
@@ -100,7 +101,8 @@ A tree without a release tag in its history, such as the export of
 
 `docs/releases/v<version>.md` is the GitHub Release body, read by the Owner
 installing it and by each project's maintainer. It says what changed for
-them, not how it was built.
+them, not how it was built. A relative link is broken in that body, so each
+link to a file of this repository is its full address at the version's tag.
 
 - **Summary.** One paragraph under the first line: what this release does,
   in the terms a user meets.
