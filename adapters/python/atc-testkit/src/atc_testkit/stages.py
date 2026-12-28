@@ -16,7 +16,7 @@ import sys
 import time
 import tomllib
 
-from . import children, config as project_config, desktop, elapsed, locations, stall, timing, \
+from . import children, config as project_config, desktop, elapsed, host as host_rules, locations, stall, timing, \
     toolchain as toolchains, workers as host_workers
 from .evidence import Stage
 from .toolchain import Toolchain
@@ -197,6 +197,9 @@ class Workers:
         """This count as the host pool granted it; a flag above the pool size runs the pool size and names it."""
         pool = grant.size if grant.pooled else 0
         if self.source == SOURCE_FLAG and grant.pooled and grant.count < self.count:
+            if grant.quiet and grant.asked < min(self.count, grant.size):
+                return Workers(grant.count, self.source, self.requested or self.count, self.clamp,
+                               grant.note(self.count), pool)
             clamp = ", ".join(part for part in (self.clamp, f"host pool: {grant.size}") if part)
             note = grant.note(grant.count)
             return Workers(grant.count, self.source, self.requested or self.count, clamp, note, pool)
@@ -385,16 +388,21 @@ def pool_size(table: dict, config: Path | None = None) -> int:
 
 
 def open_budget(label: str, environ: Mapping[str, str] | None = None, config: Path | None = None,
-                root: Path | None = None, max_wait: float | None = None) -> host_workers.Budget:
+                root: Path | None = None, max_wait: float | None = None, quiet: bool = False) -> host_workers.Budget:
     """The host budget of one entry point (docs/TESTKIT.md § Host worker budget).
 
     Outside the pool: with ``CI`` set, inside a run that holds tokens (``nested``), and with
     ``test_worker_pool = 0``. The wait limit is ``ATC_WORKER_MAX_WAIT``, else ``max_wait`` (the run's own timeout),
-    else ``test_worker_max_wait``, else ``workers.MAX_WAIT_SECONDS``.
+    else ``test_worker_max_wait``, else ``workers.MAX_WAIT_SECONDS``. ``quiet`` is for a run that a quiet window of
+    the host cuts. Inside ``atc run`` a run is refused with ``HOST_NESTED``, also with the pool turned off.
     """
     environ = os.environ if environ is None else environ
     per_worker, origin = worker_memory_source(root, environ)
-    if environ.get("CI") or nested(environ):
+    if environ.get("CI") or environ.get(host_workers.HELD):
+        return host_workers.Budget(None, label=label, per_worker=per_worker)
+    around = host_rules.enclosing(pool_directory(environ))
+    host_rules.refuse_nested(label, around)
+    if nested(environ):
         return host_workers.Budget(None, label=label, per_worker=per_worker)
     table = host_table(environ, config)
     size = pool_size(table, config)
@@ -410,11 +418,14 @@ def open_budget(label: str, environ: Mapping[str, str] | None = None, config: Pa
         limit = max_wait
     if size == 0:
         return host_workers.Budget(None, label=label, per_worker=per_worker)
+    settings = host_rules.settings(environ, config) if quiet else None
     wait_file = environ.get(host_workers.WAIT_FILE)
     return host_workers.Budget(host_workers.Pool(pool_directory(environ), size), label=label,
                                max_wait=host_workers.MAX_WAIT_SECONDS if limit is None else limit,
                                wait_file=Path(wait_file) if wait_file else None, per_worker=per_worker,
-                               per_worker_source=origin, memory_key=memory_key(root))
+                               per_worker_source=origin, memory_key=memory_key(root),
+                               quiet=(settings.quiet, settings.quiet_workers) if settings is not None else None,
+                               inside=around.id if isinstance(around, host_rules.Work) else None)
 
 
 def stage_workers(stage: Stage, workers: int | None = None) -> int | None:

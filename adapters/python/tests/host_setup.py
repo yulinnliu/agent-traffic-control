@@ -1,0 +1,83 @@
+"""Host settings and registered work for the tests of docs/WORKFLOW.md § Sharing the host."""
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from atc_testkit import children, host, stages, workers as host_workers
+
+GIB = 1024 ** 3
+
+
+def window_now() -> str:
+    """A quiet window as the settings file writes it, from ten minutes ago to an hour from now."""
+    return f"{host.clock_time(time.time() - 600)}-{host.clock_time(time.time() + 3600)}"
+
+
+def quiet_host(tmp_path: Path, monkeypatch, *, workers: int = 1, pool: int = 4, cpus: int = 8) -> Path:
+    """A host file with ``pool`` tokens whose quiet window is open now, as the host file of this process; a run that
+    would wait for more than the window leaves it fails soon."""
+    config = tmp_path / "quiet.toml"
+    config.write_text(f'test_worker_pool = {pool}\nhost_quiet = ["{window_now()}"]\nhost_quiet_workers = {workers}\n',
+                      encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: config)
+    monkeypatch.setattr(stages, "most_host_workers", lambda: cpus)
+    monkeypatch.setenv(host_workers.MAX_WAIT, "20")
+    return config
+
+
+def need(kind: str = host.RUN, **values) -> host.Need:
+    given = {"project": "alpha", "task": "ALPHA-0012", "memory": GIB, "processors": 1, "pooled": False,
+             "gpu_memory": 0, "minutes": 10, **values}
+    return host.Need(kind, **given)
+
+
+def pooled(**values) -> host.Need:
+    """A verification whose own test runner takes the tokens."""
+    return need(host.VERIFICATION, **{"project": "beta", "task": "BETA-0040", "processors": 0, "pooled": True,
+                                      **values})
+
+
+REGISTERED = """
+import json, subprocess, sys, time
+from pathlib import Path
+from atc_testkit import host, workers
+directory, values, command = Path(sys.argv[1]), json.loads(sys.argv[2]), sys.argv[3:]
+pool = workers.Pool(directory, 18)
+claimed = host.Need(**values.pop("need"))
+row = workers._OwnRow(directory / workers.ROWS, f"{claimed.name()} {claimed.kind}")
+row.update(**{**host.entry(claimed), "granted_at": time.time(), **values})
+print("REGISTERED", row.id, flush=True)
+if command:
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    print(json.dumps([done.returncode, done.stdout, done.stderr]), flush=True)
+time.sleep(120)
+"""
+
+
+@contextmanager
+def registered(directory: Path, claimed: host.Need, *command: str, **values) -> Iterator[subprocess.Popen]:
+    """A live process whose row in ``directory`` registers ``claimed``, running unless ``values`` say otherwise; it
+    runs ``command`` and prints its code and output. The test's teardown ends what is left of its tree."""
+    text = json.dumps({"need": {name: getattr(claimed, name) for name in claimed.__dataclass_fields__}, **values})
+    process = children.start([sys.executable, "-c", REGISTERED, str(directory), text, *command],
+                             stdout=subprocess.PIPE, text=True)
+    try:
+        assert process.stdout.readline().startswith("REGISTERED")
+        yield process
+    finally:
+        process.kill()
+        process.wait()
+        process.stdout.close()
+
+
+def inside(directory: Path, claimed: host.Need, *command: str, **values) -> tuple[int, str, str]:
+    """The exit code and the output of ``command``, run by a process that registered ``claimed``."""
+    with registered(directory, claimed, *command, **values) as process:
+        code, out, err = json.loads(process.stdout.readline())
+        return code, out, err

@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import git_history
+import host_setup
 from atc_testkit import elapsed, evidence, gate, inputs, selection, stages, workers
 from atc_testkit.git import SelectionError
 from atc_testkit.project import Project, StaticCheck
@@ -551,3 +552,15 @@ def test_a_push_its_evidence_covers_is_recorded_as_reused(repo: Path) -> None:
     write_record(repo, sha, chosen.stage_list())
     assert gate.main(chosen, ["--run"], [push_line(repo, base, sha)], Recorder()) == 0
     assert [(r["stage"], r["result"], r["seconds"]) for r in gate_records(sha)] == [("reused", "REUSED", 0.0)]
+
+
+@pytest.mark.integration
+def test_a_quiet_window_does_not_cut_the_gate(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
+    host_setup.quiet_host(tmp_path, monkeypatch)
+    monkeypatch.delenv("CI", raising=False)
+    base = git(repo, "rev-parse", "HEAD")
+    sha = commit(repo, "a.py")
+    assert gate.main(project(repo), ["--run", "--workers", "3"], [push_line(repo, base, sha)], Recorder()) == 0
+    out = capsys.readouterr().out
+    assert "workers: 3 of 4 (flag" in out and "quiet window" not in out

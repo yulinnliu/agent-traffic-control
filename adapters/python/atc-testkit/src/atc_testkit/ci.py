@@ -137,7 +137,7 @@ def run_all_stages(paths: Sequence[str], workers: int | None, run: stages.Run = 
     try:
         workers = stages.resolve_workers(workers, root=Path.cwd())
         stages.export_stall()
-        budget = stages.open_budget(f"ci --stages {Path.cwd().name}", root=Path.cwd())
+        budget = stages.open_budget(f"ci --stages {Path.cwd().name}", root=Path.cwd(), quiet=True)
         outcome = stages.run_stages(_self_command(), paths, cwd=Path.cwd(),
                                     stage_list=stages.stages(config.ignored_paths(Path.cwd())),
                                     env_for=lambda stage: dict(os.environ), options_for=lambda stage: (),

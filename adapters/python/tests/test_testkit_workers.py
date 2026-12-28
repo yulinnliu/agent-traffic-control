@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+from dataclasses import replace
 import json
 import os
 import subprocess
@@ -11,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
-from atc_testkit import children, locations, stages, testrun, workers
+from atc_testkit import children, host, locations, stages, testrun, workers
 from atc_testkit.evidence import Stage
+import host_setup
 
 GIB = workers.GIB
 SETTLE = 20.0  # seconds a child gets to reach a state on a loaded host
@@ -833,3 +835,271 @@ def test_only_a_pooled_default_stage_collects_first(tmp_path: Path, pool_dir: Pa
         assert outcome.token is None
     assert len(counted) == (1 if pooled else 0)
     assert [command[command.index("-n") + 1] for command in seen] == (["2", "6"] if pooled else ["6", "6"])
+
+
+# Registered work beside test runs (docs/WORKFLOW.md § Sharing the host)
+
+OLD_ROOM = """
+import json, sys, time
+from pathlib import Path
+now, ramping = time.time(), 0
+for path in Path(sys.argv[1]).glob("*.json"):
+    row = json.loads(path.open("rb").read(4096).decode().strip())
+    if row["granted_at"] is not None and now - row["granted_at"] < 60:
+        ramping += int(row["reserved"])
+print(ramping)
+"""
+
+
+@pytest.mark.integration
+def test_the_memory_ceiling_subtracts_a_claim_that_is_not_taken_yet(tmp_path: Path, pool_dir: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    memory(monkeypatch, 9 * GIB)
+    with host_setup.registered(pool_dir, host_setup.pooled(memory=5 * GIB), used=GIB):
+        reading = host.read(workers.Pool(pool_dir, 8), turnstile=False)
+        budget = workers.Budget(workers.Pool(pool_dir, 8), label="beside", per_worker=GIB)
+        grant = budget.acquire("parallel", 8, 2)
+        assert grant.count == 4 and grant.memory.startswith("memory ceiling: 5.0 GiB available")
+        budget.release(grant)
+        part = workers.Budget(workers.Pool(pool_dir, 8), label="inside", per_worker=GIB, inside=reading.running[0].id)
+        grant = part.acquire("parallel", 8, 2)
+        assert grant.count == 8 and grant.memory == ""
+        part.release(grant)
+        # what a verification's row says to the test runner a project vendors, 0.22.0 included
+        old = subprocess.run([sys.executable, "-c", OLD_ROOM, str(pool_dir / workers.ROWS)], capture_output=True,
+                             text=True, check=True)
+        assert old.stdout.strip() == "0"
+
+
+INSIDE = """
+import os, sys
+from pathlib import Path
+from atc_testkit import locations, stages, workers
+environ = {workers.POOL_DIRECTORY: sys.argv[1]}
+try:
+    budget = stages.open_budget("atc test GAMMA-0007", environ, Path(sys.argv[2]), quiet=True)
+    print(budget.active, budget.inside is not None, budget.quiet, stages.resolve_workers(None, environ,
+          Path(sys.argv[2])).count > 1)
+except locations.Refusal as refusal:
+    print(refusal.token, refusal.code, refusal.detail)
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("off", [False, True])
+@pytest.mark.parametrize("processors", [1, 6])
+def test_a_test_run_inside_atc_run_is_refused(tmp_path: Path, pool_dir: Path, off: bool, processors: int) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("test_worker_pool = 0\n" if off else "", encoding="utf-8")
+    code, out, err = host_setup.inside(pool_dir, host_setup.need(processors=processors), sys.executable, "-c", INSIDE,
+                                       str(pool_dir), str(config), tokens=list(range(1, processors)))
+    assert code == 0, err
+    assert out.startswith("HOST_NESTED 9 atc test GAMMA-0007 is inside atc run of alpha ALPHA-0012, pid ")
+    assert out.strip().endswith("; run it on its own")
+
+
+@pytest.mark.integration
+def test_a_test_run_inside_a_verification_is_in_the_pool_and_no_window_cuts_it(tmp_path: Path, pool_dir: Path) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(f'host_quiet = ["{host_setup.window_now()}"]\n', encoding="utf-8")
+    code, out, err = host_setup.inside(pool_dir, host_setup.pooled(), sys.executable, "-c", INSIDE, str(pool_dir),
+                                       str(config))
+    assert code == 0 and out.strip() == f"True True None {workers.default_pool_size(os.cpu_count() or 1) > 1}", err
+
+
+@pytest.mark.integration
+def test_a_reading_names_the_verification_a_test_run_descends_from(tmp_path: Path, pool_dir: Path) -> None:
+    script = ("import subprocess, sys\nsys.exit(subprocess.run([sys.executable, *sys.argv[1:]]).returncode)")
+    holder = tmp_path / "holder.py"
+    holder.write_text(HOLDER, encoding="utf-8")
+    outside = start_holder(tmp_path, pool_dir, 18, 2, 60, label="outside")
+    try:
+        with host_setup.registered(pool_dir, host_setup.pooled(), sys.executable, "-c", script, str(holder),
+                                   str(pool_dir), "18", "part", "2", "60"):
+            deadline, found = time.monotonic() + SETTLE, {}
+            while len(found) < 2 and time.monotonic() < deadline:
+                time.sleep(0.1)
+                reading = host.read(workers.Pool(pool_dir, 18), turnstile=False)
+                found = {run.label: run.inside for run in reading.tests}
+            assert found == {"outside": None, "part": reading.running[0].id}
+    finally:
+        outside.kill()
+        outside.wait()
+
+
+@pytest.mark.integration
+def test_registered_work_that_was_killed_claims_nothing(pool_dir: Path) -> None:
+    pool = workers.Pool(pool_dir, 18)
+    with host_setup.registered(pool_dir, host_setup.need(memory=5 * GIB)) as process:
+        assert host.untaken(host.read(pool, turnstile=False), time.time()) == 5 * GIB
+        process.kill()
+        process.wait()
+        deadline = time.monotonic() + SETTLE  # a killed launcher's child ends a moment later
+        while host.read(pool, turnstile=False, prune=False).running and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert host.read(pool, turnstile=False, prune=False).running == ()
+        assert len(list((pool_dir / workers.ROWS).glob("*.json"))) == 1
+        assert host.read(pool, turnstile=False).running == ()
+        assert list((pool_dir / workers.ROWS).glob("*.json")) == []
+
+def registered_waiter(pool: Path, claimed: host.Need, *blocks: str) -> workers._OwnRow:
+    workers.Pool(pool, 18)
+    row = workers._OwnRow(pool / workers.ROWS, f"{claimed.name()} {claimed.kind}")
+    row.update(**{**host.entry(claimed), "waiting_since": time.time() - 1500, "blocks": list(blocks)})
+    return row
+
+
+@pytest.mark.integration
+def test_a_run_pauses_for_a_kept_place_and_the_pause_counts_as_its_wait(
+        pool_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    pool = workers.Pool(pool_dir, 4)
+    waiter = registered_waiter(pool_dir, host_setup.need(), "memory")
+    passes: list[int] = []
+
+    def slept(seconds: float) -> None:
+        passes.append(pool.free())
+        assert pool.try_take(0), "a paused run holds the turnstile"
+        pool.give([0])
+        if len(passes) == 2:
+            waiter.remove()
+        real(0.05)
+
+    real = time.sleep
+    monkeypatch.setattr(workers.time, "sleep", slept)
+    try:
+        inside = workers.Budget(pool, label="part", inside="v")
+        inside.release(inside.acquire("parallel", 4, 4))
+        assert passes == []
+        budget = workers.Budget(pool, label="tests")
+        grant = budget.acquire("tests", 4, 2)
+    finally:
+        waiter.remove()
+    assert passes == [4, 4] and grant.count == 4 and grant.waited > 0 and budget.waited == grant.waited
+    assert ("WAIT host workers: tests needs 2 (wants 4); the place of alpha ALPHA-0012 is kept (memory)"
+            in capsys.readouterr().out)
+
+
+@pytest.mark.integration
+def test_a_pause_past_the_wait_limit_names_the_work_it_waited_for(pool_dir: Path) -> None:
+    waiter = registered_waiter(pool_dir, host_setup.need(), "tokens")
+    try:
+        with pytest.raises(workers.WaitTimeout) as refused:
+            workers.Budget(workers.Pool(pool_dir, 4), label="tests", max_wait=0.5).acquire("tests", 4, 2)
+        assert "behind: alpha ALPHA-0012 run pid " in refused.value.detail
+        assert "waiting 25m for its start" in refused.value.detail
+    finally:
+        waiter.remove()
+
+
+@pytest.mark.integration
+def test_heavy_work_whose_place_is_kept_starts_before_a_run_that_waits_for_the_whole_pool(
+        tmp_path: Path, pool_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """With 8 of 18 tokens free, the run holds the turnstile until the place is kept; then the heavy work takes six."""
+    holder = start_holder(tmp_path, pool_dir, 18, 10, 120)
+    pool = workers.Pool(pool_dir, 18)
+    claimed = host_setup.need(processors=6)
+    row = registered_waiter(pool_dir, claimed)
+    settings = host.settings({}, tmp_path / "absent.toml")
+    settings = replace(settings, pool=18, cpus=24)
+    turnstiles: list[bool] = []
+    real = time.sleep
+
+    def another_process_polls(seconds: float) -> None:
+        with host.deciding(pool) as decides:
+            assert decides
+            turnstile = pool.try_take(0)
+            turnstiles.append(turnstile)
+            if held:  # the place is no longer kept, so the run holds the turnstile again
+                budget.max_wait = 0
+                return
+            verdict = host.startable(host.read(pool, turnstile=turnstile), settings, time.time())[row.id]
+            if verdict.start:
+                taken = [index for index in range(1, 19) if len(held) < 6 and pool.try_take(index)
+                         and not held.append(index)]
+                assert len(taken) == 6
+                row.update(granted_at=time.time(), waiting_since=None, blocks=[], tokens=taken)
+                holder.kill()
+            else:
+                row.update(blocks=sorted(verdict.pauses))
+            if turnstile:
+                pool.give([0])
+        real(0.05)
+
+    held: list[int] = []
+    monkeypatch.setattr(workers.time, "sleep", another_process_polls)
+    try:
+        budget = workers.Budget(pool, label="tests", max_wait=SETTLE)
+        with pytest.raises(workers.WaitTimeout):
+            budget.acquire("tests", 18, 18)
+        assert turnstiles == [False, True, False] and len(held) == 6
+        assert "the place of alpha ALPHA-0012 is kept (tokens)" in capsys.readouterr().out
+    finally:
+        row.remove()
+        pool.give(held)
+        holder.kill()
+        holder.wait()
+
+
+@pytest.mark.unit
+def test_a_pass_waits_for_the_one_that_decides(pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = workers.Pool(pool_dir, 4)
+    monkeypatch.setattr(host, "DECISION_SECONDS", 0.001)
+    with host.deciding(pool) as first, host.deciding(pool) as second:
+        assert first and not second
+        with pytest.raises(workers.WaitTimeout):
+            workers.Budget(pool, label="tests", max_wait=0.01).acquire("tests", 1, 1)
+    with host.deciding(pool) as third:
+        assert third
+
+
+@pytest.mark.unit
+def test_a_quiet_window_cuts_the_request_and_its_floor(tmp_path: Path, pool_dir: Path,
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    config = host_setup.quiet_host(tmp_path, monkeypatch, workers=2, pool=8)
+    named = {workers.POOL_DIRECTORY: str(pool_dir), workers.MAX_WAIT: "1"}
+    until = host.clock_time(host.quiet_until(host.settings(named, config).quiet, time.time()))
+    for asked, line in ((stages.Workers(8, "default"), f"workers: 2 of 8 (default 8; quiet window to {until})"),
+                        (stages.Workers(6, "flag"), f"workers: 2 of 8 (flag 6; quiet window to {until})"),
+                        (stages.Workers(12, "flag"), f"workers: 2 of 8 (flag 12; quiet window to {until})"),
+                        (stages.Workers(1, "flag"), "workers: 1 of 8 (flag)")):
+        budget = stages.open_budget("x", named, config, quiet=True)
+        grant = budget.acquire("parallel", asked.count, asked.floor())
+        assert asked.granted(grant).line() == line and grant.shared_line("parallel", asked.count) == ""
+        budget.release(grant)
+    host_setup.quiet_host(tmp_path, monkeypatch, workers=8, pool=8)  # a window that leaves the whole pool cuts nothing
+    budget, asked = stages.open_budget("x", named, config, quiet=True), stages.Workers(12, "flag")
+    grant = budget.acquire("parallel", asked.count, asked.floor())
+    assert asked.granted(grant).line() == "workers: 8 of 8 (flag 12, host pool: 8)"
+    budget.release(grant)
+    host_setup.quiet_host(tmp_path, monkeypatch, workers=2, pool=8)
+    uncut = stages.open_budget("x", named, config)
+    grant = uncut.acquire("parallel", 8, 2)
+    assert grant.count == 8 and grant.quiet == ""
+    uncut.release(grant)
+
+
+@pytest.mark.unit
+def test_a_window_that_opens_during_the_wait_lowers_the_floor(pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pool = workers.Pool(pool_dir, 4)
+    ends = iter([None, time.time() + 60])
+    monkeypatch.setattr(host, "quiet_until", lambda windows, now: next(ends))
+    monkeypatch.setattr(workers, "POLL_SECONDS", 0.05)
+    taken = [index for index in (1, 2) if pool.try_take(index)]
+    budget = workers.Budget(pool, label="tests", quiet=((host.Window(0, 1),), 1), max_wait=SETTLE)
+    grant = budget.acquire("tests", 4, 4)
+    assert grant.count == 1 and grant.waited > 0 and grant.quiet
+    budget.release(grant)
+    pool.give(taken)
+
+
+@pytest.mark.integration
+def test_with_the_pool_turned_off_a_run_is_neither_cut_nor_paused(tmp_path: Path, pool_dir: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    config = host_setup.quiet_host(tmp_path, monkeypatch, pool=0)
+    workers.Pool(pool_dir, 4)
+    waiter = registered_waiter(pool_dir, host_setup.need(memory=50 * GIB), "memory", "tokens")
+    try:
+        budget = stages.open_budget("x", {workers.POOL_DIRECTORY: str(pool_dir)}, config, quiet=True)
+        assert not budget.active and budget.acquire("tests", 8, 8) == workers.Grant(8)
+    finally:
+        waiter.remove()

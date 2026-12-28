@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
 import pytest
 
-from atc_testkit import python_toolchain, stages
+from atc_testkit import python_toolchain, stages, workers
 from atc_testkit.evidence import Stage
+import host_setup
 
 
 def test_the_stages_are_the_table_of_the_section() -> None:
@@ -253,3 +255,17 @@ def test_a_log_without_such_lines_repeats_its_tail(tmp_path: Path) -> None:
 
 def test_stage_values_hash_as_the_evidence_type() -> None:
     assert isinstance(stages.PARALLEL, Stage)
+
+
+@pytest.mark.unit
+def test_a_quiet_window_sets_the_parallel_stages_workers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                         capsys: pytest.CaptureFixture[str]) -> None:
+    config = host_setup.quiet_host(tmp_path, monkeypatch, workers=2)
+    budget = stages.open_budget("x", {workers.POOL_DIRECTORY: str(tmp_path / "run")}, config, quiet=True)
+    commands = []
+    stages.run_stages(["runner"], [], cwd=tmp_path, stage_list=[stages.PARALLEL], env_for=lambda stage: {},
+                      options_for=lambda stage: (), log_for=lambda stage: tmp_path / stage.name,
+                      workers=stages.Workers(4, stages.SOURCE_DEFAULT), budget=budget,
+                      run=lambda command, **options: commands.append(command) or 0)
+    assert commands[0][commands[0].index("-n") + 1] == "2"
+    assert re.search(r"^workers: 2 of 4 \(default 4; quiet window to \d\d:\d\d\)$", capsys.readouterr().out, re.MULTILINE)

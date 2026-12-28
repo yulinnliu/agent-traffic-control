@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from atc_testkit import ci, python_toolchain, stages, stall
+import host_setup
 
 CONFTEST = 'pytest_plugins = ("atc_testkit.plugin",)\n'
 # A worker counted at 1 MiB: the runner a test starts sizes its workers without the host's free memory.
@@ -298,3 +299,23 @@ def test_the_slow_invocation_refuses_a_bad_limit_before_pytest(project: Path, mo
     monkeypatch.setattr(ci, "run_pytest", lambda args, **_options: seen.append(args) or 0)
     assert ci.main(["--slow"]) == stall.INVALID_EXIT == 9
     assert capsys.readouterr().err.startswith(f"{stall.INVALID} {stall.VARIABLE}='59'") and seen == []
+
+
+@pytest.mark.unit
+def test_a_quiet_window_cuts_the_stages_on_a_host(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(project)
+    monkeypatch.delenv("CI", raising=False)
+    host_setup.quiet_host(tmp_path, monkeypatch)
+    counts = []
+
+    def acquired(*args, workers, budget, **options) -> SimpleNamespace:
+        grant = budget.acquire("parallel", workers.count, workers.floor())
+        counts.append((grant.count, workers.granted(grant).line()))
+        budget.release(grant)
+        return SimpleNamespace(token=None, code=0)
+
+    monkeypatch.setattr(stages, "run_stages", acquired)
+    assert ci.main(["--stages"]) == ci.main(["--stages", "--workers", "3"]) == 0
+    assert [count for count, _ in counts] == [1, 1]
+    assert counts[0][1].startswith("workers: 1 of 4 (default 4; quiet window to ")
+    assert counts[1][1].startswith("workers: 1 of 4 (flag 3; quiet window to ")

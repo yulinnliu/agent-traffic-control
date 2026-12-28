@@ -443,7 +443,7 @@ def _run(args: argparse.Namespace, environ: MutableMapping[str, str],
     stored = mutant_baseline.reusable(session.place, key, session.recording, tree_entries)
     # A refusal of the pool comes after the reuse's NOTE and before the old record is deleted.
     budget = stages.open_budget(f"atc test --mutants {args.scratch}", environ, root=Path(session.worktree),
-                                max_wait=MUTANT_SECONDS)
+                                max_wait=MUTANT_SECONDS, quiet=True)
     recording = session.recording
     if stored is None:
         stored, recording = mutant_baseline.renew(session.root, session.place, session.tree, args.task, key,

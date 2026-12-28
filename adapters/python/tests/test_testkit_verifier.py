@@ -15,6 +15,7 @@ import pytest
 
 import atc_testkit
 import git_history
+import host_setup
 import git_integrate as gi
 import integration_candidate
 from atc_testkit import elapsed, lint, python_toolchain, selection, stages, verifier
@@ -1018,3 +1019,14 @@ def test_atc_verify_reports_the_verifiers_refusal_and_moves_nothing(
     assert any(line.startswith("STOP VERIFICATION_FAILED") for line in captured.err.splitlines())
     assert "verifier: TESTS_FAILED" in captured.err
     assert "PASS candidate" not in captured.out and git(integration_repo, "rev-parse", "main") == before
+
+
+@pytest.mark.integration
+def test_a_quiet_window_does_not_cut_the_verifier(candidate: Candidate, tmp_path: Path,
+                                                  monkeypatch: pytest.MonkeyPatch,
+                                                  capsys: pytest.CaptureFixture[str]) -> None:
+    candidate.advance()
+    host_setup.quiet_host(tmp_path, monkeypatch)
+    assert verifier.main(root_form(candidate.root), candidate.env(), Recorder()) == 0
+    out = capsys.readouterr().out
+    assert "workers: 4 of 4 (default" in out and "quiet window" not in out

@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import atc_testkit
+import host_setup
 from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, mutant_baseline, mutant_run,
                          python_toolchain, scratch, stages, stall, testrun, workers)
 from atc_testkit.locations import Refusal
@@ -1641,3 +1642,26 @@ def test_mutants_refuse_a_bad_file_before_the_baseline(export: Export, tmp_path:
                     "--task", TASK, "--python", sys.executable, "--tests", "tests"])
     captured = capsys.readouterr()
     assert code == 9 and captured.err.startswith("MUTANTS_INVALID ") and "BASELINE" not in captured.out
+
+
+@pytest.mark.integration
+def test_a_quiet_window_cuts_a_run_and_a_mutant_run(export: Export, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    capfd: pytest.CaptureFixture[str]) -> None:
+    host_setup.quiet_host(tmp_path, monkeypatch)
+    listing = tmp_path / "mutants.json"
+    listing.write_text(json.dumps([KILLED]), encoding="utf-8")
+
+    def cut(asked: str, run, *argv: str) -> bool:
+        with monkeypatch.context() as entered:  # the run enters its tree, which the test's end removes
+            entered.chdir(tmp_path)
+            code = run([*argv], dict(os.environ))
+        out = capfd.readouterr().out
+        assert code == 0, out
+        return bool(re.search(rf"^workers: 1 of 4 \({asked}\b.*; quiet window to \d\d:\d\d\)$", out, re.MULTILINE))
+
+    common = ("--task", TASK, "--python", sys.executable)
+    run = ("--scratch", export.place.name, *common, "--tree", str(export.place / "tree"), "--")
+    assert cut("default 4", testrun.run, *run, "tests")
+    assert cut("flag 3", testrun.run, *run, "-n", "3", "tests")
+    assert cut("default 4", mutant_run.run, export.place.name, export.sha, str(export.worktree), str(listing), *common,
+               "--tests", "tests")

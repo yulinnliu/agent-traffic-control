@@ -603,7 +603,8 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
     print(f"LOG {log}", flush=True)
     if private:
         print(EXCLUSION_NOTE, flush=True)
-    budget = stages.open_budget(f"atc test {place.name}", environ, root=tree, max_wait=args.timeout)
+    budget = stages.open_budget(f"atc test {place.name}", environ, root=tree, max_wait=args.timeout,
+                                quiet=True)
     sizing = size_workers(pytest_arguments, python, tree, place, child, private, environ, budget)
     try:
         grant = budget.acquire("tests", sizing.want, sizing.floor)

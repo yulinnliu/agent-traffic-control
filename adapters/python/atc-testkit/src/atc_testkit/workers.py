@@ -3,7 +3,8 @@
 A token is a one-byte lock in ``<run>/workers.lock``; the operating system releases it when the process that holds
 it ends, however it ends. Byte 0 is the turnstile a waiting run holds until its floor is free. Each process keeps one
 ledger row, ``<run>/workers/<pid>-<id>.json``, locked at ``ROW_LOCK_OFFSET`` for its life; a row nobody holds is
-stale. The rows feed the lines a run prints and ``atc doctor``; the locks alone decide who holds a token.
+stale. The rows feed the lines a run prints and ``atc doctor``; the locks alone decide who holds a token. Registered
+work writes its rows beside them (``host``), and a run takes its tokens under the decision byte that work uses.
 """
 from __future__ import annotations
 
@@ -16,9 +17,13 @@ from pathlib import Path
 import sys
 import threading
 import time
+from typing import TYPE_CHECKING
 import uuid
 
 from . import cores, locations
+
+if TYPE_CHECKING:
+    from . import host
 
 if os.name == "nt":
     import msvcrt
@@ -276,13 +281,15 @@ class Row:
     path: Path
     log: str = ""
     limit: str = ""
+    kind: str = ""
 
     def held_for(self, now: float) -> str:
         return _minutes(now - (self.granted_at or now))
 
     def describe(self, now: float) -> str:
         if self.waiting_since is not None:
-            return f"{self.label} pid {self.pid} waiting {_minutes(now - self.waiting_since)} for {self.floor}"
+            what = "its start" if self.kind else self.floor
+            return f"{self.label} pid {self.pid} waiting {_minutes(now - self.waiting_since)} for {what}"
         return f"{self.label} pid {self.pid} {self.tokens} tokens for {self.held_for(now)}"
 
 
@@ -306,7 +313,7 @@ def _read_row(path: Path) -> Row | None:
         data = _row_data(path)
         return Row(int(data["pid"]), str(data["label"]), str(data["stage"]), len(data["tokens"]), int(data["want"]),
                    int(data["floor"]), data.get("granted_at"), data.get("waiting_since"), int(data["reserved"]), path,
-                   str(data.get("log") or ""), str(data.get("limit") or ""))
+                   str(data.get("log") or ""), str(data.get("limit") or ""), str(data.get("kind") or ""))
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -470,23 +477,33 @@ class Grant:
     pooled: bool = False
     memory: str = ""
     holders: tuple[str, ...] = ()
+    quiet: str = ""
+    asked: int | None = None
+    """``quiet`` names the quiet window that cut the request, and ``asked`` is what the window left of it."""
+
+    def _within(self, wanted: int) -> int:
+        return wanted if self.asked is None else min(wanted, self.asked)
 
     def shared_line(self, stage: str, wanted: int) -> str:
         """``SHARED host workers: ...`` when the grant is below ``wanted`` and other runs hold tokens: what cut it
         and who holds the rest (docs/TESTKIT.md § Host worker budget); empty otherwise."""
-        if not self.pooled or self.count >= wanted or not self.holders:
+        if not self.pooled or self.count >= self._within(wanted) or not self.holders:
             return ""
         cut = self.note(wanted)
         return (f"SHARED host workers: {stage} got {self.count} of {wanted}{f' ({cut})' if cut else ''}; "
                 f"held by {', '.join(self.holders)}")
 
     def note(self, wanted: int) -> str:
-        """What cut or delayed the grant: ``memory ceiling: ...`` when memory held fewer than ``wanted``, and
-        ``host budget: ...`` when the pool cut the count, made the run wait, or another run holds tokens."""
+        """What cut or delayed the grant: ``quiet window to ...`` when a window did, ``memory ceiling: ...`` when
+        memory held fewer than ``wanted``, and ``host budget: ...`` when the pool cut the count, made the run wait, or
+        another run holds tokens."""
         if not self.pooled:
             return ""
-        notes = [self.memory] if self.memory and self.count < wanted else []
-        pool_cut = self.count < wanted and not notes
+        left = self._within(wanted)
+        notes = [self.quiet] if self.quiet and left < wanted else []
+        by_memory = bool(self.memory) and self.count < left
+        notes += [self.memory] if by_memory else []
+        pool_cut = self.count < left and not by_memory
         if pool_cut or self.waited or self.active:
             parts = []
             if self.waited:
@@ -499,14 +516,20 @@ class Grant:
 
 
 class Budget:
-    """One entry point's share of the pool: ``pool`` ``None`` is a run outside it (CI, nested, turned off)."""
+    """One entry point's share of the pool: ``pool`` ``None`` is a run outside it (CI, nested, turned off).
+
+    ``quiet`` is the host's quiet windows and the most workers a run gets inside one; ``None`` for a run no window
+    cuts. ``inside`` is the registered verification the run is a part of: that one was judged as a whole, so no window
+    cuts the run and it pauses for no kept place."""
 
     def __init__(self, pool: Pool | None, *, label: str, max_wait: float = MAX_WAIT_SECONDS,
                  wait_file: Path | None = None, per_worker: int = PER_WORKER_MIB * MIB,
-                 per_worker_source: str = "default", memory_key: str | None = None):
+                 per_worker_source: str = "default", memory_key: str | None = None,
+                 quiet: tuple[tuple[host.Window, ...], int] | None = None, inside: str | None = None):
         self.pool, self.label, self.max_wait = pool, label, max_wait
         self.wait_file, self.per_worker = wait_file, per_worker
         self.per_worker_source, self.memory_key = per_worker_source, memory_key
+        self.quiet, self.inside = None if inside else quiet, inside
         self.waited = 0.0
         self.row: _OwnRow | None = None
 
@@ -526,16 +549,25 @@ class Budget:
                 raise unavailable(self.pool.directory, error) from error
         return self.row
 
-    def _memory_room(self, own: Path) -> tuple[int | None, int]:
-        """Workers memory holds now, after the reservations of runs granted within ``RAMP_SECONDS``, and the bytes
-        that count as available; ``(None, 0)`` when memory is unknown."""
-        available = available_memory()
-        if available is None:
+    def _memory_room(self, reading: host.Host) -> tuple[int | None, int]:
+        """Workers memory holds now, after what registered work and other runs claimed and have not taken yet
+        (``host.untaken``), and the bytes that count as available; ``(None, 0)`` when memory is unknown."""
+        if reading.available is None:
             return None, 0
-        now = time.time()
-        ramping = sum(row.reserved for row in self.pool.rows(own)
-                      if row.granted_at is not None and now - row.granted_at < RAMP_SECONDS)
-        return memory_cap(available - ramping, self.per_worker), available - ramping
+        from . import host
+        left = reading.available - host.untaken(reading, time.time(), self.inside)
+        return memory_cap(left, self.per_worker), left
+
+    def _quiet_cut(self, want: int, floor: int) -> tuple[int, int, str]:
+        """``want`` and ``floor`` as a quiet window leaves them now, and the window's name; unchanged outside one."""
+        if self.quiet is None:
+            return want, floor, ""
+        from . import host
+        windows, most = self.quiet
+        until = host.quiet_until(windows, time.time())
+        if until is None:
+            return want, floor, ""
+        return min(want, most), min(floor, most), f"quiet window to {host.clock_time(until)}"
 
     def annotate(self, **values) -> None:
         """Write ``values`` to this run's ledger row, for ``atc doctor -v`` and the other runs."""
@@ -546,60 +578,85 @@ class Budget:
         """At least ``floor`` and at most ``want`` tokens, waiting in turn when fewer are free.
 
         A run holds no token while it waits, and the turnstile it holds while it waits keeps later runs from taking
-        the tokens released meanwhile. A total wait over ``max_wait`` raises ``WaitTimeout``.
+        the tokens released meanwhile. While registered work whose place is kept lacks what a pause gives it, the run
+        takes nothing and gives the turnstile back too. A total wait over ``max_wait``, pauses included, raises
+        ``WaitTimeout``.
         """
         if self.pool is None:
             return Grant(want)
+        from . import host
         pool, row = self.pool, self._own_row()
         floor = max(1, min(floor, pool.size))
         want = max(floor, min(want, pool.size))
         row.update(stage=stage, want=want, floor=floor, tokens=[], waiting_since=None, granted_at=None, reserved=0)
-        started, reported, turnstile, waited = time.monotonic(), None, False, 0.0
-        taken: list[int] = []
+        started, reported, turnstile, kept = time.monotonic(), None, False, None
         try:
             while True:
-                if not turnstile:
-                    turnstile = pool.try_take(0)
-                if turnstile:
-                    room, available = self._memory_room(row.path)
-                    wanted = want if room is None else min(want, max(floor, room))
-                    memory = memory_note(available, self.per_worker, self.per_worker_source) \
-                        if room is not None and room < want else ""
-                    free = pool.free()
-                    for index in range(1, pool.size + 1):
-                        if len(taken) == wanted:
-                            break
-                        if pool.try_take(index):
-                            taken.append(index)
-                    if len(taken) >= floor:
-                        if reported is not None:
-                            waited = time.monotonic() - started
-                            self._record_wait(waited)
-                        runs, now = pool.status(row.path).runs, time.time()
-                        row.update(tokens=taken, granted_at=now, waiting_since=None,
-                                   reserved=len(taken) * self.per_worker)
-                        granted, taken = tuple(taken), []
-                        return Grant(len(granted), granted, waited, free, pool.size, len(runs), True, memory,
-                                     tuple(run.describe(now) for run in runs))
-                    pool.give(taken)
-                    taken = []
+                asked, least, quiet = self._quiet_cut(want, floor)
+                with host.deciding(pool) as decides:
+                    if decides:
+                        reading = host.read(pool, turnstile=turnstile)
+                        before, kept = kept, None if self.inside else host.blocked(reading)
+                        if kept is not None:
+                            if turnstile:
+                                pool.give([0])
+                                turnstile = False
+                            if before is None:
+                                reported = None if reported is None else reported - REPORT_SECONDS
+                        else:
+                            turnstile = turnstile or pool.try_take(0)
+                            grant = self._take(row, reading, asked, least) if turnstile else None
+                            if grant is not None:
+                                waited = 0.0 if reported is None else time.monotonic() - started
+                                if waited:
+                                    self._record_wait(waited)
+                                return replace(grant, waited=waited, quiet=quiet, asked=asked if quiet else None)
                 waited = time.monotonic() - started
                 if self.waited + waited > self.max_wait:
-                    raise WaitTimeout(self._behind(stage, floor, waited, row.path))
+                    raise WaitTimeout(self._behind(stage, least, waited, row.path))
                 now = time.monotonic()
                 if reported is None:
                     row.update(waiting_since=time.time())
+                if (row.data["want"], row.data["floor"]) != (asked, least):
+                    row.update(want=asked, floor=least)
                 if reported is None or now - reported >= REPORT_SECONDS:
-                    print(self._wait_line(stage, want, floor, row.path), flush=True)
+                    print(self._wait_line(stage, asked, least, row.path) if kept is None
+                          else f"WAIT host workers: {stage} needs {least} (wants {asked}); the place of "
+                               f"{kept.need.name()} is kept ({' and '.join(sorted(kept.blocks))})", flush=True)
                     reported = now
                 self._write_wait(self.waited + waited)
                 time.sleep(POLL_SECONDS)
         finally:
-            if taken:
-                pool.give(taken)
-                row.update(tokens=[], waiting_since=None)
             if turnstile:
                 pool.give([0])
+
+    def _take(self, row: _OwnRow, reading: host.Host, want: int, floor: int) -> Grant | None:
+        """The tokens free now, up to ``want`` and what memory holds; ``None`` when they are fewer than ``floor``."""
+        pool, taken = self.pool, []
+        room, available = self._memory_room(reading)
+        wanted = want if room is None else min(want, max(floor, room))
+        memory = memory_note(available, self.per_worker, self.per_worker_source) \
+            if room is not None and room < want else ""
+        free, granted = pool.free(), False
+        try:
+            for index in range(1, pool.size + 1):
+                if len(taken) == wanted:
+                    break
+                if pool.try_take(index):
+                    taken.append(index)
+            if len(taken) < floor:
+                return None
+            runs, now = pool.status(row.path).runs, time.time()
+            row.update(tokens=taken, want=want, floor=floor, granted_at=now, waiting_since=None,
+                       reserved=len(taken) * self.per_worker)
+            granted = True
+            return Grant(len(taken), tuple(taken), 0.0, free, pool.size, len(runs), True, memory,
+                         tuple(run.describe(now) for run in runs))
+        finally:
+            if not granted and taken:
+                pool.give(taken)
+                if len(taken) >= floor:  # an error after the last token: the row may name them
+                    row.update(tokens=[], waiting_since=None)
 
     def release(self, grant: Grant, keep: int = 0, record: bool = True) -> Grant:
         """Give back all but ``keep`` of the grant's tokens, for good; the grant that is left. ``record`` is for a
