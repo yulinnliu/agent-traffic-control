@@ -129,7 +129,9 @@ an `atc-testkit` refusal it is `STOP <TOKEN>: <detail>` when the command prints
 it, as `integrate`, `test ID --candidate`, `task`, `checkout` and `scratch` do, and
 `<TOKEN> <detail>` when the test run that `test ID` started prints it. A `STOP` or `ERROR` line is
 followed by `hint: <concrete fix>`; `atc integrate` adds the lines of
-governance `GIT_WORKFLOW.md` § Command results.
+governance `GIT_WORKFLOW.md` § Command results. What that test run prints has no
+`hint:` line: a refusal names its fix, where it knows one, in the detail, and
+`STOP LINT_FAILED` stands below the failed hooks' findings.
 
 `sync` and `push` over several projects go on past a project's own stop, print it
 as `STOP` or `ERROR`, the word its token has when that project is named, and exit
@@ -147,7 +149,8 @@ with the highest code of these stops, or 3 as above. Apart from that:
 
 A success prints one verdict line; `-v` adds the detail lines, and detail that
 is long sits in a log file whose path the command prints. A `STOP` or `ERROR`
-line on stderr is followed by `hint: <concrete fix>`. A command in a line `atc`
+line on stderr is followed by `hint: <concrete fix>`, but for those of a test run
+(§ Exit codes). A command in a line `atc`
 prints ends at the end of the line, at a punctuation mark or before `again`, so
 it can be copied; what it is for stands before it. Every command that
 prints a verdict or a report takes `--json` and then prints one JSON object on
