@@ -9,7 +9,7 @@ import time
 import pytest
 
 from atc_testkit import host, locations, stages, workers
-from atc_testkit.host import GRAPHICS, MEMORY, ORDER, PROCESSORS, QUIET, TOKENS, Host, TestRun, Window, Work
+from atc_testkit.host import GRAPHICS, MEMORY, ORDER, PROCESSORS, QUIET, SERVER, TOKENS, Host, TestRun, Window, Work
 from host_setup import GIB, need, pooled
 
 pytestmark = pytest.mark.unit
@@ -314,6 +314,24 @@ def test_a_kept_place_pauses_test_runs_only_where_that_brings_its_start_nearer(
         claimed: host.Need, reading: dict, expected: set[str]) -> None:
     assert judge(waits(claimed, minutes=30), **reading)["w"].pauses == expected
     assert judge(waits(claimed, minutes=10), **reading)["w"].pauses == set()
+
+
+def test_one_server_serves_one_work_at_a_time() -> None:
+    one, other = need(server=8500), need(server=8501)
+    assert lacks(one, running=(runs(one),)) == {SERVER}
+    assert lacks(other, running=(runs(one),)) == set() == lacks(need(), running=(runs(one),))
+    assert lacks(one, running=(runs(need()),)) == set() == lacks(need(), running=(runs(need()),))
+    verdicts = judge(waits(one, "first", 2), waits(one, "second", 1))
+    assert verdicts["first"].start and verdicts["second"].lacks == {SERVER}
+
+
+def test_a_kept_place_for_a_server_blocks_that_server_alone() -> None:
+    one = need(server=8500)
+    verdicts = judge(waits(one, "kept", 25), waits(one, "same"), waits(need(server=8501), "other"), waits(need(), "none"),
+                     running=(runs(one),))
+    assert verdicts["kept"].blocks == {SERVER} and verdicts["kept"].pauses == set()
+    assert verdicts["same"].lacks == {SERVER, ORDER}
+    assert verdicts["other"].start and verdicts["none"].start
 
 
 def test_first_and_a_deadline_pass_a_kept_place() -> None:

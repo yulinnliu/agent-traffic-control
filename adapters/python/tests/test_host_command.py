@@ -31,7 +31,7 @@ def test_an_empty_host_makes_no_directory(root: Path, pool: Path, capsys: pytest
 def test_what_runs_and_waits_is_listed_in_its_order(root: Path, pool: Path,  # noqa: F811
                                                     capsys: pytest.CaptureFixture[str]) -> None:
     now = time.time()
-    runs = pooled(memory=5 * GIB, minutes=15, gpu_memory=GIB, processors=3, pooled=False)
+    runs = pooled(memory=5 * GIB, minutes=15, gpu_memory=GIB, processors=3, pooled=False, server=8500)
     waits = [(need(gpu_memory=2 * GIB, minutes=30), now - 22 * 60 - 5), (pooled(project="gamma", task="GAMMA-0007"), now - 185)]
     with registered(pool, runs, granted_at=now - 365, used=int(2.1 * GIB), tokens=[1, 2, 3]) as holder, \
             registered(pool, waits[1][0], granted_at=None, waiting_since=waits[1][1]) as second, \
@@ -39,18 +39,21 @@ def test_what_runs_and_waits_is_listed_in_its_order(root: Path, pool: Path,  # n
         assert printed(root, capsys) == [
             "OK host: 1 runs, 2 wait; first: none",
             "  runs   beta BETA-0040 verification, 6m of about 15m, memory 2.1 of 5.0 GiB, 3 processors, "
-            "graphics memory 1.0 GiB",
+            "graphics memory 1.0 GiB, server on port 8500",
             "  wait 1 alpha ALPHA-0012 run, 22m, for the graphics card; its place is kept",
             "  wait 2 gamma GAMMA-0007 verification, 3m, for processors"]
         assert workers.Pool(pool, 3).try_take(0), "a reading keeps the turnstile"
         workers.Pool(pool, 3).give([0])
         found = json.loads("\n".join(printed(root, capsys, "--json")))
-        keys = {"project", "task_id", "kind", "pid", "memory", "used", "processors", "gpu_memory", "minutes", "seconds"}
+        keys = {"project", "task_id", "kind", "pid", "memory", "used", "processors", "gpu_memory", "server",
+                "minutes", "seconds"}
         assert set(found["running"][0]) == keys
         assert all(set(one) == keys | {"place", "lacks", "kept"} for one in found["waiting"])
         assert [(one["place"], one["lacks"], one["kept"]) for one in found["waiting"]] == [
             (1, ["graphics"], True), (2, ["processors"], False)]
-        assert found["running"][0]["used"] == int(2.1 * GIB) and holder.pid and second.pid
+        assert found["running"][0]["used"] == int(2.1 * GIB)
+        assert [one["server"] for one in found["running"] + found["waiting"]] == [8500, None, None]
+        assert holder.pid and second.pid
 
 
 def test_running_work_is_listed_from_the_longest_and_no_time_is_negative(
@@ -66,10 +69,10 @@ def test_running_work_is_listed_from_the_longest_and_no_time_is_negative(
 
 def test_a_wait_names_each_thing_it_lacks() -> None:
     work = {"place": 1, "project": "alpha", "task_id": "ALPHA-0012", "kind": "run", "seconds": 60, "kept": False,
-            "lacks": [host.MEMORY, host.PROCESSORS, host.GRAPHICS, host.QUIET, host.ORDER]}
+            "lacks": [host.MEMORY, host.PROCESSORS, host.GRAPHICS, host.SERVER, host.QUIET, host.ORDER]}
     assert host_command.waiting_line(work) == (
-        "  wait 1 alpha ALPHA-0012 run, 1m, for memory and processors and the graphics card and the end of a quiet "
-        "window and a place kept before it")
+        "  wait 1 alpha ALPHA-0012 run, 1m, for memory and processors and the graphics card and its server and the "
+        "end of a quiet window and a place kept before it")
 
 
 @pytest.mark.parametrize("text", ["{", "[]", '{"name": "demo"}', '{"name": "demo", "until": "x"}'])

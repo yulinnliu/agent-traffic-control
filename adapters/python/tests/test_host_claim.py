@@ -13,8 +13,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from atc_testkit import cores, host, locations, stages, workers
-from host_setup import GIB, WAITS, Claimant, inside, need, pooled, registered, window_now
+from atc_testkit import cores, host, locations, servers, stages, workers
+from host_setup import GIB, WAITS, Claimant, inside, need, pooled, registered, serving, window_now
 
 pytestmark = pytest.mark.integration
 SETTLE = 20.0
@@ -387,6 +387,142 @@ def test_the_memory_of_a_process_group_is_read_from_proc(tmp_path: Path) -> None
     (tmp_path / "self" / "stat").write_text((tmp_path / "10" / "stat").read_text(encoding="utf-8"), encoding="utf-8")
     assert host._group_memory(10, tmp_path, 4096) == 7 * 4096
     assert host._group_memory(99, tmp_path, 4096) is None
+
+
+# A server that stays up outside the work
+
+class FakeServer:
+    """In place of ``servers.Server``: ``begins`` gives, for each ``begin``, whether it finds and can read the server."""
+
+    def __init__(self, begins: list[object], grows=lambda: 0) -> None:
+        self.begins, self.grows, self.measured, self.seen = begins, grows, False, []
+
+    def __call__(self, port: int) -> FakeServer:
+        self.port = port
+        return self
+
+    def begin(self) -> None:
+        self.seen.append("begin")
+        found = self.begins.pop(0)
+        if found is None:
+            raise locations.Refusal(servers.NOT_FOUND, f"nothing listens on port {self.port} of this host", 1)
+        self.measured = bool(found)
+
+    def growth(self, tree: host.Tree) -> int | None:
+        return self.grows() if self.measured else None
+
+
+NAMED = need(server=8500, memory=9 * GIB)
+
+
+def test_a_servers_baseline_is_read_at_the_start_after_the_wait(pool: Path, config: Path, said: list[str],
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    server = FakeServer([True, True])
+    monkeypatch.setattr(servers, "Server", server)
+
+    def say(line: str) -> None:
+        server.seen.append(line.partition(":")[0])
+        if line.startswith("WAIT"):
+            said.append(line)
+            first.kill()
+    with registered(pool, NAMED) as first, \
+            host.claim(NAMED, {workers.POOL_DIRECTORY: str(pool)}, say=say, config=config) as held:
+        assert [row["server"] for row in rows(pool)] == [8500] and held.waited > 0
+    assert server.seen == ["begin", "WAIT host", "begin", "START host"]
+    assert said[0].startswith("WAIT host: server on port 8500, in use; running: alpha ALPHA-0012 run, ")
+    assert set(records(pool)[-1]["waited_for"]) == {"server"} and records(pool)[-1]["server"] == 8500
+
+
+def sampled(pool: Path, config: Path, said: list[str], monkeypatch: pytest.MonkeyPatch, server: FakeServer,
+            tree: list[int | None], **options) -> tuple[host.Claim, list[int | None]]:
+    """The claim of work whose tree uses ``tree``, one value a sample, and its row's ``used`` after the last one."""
+    left, sampled_all = list(tree), threading.Event()
+
+    def used(_tree: host.Tree) -> int | None:
+        value = left.pop(0)
+        if len(left) == 1:
+            sampled_all.set()
+            held._done.wait(SETTLE)  # the next one is the last
+        return value
+    monkeypatch.setattr(servers, "Server", server)
+    monkeypatch.setattr(host, "used_memory", used)
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.0)
+    with claimed(pool, config, said, NAMED, **options) as held:
+        held.watch(host.Tree(None, 0))
+        assert sampled_all.wait(SETTLE)
+        held.unwatch()
+        held.finish(0)
+        return held, [row["used"] for row in rows(pool)]
+
+
+def test_what_the_server_grew_by_counts_to_the_last_sample(pool: Path, config: Path, said: list[str],
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    grown = iter([2 * GIB, 7 * GIB, 6 * GIB])
+    held, used = sampled(pool, config, said, monkeypatch, FakeServer([True, True], lambda: next(grown)),
+                         [GIB, GIB, None])
+    assert held.peak == 8 * GIB and used == [6 * GIB]  # the command has ended, the server still holds its part
+    assert held.summary() == ("exit 0 after 0s (expected 10), memory peak 8.0 of 9.0 GiB, the server on port 8500 "
+                              "included")
+    assert said == ["START host: waited 0s"] and records(pool)[0]["peak"] == 8 * GIB
+
+
+@pytest.mark.parametrize(("grown", "tree"), [(lambda: None, [GIB, GIB, GIB]), (lambda: GIB, [None, None, None])],
+                         ids=["the server", "the tree"])
+def test_without_one_of_the_two_nothing_is_measured(pool: Path, config: Path, said: list[str], grown, tree: list,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    held, used = sampled(pool, config, said, monkeypatch, FakeServer([True, True], grown), tree)
+    assert held.peak is None and used == [None]
+    assert held.summary() == "exit 0 after 0s (expected 10), memory not measured"
+
+
+@pytest.mark.parametrize("environ", [{}, {"CI": "true"}])
+def test_the_start_says_that_a_server_cannot_be_measured(pool: Path, config: Path, said: list[str], environ: dict,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(servers, "Server", FakeServer([False, False]))
+    with claimed(pool, config, said, NAMED, environ=environ):
+        pass
+    assert said == ["START host: waited 0s; the server on port 8500 cannot be measured"]
+
+
+def test_a_server_that_does_not_run_is_refused_before_the_wait(pool: Path, config: Path, said: list[str],
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(servers, "Server", FakeServer([None]))
+    with pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, NAMED):
+        raise AssertionError("it started")
+    assert refused.value.token == "HOST_SERVER_NOT_FOUND" and said == [] and not pool.exists()
+
+
+def test_a_server_gone_at_the_start_gives_back_what_was_taken(pool: Path, config: Path, said: list[str],
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(servers, "Server", FakeServer([True, None]))
+    with pytest.raises(locations.Refusal), claimed(pool, config, said, replace(NAMED, processors=3)):
+        raise AssertionError("it started")
+    shared = workers.Pool(pool, 3)
+    assert said == [] and rows(pool) == [] and shared.free() == 3 and shared.try_take(0)
+    [record] = records(pool)
+    assert (record["stopped"], record["seconds"], record["peak"]) == ("HOST_SERVER_NOT_FOUND", None, None)
+
+
+@pytest.mark.skipif(sys.platform not in ("win32", "linux"), reason="the systems whose memory is read")
+def test_a_live_server_makes_the_claim_look_taken(pool: Path, config: Path, said: list[str],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.05)
+    with serving() as (port, ask), claimed(pool, config, said, need(server=port)) as held:
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"],
+                                   **({} if os.name == "nt" else {"start_new_session": True}))
+        job = workers.StageJob(process)
+        try:
+            held.watch(host.Tree(job.handle, process.pid))
+            ask("take 300")
+            deadline = time.monotonic() + SETTLE
+            while (rows(pool)[0]["used"] or 0) < 300 * 1024 ** 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert 300 * 1024 ** 2 <= rows(pool)[0]["used"] < 600 * 1024 ** 2
+        finally:
+            held.unwatch()
+            process.kill()
+            process.wait()
+            job.close()
 
 
 # Inside other work

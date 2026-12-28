@@ -28,7 +28,8 @@ INTERRUPTED_EXIT = 130
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc run", allow_abbrev=False, **cli_conventions.form(
         "Run a command for a task when the host has room for it.",
-        "atc run ID --memory GIB --minutes N [--processors N] [--gpu-memory GIB] [--finish-by HH:MM] -- COMMAND\n\n"
+        "atc run ID --memory GIB --minutes N [--processors N] [--gpu-memory GIB] [--server PORT]\n"
+        "           [--finish-by HH:MM] -- COMMAND\n\n"
         "It registers what the command needs, waits for it, runs the command in this directory and ends every\n"
         "process the command started. WAIT, START and END lines on stderr say what it waits for and what it\n"
         "used. Claim the peak the last END line gave. Nothing that waits for the host by itself starts inside\n"
@@ -38,13 +39,16 @@ def build_parser() -> argparse.ArgumentParser:
         see="docs/WORKFLOW.md § Sharing the host"))
     parser.add_argument("task", metavar="ID", help="the task the work is for")
     parser.add_argument("--memory", type=cli_conventions.gib, required=True, metavar="GIB",
-                        help="the memory the command's processes use at most, together")
+                        help="the memory the command's processes use at most, together, and what a --server takes for them")
     parser.add_argument("--minutes", type=cli_conventions.whole_number, required=True, metavar="N",
                         help="how long it runs, as expected")
     parser.add_argument("--processors", type=cli_conventions.whole_number, default=1, metavar="N",
                         help="the processors it keeps busy (default 1); from 3 on it takes the host's test workers")
     parser.add_argument("--gpu-memory", type=cli_conventions.gib, default=0, metavar="GIB",
                         help="the graphics memory it uses; without it, none")
+    parser.add_argument("--server", type=cli_conventions.port, metavar="PORT",
+                        help="a server the command uses and does not start, by the port it listens on: what it grows by "
+                             "counts as the command's memory, and work that names the same port waits")
     parser.add_argument("--finish-by", type=cli_conventions.clock_time, metavar="HH:MM",
                         help="it must end by this time, so it goes first and stops when it cannot")
     return parser
@@ -144,7 +148,8 @@ def run(args: argparse.Namespace, command: list[str], parser: argparse.ArgumentP
     check_size(parser, args, host.settings(environ))
     started = [program(command[0], environ), *command[1:]]
     need = host.Need(host.RUN, project.name, args.task, args.memory, args.processors, False, args.gpu_memory,
-                     args.minutes, None if args.finish_by is None else next_time(args.finish_by, time.time()))
+                     args.minutes, None if args.finish_by is None else next_time(args.finish_by, time.time()),
+                     args.server)
     claim = None
     try:
         with host.claim(need, environ, say=say) as claim:

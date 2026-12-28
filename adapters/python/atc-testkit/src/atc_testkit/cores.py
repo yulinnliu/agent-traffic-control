@@ -1,6 +1,7 @@
 """Windows may hold a process to the efficiency cores; a run's processes opt out (docs/TESTKIT.md § Processor use)."""
 from __future__ import annotations
 
+from collections.abc import Iterable
 import ctypes
 import os
 import threading
@@ -80,7 +81,13 @@ def members(kernel, job_handle: int) -> list[int]:
 
 
 def working_sets(job_handle: int) -> int | None:
-    """The sum of the working sets of the Job's processes; ``None`` when the Job lists none."""
+    """The sum of the working sets of the Job's processes; ``None`` when none of them can be read."""
+    sizes = process_working_sets(members(_kernel(), job_handle))
+    return sum(sizes.values()) if sizes else None
+
+
+def process_working_sets(pids: Iterable[int]) -> dict[int, int]:
+    """The working set of each of ``pids`` that can be read."""
     from ctypes import wintypes
 
     class Counters(ctypes.Structure):
@@ -91,18 +98,18 @@ def working_sets(job_handle: int) -> int | None:
 
     kernel = _kernel()
     kernel.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
-    total = None
-    for pid in members(kernel, job_handle):
+    sizes = {}
+    for pid in pids:
         handle = kernel.OpenProcess(QUERY_LIMITED, False, pid)
         if not handle:
             continue
         try:
             counters = Counters()
             if kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), ctypes.sizeof(counters)):
-                total = (total or 0) + int(counters.WorkingSetSize)
+                sizes[pid] = int(counters.WorkingSetSize)
         finally:
             kernel.CloseHandle(handle)
-    return total
+    return sizes
 
 
 class Sweeper:

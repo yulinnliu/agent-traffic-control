@@ -1,7 +1,7 @@
 """Host settings and registered work for the tests of docs/WORKFLOW.md § Sharing the host."""
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
 from pathlib import Path
@@ -125,3 +125,35 @@ class Claimant:
         """End the claim; the time it says it ended."""
         self.go.write_text("x", encoding="utf-8")
         return float(self.until("ENDED").split()[1])
+
+
+SERVER = """
+import socket, sys
+address = sys.argv[1]
+listening = socket.create_server((address, 0), family=socket.AF_INET6 if ":" in address else socket.AF_INET)
+print(listening.getsockname()[1], flush=True)
+held = None
+for line in sys.stdin:
+    word, *size = line.split()
+    held = b"x" * (int(size[0]) << 20) if word == "take" else None
+    print("done", flush=True)
+"""
+
+
+@contextmanager
+def serving(address: str = "127.0.0.1") -> Iterator[tuple[int, Callable[[str], None]]]:
+    """A live server outside any command: its port, and what makes it hold ``take N`` MiB or ``free`` them."""
+    process = children.start([sys.executable, "-c", SERVER, address], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             text=True)
+
+    def ask(words: str) -> None:
+        process.stdin.write(words + "\n")
+        process.stdin.flush()
+        assert process.stdout.readline() == "done\n"
+    try:
+        yield int(process.stdout.readline()), ask
+    finally:
+        process.kill()
+        process.wait()
+        process.stdin.close()
+        process.stdout.close()

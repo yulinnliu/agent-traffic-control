@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import socket
 import sys
 import time
 
@@ -12,7 +13,7 @@ import pytest
 from atc_testkit import children, host, stages, workers
 import cli_conventions
 import run_command
-from host_setup import GIB, WAITS, need, registered
+from host_setup import GIB, WAITS, need, registered, serving
 from test_tooling import make_workspace, run_git
 
 pytestmark = pytest.mark.integration
@@ -66,6 +67,7 @@ def test_the_commands_code_and_output_pass_through(root: Path, pool: Path, capfd
     found = record(pool)
     assert (found["project"], found["task"], found["kind"], found["exit"]) == ("demo", TASK, "run", code)
     assert (found["memory"], found["processors"], found["gpu_memory"], found["minutes"]) == (GIB, 1, 0, 10)
+    assert found["server"] is None
     assert found["stopped"] is None and found["seconds"] >= 0 and found["behind"] == []
 
 
@@ -95,7 +97,8 @@ def test_a_code_above_31_bits_and_a_signal_pass_as_the_system_gives_them() -> No
     (["--processors", "0"], "expects a whole number from 1"), (["--processors", "4"], "more than the host's 3 test workers"),
     (["--memory", "65"], "--memory 65.0 is more than the machine's 64.0 GiB"),
     (["--gpu-memory", "17"], "--gpu-memory 17.0 is more than the 16.0 GiB of host_graphics_memory_gib"),
-    (["--finish-by", "24:00"], "expects a local time of day"), (["--finish-by", "9:00"], "expects a local time of day"),
+    (["--server", "0"], "expects a TCP port"), (["--server", "65536"], "expects a TCP port"),
+    (["--server", "x"], "expects a TCP port"), (["--finish-by", "24:00"], "expects a local time of day"), (["--finish-by", "9:00"], "expects a local time of day"),
 ])
 def test_a_value_that_no_wait_can_give_is_a_usage_error(root: Path, pool: Path, tmp_path: Path, options: list[str],
                                                         text: str, monkeypatch: pytest.MonkeyPatch,
@@ -184,6 +187,30 @@ def test_a_deadline_it_cannot_meet_stops_it(root: Path, pool: Path, monkeypatch:
     assert capsys.readouterr().err.splitlines() == [
         "STOP HOST_TOO_LATE: it needs 10 minutes and must end by 09:00; now it is 08:55",
         "hint: run it with a later --finish-by, or without one"]
+
+
+def test_a_port_on_which_nothing_listens_stops_it(root: Path, pool: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    with socket.socket() as bound:
+        bound.bind(("127.0.0.1", 0))
+        port = bound.getsockname()[1]
+        assert run(root, "--server", str(port), command=("-c", "print('ran')")) == 1
+    out, err = capfd.readouterr()
+    assert out == "" and err.splitlines() == [
+        f"STOP HOST_SERVER_NOT_FOUND: nothing listens on port {port} of this host",
+        "hint: start the server first; leave --server out when the command starts it"]
+
+
+@pytest.mark.skipif(sys.platform not in ("win32", "linux"), reason="the systems whose memory is read")
+def test_a_named_server_is_in_the_lines_and_the_record(root: Path, pool: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    with serving() as (port, _ask):
+        assert run(root, "--server", str(port), command=("-c", "import time; time.sleep(1)")) == 0
+    start, end = capfd.readouterr().err.splitlines()
+    assert start == "START host: waited 0s" and end.endswith(f" of 1.0 GiB, the server on port {port} included")
+    assert record(pool)["server"] == port and record(pool)["peak"] > 0
+
+
+def test_the_widest_ports_are_taken() -> None:
+    assert (cli_conventions.port("1"), cli_conventions.port("65535")) == (1, 65535)
 
 
 @pytest.mark.parametrize(("clock", "now", "expected"), [

@@ -101,6 +101,13 @@ def whole_number(value: str) -> int:
     return int(value)
 
 
+def port(value: str) -> int:
+    """The argparse type of a `PORT` (CLI.md § Help)."""
+    if not re.fullmatch(r"[0-9]{1,5}", value) or not 1 <= int(value) <= 65535:
+        raise argparse.ArgumentTypeError("expects a TCP port from 1 to 65535")
+    return int(value)
+
+
 def clock_time(value: str) -> tuple[int, int]:
     """The argparse type of an `HH:MM` (CLI.md § Help)."""
     found = CLOCK_TIME.fullmatch(value)
@@ -112,6 +119,7 @@ def clock_time(value: str) -> tuple[int, int]:
 # The hints of the tokens `atc_testkit` refuses with, which it prints without one.
 TESTKIT_HINTS = {
     "HOST_NESTED": "run it on its own; it waits for the host by itself",
+    "HOST_SERVER_NOT_FOUND": "start the server first; leave --server out when the command starts it",
     "HOST_TOO_LATE": "run it with a later --finish-by, or without one",
     "HOST_WAIT_TIMEOUT": "run it again later; what runs and waits: atc host",
     "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",

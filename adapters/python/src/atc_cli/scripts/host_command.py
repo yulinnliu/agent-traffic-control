@@ -18,7 +18,7 @@ import task_records
 from cli_conventions import Refusal
 
 ROOT = hw.ROOT
-LACKS = {host.MEMORY: "memory", host.PROCESSORS: "processors", host.GRAPHICS: "the graphics card",
+LACKS = {host.MEMORY: "memory", host.PROCESSORS: "processors", host.GRAPHICS: "the graphics card", host.SERVER: "its server",
          host.QUIET: "the end of a quiet window", host.ORDER: "a place kept before it"}
 
 
@@ -57,7 +57,8 @@ def reading(environ: dict[str, str], now: float) -> dict:
         need = work.need
         return {"project": need.project, "task_id": need.task, "kind": need.kind, "pid": work.pid,
                 "memory": need.memory, "used": work.used, "processors": need.processors,
-                "gpu_memory": need.gpu_memory, "minutes": need.minutes, "seconds": round(max(0, now - work.since))}
+                "gpu_memory": need.gpu_memory, "server": need.server, "minutes": need.minutes,
+                "seconds": round(max(0, now - work.since))}
     return {"running": [shown(work) for work in sorted(found.running, key=lambda work: work.since)],
             "waiting": [{**shown(work), "place": place, "lacks": sorted(verdicts[work.id].lacks),
                          "kept": host.is_kept(work, found, settings, now)}
@@ -73,6 +74,8 @@ def running_line(work: dict) -> str:
         line += f", {work['processors']} processors"
     if work["gpu_memory"]:
         line += f", graphics memory {host.gib(work['gpu_memory'])} GiB"
+    if work["server"] is not None:
+        line += f", server on port {work['server']}"
     return line
 
 
