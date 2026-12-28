@@ -521,10 +521,11 @@ def test_list_human_line_and_all(ws: Workspace, capsys: pytest.CaptureFixture[st
     commit(ws.repo, {".atc/tasks/DEMO-0001.yaml": record("DEMO-0001", "gone", scope=long_scope)})
     commit(ws.root, {".atc/tasks/ATC-0001.yaml": record("ATC-0001", "gone-too")})
     status, out, _ = ws.cli(capsys, "list", "--project", PROJECT, cwd=ws.root)
-    assert (status, out.strip()) == (0, f"DEMO-0001  unknown  gone  {'x' * 60}")
+    assert (status, out.splitlines()) == (0, [f"DEMO-0001  unknown  gone  {'x' * 60}", task_records.UNKNOWN_MEANS])
     status, out, _ = ws.cli(capsys, "list", "--all", cwd=ws.root)
     assert status == 0
-    assert [line.split()[:2] for line in out.splitlines()] == [["root", "ATC-0001"], [PROJECT, "DEMO-0001"]]
+    assert [line.split()[:2] for line in out.splitlines()[:-1]] == [["root", "ATC-0001"], [PROJECT, "DEMO-0001"]]
+    assert out.splitlines()[-1] == task_records.UNKNOWN_MEANS
 
 
 @pytest.mark.parametrize("command", [["update", "DEMO-0001", "--decision", "d"], ["resume", "DEMO-0001"],

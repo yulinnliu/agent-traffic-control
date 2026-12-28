@@ -715,6 +715,9 @@ def tasks(name: str, repo: Path) -> list[dict]:
 
 
 OVERLAP_SHOWN = 5
+# The ledger is each clone's own, so a fresh clone has it of no task the record of which is still on `main`.
+UNKNOWN_MEANS = ("unknown: this clone records no integration of that task that is on main, "
+                 "such as one run on another machine")
 
 
 def changed_files(repo: Path, branch: str) -> set[str]:
@@ -747,6 +750,8 @@ def render(rows: list[dict], with_project: bool, found: list[dict]) -> list[str]
         cells += [row["task_id"], row["status"], row["branch"] or "-", title[:TITLE_WIDTH]]
         lines.append("  ".join(cells) + ("  CONFLICT" if row["conflict"] else ""))
         lines += [f"    {detail}" for detail in row.get("worktree", [])]
+    if any(row["status"] == "unknown" for row in rows):
+        lines.append(UNKNOWN_MEANS)
     for entry in found:
         files = entry["files"]
         more = f" (+{len(files) - OVERLAP_SHOWN})" if len(files) > OVERLAP_SHOWN else ""
