@@ -118,7 +118,7 @@ def normalise(words: list[str], cwd: str, nested: bool = False) -> list[tuple[li
         return normalise(behind, cwd, nested)
     if head == "uv":
         words = ["uv", *g.skip_options(words[1:], g.UV_GLOBAL_VALUE)]
-    behind = g.private_command(words)
+    behind = g.carried_command(words)
     if behind is not None:
         return [([head, *words[1:]], cwd, False), *normalise(behind, cwd, nested)]
     line = w.cmd_script(words) if head == "cmd" else None

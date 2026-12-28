@@ -83,8 +83,37 @@ def utc_date(value: str) -> str:
     return value.removesuffix("Z")
 
 
+GIB_SIZE = re.compile(r"[0-9]{1,6}(?:\.[0-9])?")
+CLOCK_TIME = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+def gib(value: str) -> int:
+    """The argparse type of a `GIB` (CLI.md § Help), in bytes."""
+    if not GIB_SIZE.fullmatch(value) or not float(value):
+        raise argparse.ArgumentTypeError("expects a size in GiB above 0, such as 11 or 4.5")
+    return int(float(value) * 1024 ** 3)
+
+
+def whole_number(value: str) -> int:
+    """The argparse type of an `N` (CLI.md § Help)."""
+    if not re.fullmatch(r"[0-9]{1,6}", value) or not int(value):
+        raise argparse.ArgumentTypeError("expects a whole number from 1")
+    return int(value)
+
+
+def clock_time(value: str) -> tuple[int, int]:
+    """The argparse type of an `HH:MM` (CLI.md § Help)."""
+    found = CLOCK_TIME.fullmatch(value)
+    if found is None:
+        raise argparse.ArgumentTypeError("expects a local time of day such as 09:00")
+    return int(found[1]), int(found[2])
+
+
 # The hints of the tokens `atc_testkit` refuses with, which it prints without one.
 TESTKIT_HINTS = {
+    "HOST_NESTED": "run it on its own; it waits for the host by itself",
+    "HOST_TOO_LATE": "run it with a later --finish-by, or without one",
+    "HOST_WAIT_TIMEOUT": "run it again later; what runs and waits: atc host",
     "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",
     "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
     "SCRATCH_TREE_EXISTS": "to delete the task's scratches: atc scratch clean ID",

@@ -1056,6 +1056,7 @@ def test_ordinary_spellings_inside_the_roots_stay_allowed(monkeypatch, tool, com
 # The command behind `atc test --private --`, and redirections (docs/ENFORCEMENT.md § PreToolUse hook)
 
 PRIVATE = "atc test --private -- "
+RUN = "atc run X-1 --memory 1 --minutes 1 -- "
 OUT = "D:/outside/x"
 PUSH = "git push origin main"
 BOTH = ("Bash", "PowerShell")
@@ -1075,6 +1076,8 @@ def denied_by(rule: str, tool: str, command: str) -> None:
     PRIVATE + PUSH, PRIVATE + f'bash -c "{PUSH}"', PRIVATE + f'pwsh -Command "{PUSH}"', "uv run " + PRIVATE + PUSH,
     f"uv run {PRIVATE}{PRIVATE}bash -c \"{PUSH}\"", "atc --root D:/w test --private -- " + PUSH,
     "python -m atc_cli test --private -- " + PUSH,
+    RUN + PUSH, RUN + f'bash -c "{PUSH}"', "uv run " + RUN + PRIVATE + PUSH, PRIVATE + RUN + PUSH,
+    "atc --root D:/w run X-1 --memory 1 --minutes 1 -- " + PUSH,
 ])
 def test_a_denied_command_behind_private_names_its_rule(tool, command):
     denied_by("git-push-main", tool, command)
@@ -1084,6 +1087,13 @@ def test_a_denied_command_behind_private_names_its_rule(tool, command):
 def test_a_background_private_call_is_denied_whatever_stands_behind_it(command):
     for harness in ("claude", "codex"):
         reason = decide("Bash", harness=harness, command=command, run_in_background=True)
+        assert reason is not None and "`atc-test-background`" in reason
+
+
+def test_atc_run_may_run_in_the_background_and_a_test_run_behind_it_may_not():
+    for harness in ("claude", "codex"):
+        assert decide("Bash", harness=harness, command=RUN + "python app.py", run_in_background=True) is None
+        reason = decide("Bash", harness=harness, command=RUN + "atc test X-1", run_in_background=True)
         assert reason is not None and "`atc-test-background`" in reason
 
 
@@ -1152,6 +1162,9 @@ WRITES_DENIED = [
     ("Bash", "bash < s.sh"), ("Bash", "bash<s.sh"),
     ("Bash", f'cmd /c "del<nul {OUT}"'), ("Bash", f'cmd /c "del 2>&1 {OUT}"'), ("Bash", f'cmd /c "echo a 2>{OUT}"'),
     # Behind the wrapper, however it is reached
+    ("Bash", RUN + f"rm {OUT}"), ("PowerShell", RUN + f"rm {OUT}"), ("Bash", f'cmd /c "{RUN}cmd /c del {OUT}"'),
+    ("PowerShell", f"Start-Process atc -ArgumentList 'run X-1 -- cmd /c del {OUT}' -Wait"),
+    ("PowerShell", f"$x = {RUN}cmd /c del {OUT}"), ("Bash", f"cd /d/outside; {RUN}rm rel"),
     ("Bash", PRIVATE + f"rm {OUT}"), ("Bash", "atc --root D:/w test --private -- " + f"rm {OUT}"),
     ("Bash", "python -m atc_cli test --private -- " + f"rm {OUT}"), ("Bash", f"timeout 5 {PRIVATE}rm {OUT}"),
     ("Bash", f"uv run {PRIVATE}rm {OUT}"), ("Bash", f"find . -exec {PRIVATE}rm {OUT} \\;"), ("Bash", f"ls | xargs {PRIVATE}rm"),
@@ -1196,6 +1209,7 @@ CALLS_ALLOWED = [
     ("Bash", f"python app.py<<E\n{PUSH}\nE"), ("Bash", "bash s.sh </dev/null"), ("Bash", 'bash -c "echo hi"<f'),
     ("Bash", "diff <(git show a) <(git show b)"), ("Bash", "while read x; do echo $x; done < <(ls)"),
     ("Bash", "X=$((3<2))"), ("Bash", 'cmd /c "dir<nul"'), ("Bash", 'cmd /c "dir 2>&1"'), ("Bash", "echo a\\<b"),
+    ("Bash", RUN + "python app.py"), ("Bash", RUN + "rm C:/hami/a"),
     ("Bash", PRIVATE + "python app.py"), ("Bash", PRIVATE + "git status"), ("Bash", PRIVATE + "rm C:/hami/a"),
     ("PowerShell", PRIVATE + "rm C:/hami/a"), ("Bash", PRIVATE + "atc integrate ATC-1 --check"),
     ("Bash", 'atc test ATC-1 -- -k "git push"'), ("Bash", f"atc test ATC-1 -- {PUSH}"), ("Bash", f"{PRIVATE}cd D:/outside; rm rel"),

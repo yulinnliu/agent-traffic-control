@@ -6,6 +6,7 @@ Agent Traffic Control: governed task lifecycle for agent-written changes.
 Task lifecycle:
   task        create / update / list / resume / report / close a task, and its cost
   test        run a task's tests, mutants or integration candidate
+  run         run a command for a task when the host has room for it
   policy      render a project task's enforcement files from its hard-deny policy
   integrate   fast-forward main to a task's reviewed tip
   push        push integrated main to origin after checking every commit
@@ -16,6 +17,7 @@ Workspace:
   remove      unregister a project
   sync        write and commit the files ATC owns in projects, or --check them
   doctor      diagnose runtime readiness; changes nothing
+  host        show what runs and waits on this host, or change the order
   guard       check, --install, --reset or --uninstall the PreToolUse hook
   checkout    make a clean tree of a project at a commit on its main, for a build
   scratch     list the registered scratches, or delete a task's
@@ -40,6 +42,7 @@ SCRIPTS = Path(__file__).resolve().parent / "scripts"
 COMMANDS = {
     "task": "task_command",
     "test": "task_tests",
+    "run": "run_command",
     "policy": "policy_render",
     "integrate": "git_integrate",
     "push": "push",
@@ -48,6 +51,7 @@ COMMANDS = {
     "remove": "bootstrap",
     "sync": "sync_project",
     "doctor": "doctor",
+    "host": "host_command",
     "guard": "guard",
     "checkout": "build_checkout",
     "scratch": "scratch_command",
@@ -132,7 +136,7 @@ def _guard(command: str, rest: list[str], checkout: Path) -> int | None:
     """STOP when the canonical checkout `atc` acts on is off `main`; warn when it is dirty. Applies only when that
     workspace directory is itself the governance checkout: `governance_checkout: .`, or a Git top level holding
     `atc-manifest.yaml` whether or not `workspace.yaml` says so."""
-    if command in GUARD_EXEMPT or standalone(command, rest) or any(arg in ("-h", "--help") for arg in rest):
+    if command in GUARD_EXEMPT or standalone(command, rest) or wants_help(rest):
         return None
     scripts_on_path()
     import checkout_guard
@@ -215,9 +219,17 @@ def command_name(prefix: str, command: str, rest: list[str], grouped: tuple[str,
     return f"{prefix} {command}"
 
 
+def _own_words(rest: list[str]) -> list[str]:
+    """The words of a command that are its own: those behind `--` belong to the command it starts."""
+    return rest[:rest.index("--")] if "--" in rest else rest
+
+
+def wants_help(rest: list[str]) -> bool:
+    return any(arg in ("-h", "--help") for arg in _own_words(rest))
+
+
 def wants_json(rest: list[str]) -> bool:
-    head = rest[:rest.index("--")] if "--" in rest else rest
-    return "--json" in head and not any(arg in ("-h", "--help") for arg in head)
+    return "--json" in _own_words(rest) and not wants_help(rest)
 
 
 def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
@@ -249,7 +261,7 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
     try:
         root = resolve_root(explicit_root, dict(os.environ), Path.cwd())
     except WorkspaceNotFound as missing:
-        if command not in ROOTLESS and not standalone(command, rest) and not any(arg in ("-h", "--help") for arg in rest):
+        if command not in ROOTLESS and not standalone(command, rest) and not wants_help(rest):
             scripts_on_path()
             import cli_conventions
             return refused(command, rest, "WORKSPACE_NOT_FOUND", f"no workspace.yaml in {missing} or any parent",

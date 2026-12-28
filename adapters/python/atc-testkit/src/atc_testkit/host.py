@@ -1,21 +1,25 @@
-"""Who may start on this host, and when (docs/WORKFLOW.md § Sharing the host): the settings, the registry and the rules.
+"""Who may start on this host, and when (docs/WORKFLOW.md § Sharing the host): settings, registry, rules and claim.
 
 Registered work, a verification or ``atc run``, writes the same ledger row a test run writes (``workers``), with the
 keys of ``entry`` more; a row without ``kind`` is a test run. ``startable`` decides from one reading alone. A reading
 and what is decided by it happen under the decision byte (``deciding``), so two passes never use the same room.
+``claim`` registers work, waits for its start and holds what it took until it ends.
 """
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import re
+import threading
 import time
+from typing import NamedTuple
 
-from . import children, locations, workers
+from . import children, cores, elapsed, locations, workers
 
 RUN = "run"
 VERIFICATION = "verification"
@@ -28,7 +32,17 @@ TOKENS = "tokens"
 
 NESTED = "HOST_NESTED"
 NESTED_EXIT = 9
+TOO_LATE = "HOST_TOO_LATE"
+WAIT_TIMEOUT = "HOST_WAIT_TIMEOUT"
+TURN_TIMEOUT = "VERIFIER_TURN_TIMEOUT"
+INTERRUPTED = "INTERRUPTED"
+STOP_EXIT = 1
 FIRST_FILE = "host-first.json"
+RECORD_FILE = "host.jsonl"
+REPORT_SECONDS = 600
+SAMPLE_SECONDS = 5.0
+ROW_TRIES = 5
+ROW_SECONDS = 0.02
 DECISION = 1 << 21
 DECISION_TRIES = 25
 DECISION_SECONDS = 0.02
@@ -112,6 +126,7 @@ class TestRun:
     reserved: int
     granted_at: float
     inside: str | None = None
+    workers: int = 0
 
 
 @dataclass(frozen=True)
@@ -253,14 +268,26 @@ def _work(path: Path, data: dict) -> Work:
 def _rows(directory: Path, prune: bool) -> Iterator[tuple[Path, dict]]:
     """Every live row's data; only the row's lock says that its process lives."""
     for path in sorted((directory / workers.ROWS).glob("*.json")):
-        if not workers._row_alive(path, prune=prune):
-            continue
+        data = _settled(path) if workers._row_alive(path, prune=prune) else None
+        if data is not None:
+            yield path, data
+
+
+def _settled(path: Path) -> dict | None:
+    """What a live row says. One read in the middle of a write, or before its first, is read again: left out, its
+    claim would count as free. ``None`` for a row that is gone, or that says nothing after ``ROW_TRIES`` reads."""
+    for attempt in range(ROW_TRIES):
+        if attempt:
+            time.sleep(ROW_SECONDS)
         try:
             data = workers._row_data(path)
-        except (OSError, ValueError):  # gone, or read in the middle of a write
+        except OSError:
+            return None
+        except ValueError:
             continue
         if isinstance(data, dict):
-            yield path, data
+            return data
+    return None
 
 
 def _registry(directory: Path, prune: bool) -> tuple[list[Work], list[Work], list[TestRun]]:
@@ -272,8 +299,8 @@ def _registry(directory: Path, prune: bool) -> tuple[list[Work], list[Work], lis
                 (waiting if data.get("granted_at") is None else running).append(work)
             elif data["tokens"]:
                 tests.append(TestRun(int(data["pid"]), str(data["label"]), int(data["reserved"]),
-                                     float(data["granted_at"] or 0)))
-        except (KeyError, TypeError, ValueError):  # no row of this registry, or one that has not said yet what it is
+                                     float(data["granted_at"] or 0), workers=len(data["tokens"])))
+        except (KeyError, TypeError, ValueError):  # no row of this registry
             continue
     return running, waiting, tests
 
@@ -286,12 +313,30 @@ def _lineage(pid: int) -> list[int]:
         return [pid]
 
 
-def _first(directory: Path, now: float) -> str | None:
+def named_first(directory: Path, now: float) -> tuple[str, float] | None:
+    """What ``atc host --first`` names and when that ends; ``None`` when nothing is named or its time is over."""
     try:
         data = json.loads((directory / FIRST_FILE).read_text(encoding="utf-8"))
-        return str(data["name"]) if float(data["until"]) > now else None
+        name, until = str(data["name"]), float(data["until"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+    return (name, until) if until > now else None
+
+
+def put_first(directory: Path, name: str, now: float) -> None:
+    """Name what goes first until the local day ends."""
+    day = time.localtime(now)
+    until = time.mktime((day.tm_year, day.tm_mon, day.tm_mday + 1, 0, 0, 0, 0, 0, -1))
+    temporary = directory / f"{FIRST_FILE}.{os.getpid()}.tmp"
+    try:
+        temporary.write_text(json.dumps({"name": name, "until": until}), encoding="utf-8")
+        os.replace(temporary, directory / FIRST_FILE)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def clear_first(directory: Path) -> None:
+    (directory / FIRST_FILE).unlink(missing_ok=True)
 
 
 def read(pool: workers.Pool, *, turnstile: bool, prune: bool = True) -> Host:
@@ -301,8 +346,25 @@ def read(pool: workers.Pool, *, turnstile: bool, prune: bool = True) -> Host:
     if verifications:
         tests = [replace(run, inside=next((verifications[pid] for pid in _lineage(run.pid) if pid in verifications),
                                           None)) for run in tests]
+    first = named_first(pool.directory, time.time())
     return Host(workers.available_memory(), pool.free(), turnstile, tuple(running), tuple(waiting), tuple(tests),
-                _first(pool.directory, time.time()))
+                None if first is None else first[0])
+
+
+def look(environ: Mapping[str, str], settings: Settings) -> Host:
+    """One reading for a person: it removes no row and makes no directory."""
+    from . import stages
+    directory = stages.pool_directory(environ)
+    if not (directory / workers.POOL_FILE).exists():
+        return Host(workers.available_memory(), settings.pool, True)
+    pool = workers.Pool(directory, settings.pool)
+    with deciding(pool) as decides:
+        turnstile = decides and pool.try_take(0)
+        try:
+            return read(pool, turnstile=turnstile or not decides, prune=False)
+        finally:
+            if turnstile:
+                pool.give([0])
 
 
 @contextmanager
@@ -332,9 +394,16 @@ def enclosing(directory: Path) -> Work | TestRun | None:
 
 def refuse_nested(label: str, around: Work | TestRun | None) -> None:
     """Stop a test run that would queue for the host while the ``atc run`` around it holds a part of it."""
-    if isinstance(around, Work) and around.need.kind == RUN:
-        raise locations.Refusal(NESTED, f"{label} is inside atc run of {around.need.name()}, pid {around.pid}; "
-                                        "run it on its own", NESTED_EXIT)
+    if inside_run(around):
+        raise locations.Refusal(NESTED, f"{_nested_text(label, around)}; run it on its own", NESTED_EXIT)
+
+
+def inside_run(around: Work | TestRun | None) -> bool:
+    return isinstance(around, Work) and around.need.kind == RUN
+
+
+def _nested_text(label: str, around: Work) -> str:
+    return f"{label} is inside atc run of {around.need.name()}, pid {around.pid}"
 
 
 # The rules
@@ -353,9 +422,27 @@ def blocked(host: Host) -> Work | None:
     return min((work for work in host.waiting if work.blocks), key=lambda work: work.since, default=None)
 
 
+def _long_wait(work: Work, settings: Settings, now: float) -> bool:
+    return now - work.since >= settings.keep_seconds
+
+
+def _named(work: Work, host: Host) -> bool:
+    return host.first in (work.need.project, work.need.task)
+
+
+def is_kept(work: Work, host: Host, settings: Settings, now: float) -> bool:
+    """Whether the place of a waiter is kept: it waited long enough, or ``--first`` names it."""
+    return _long_wait(work, settings, now) or _named(work, host)
+
+
+def in_order(host: Host, settings: Settings, now: float) -> list[Work]:
+    """The waiters, the one that goes first at the front."""
+    return sorted(host.waiting, key=lambda work: _rank(work, host, settings, now))
+
+
 def _rank(work: Work, host: Host, settings: Settings, now: float) -> tuple:
-    need, kept = work.need, now - work.since >= settings.keep_seconds
-    return (host.first not in (need.project, need.task),
+    need, kept = work.need, _long_wait(work, settings, now)
+    return (not _named(work, host),
             need.finish_by is None, 0 if need.finish_by is None else need.finish_by - need.minutes * 60,
             not kept, work.since if kept else 0, need.minutes, work.since, work.id)
 
@@ -372,6 +459,8 @@ class _Room:
         self.registered = False
         self.graphics: list[int] = []
         self.tests = sum(run.reserved for run in host.tests if run.inside is None)
+        self.kept = -(-2 * settings.pool // 3)  # the workers kept for a pooled verification
+        self.small_limit = max(SMALL, settings.cpus - settings.pool)
         self.quiet = quiet_until(settings.quiet, now) is not None
         self.until = next_quiet(settings.quiet, now)
         self.longest = longest_gap(settings.quiet) if settings.quiet else DAY
@@ -404,23 +493,26 @@ class _Room:
         """Whether a quiet window holds ``need`` back."""
         if need.small and not need.gpu_memory:
             return False
-        if self.quiet:
-            return True
-        return (self.until is not None and need.minutes <= self.longest - GAP_SLACK
-                and self.now + need.minutes * 60 > self.until)
+        return self.quiet or need.minutes <= self.longest - GAP_SLACK and self.reaches_window(need)
+
+    def reaches_window(self, need: Need) -> bool:
+        return self.until is not None and self.now + need.minutes * 60 > self.until
 
     def lacks_processors(self, need: Need) -> tuple[bool, bool]:
         """Whether ``need`` lacks processors, and whether free tokens or the turnstile are all it lacks of them."""
-        pool = self.settings.pool
-        kept = -(-2 * pool // 3)  # the workers kept for a pooled verification
+        pool, kept = self.settings.pool, self.kept
         if need.pooled:
             return self.pooled or self.heavy > pool - kept, False
         if need.small:
-            return self.small + need.processors > max(SMALL, self.settings.cpus - pool), False
-        if self.heavy + need.processors + (kept if self.pooled else 0) > pool:
+            return self.small + need.processors > self.small_limit, False
+        if self.spoken_for() + need.processors > pool:
             return True, False
         waits = self.settings.tokens and (not self.turnstile or self.tokens < need.processors)
         return waits, waits
+
+    def spoken_for(self) -> int:
+        """The pool's workers registered work holds, and those kept for a pooled verification that runs."""
+        return self.heavy + (self.kept if self.pooled else 0)
 
     def lacks_graphics(self, need: Need) -> bool:
         if not need.gpu_memory:
@@ -442,7 +534,7 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
     passed over; once its place is kept, nothing after it starts that needs what it lacks."""
     room, verdicts, blocked_uses = _Room(host, settings, now), {}, set()
     alone = not host.running and not host.tests
-    for work in sorted(host.waiting, key=lambda work: _rank(work, host, settings, now)):
+    for work in in_order(host, settings, now):
         need, lacks = work.need, set()
         if room.held_back(need):
             lacks.add(QUIET)
@@ -461,10 +553,9 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
         if _uses(need) & blocked_uses:
             lacks.add(ORDER)
         blocks, pauses = set(), set()
-        kept = now - work.since >= settings.keep_seconds or host.first in (need.project, need.task)
         if not lacks:
             room.take(need)
-        elif kept and QUIET not in lacks:
+        elif is_kept(work, host, settings, now) and QUIET not in lacks:
             blocks = lacks & {MEMORY, PROCESSORS, GRAPHICS}
             blocked_uses |= {use for use in _uses(need) if use[0] in blocks}
             if only_tokens:
@@ -474,3 +565,317 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
         verdicts[work.id] = Verdict(not lacks, frozenset(lacks), frozenset(blocks), frozenset(pauses),
                                     waived and not lacks and tight)
     return verdicts
+
+
+# What a wait says
+
+def gib(size: int) -> str:
+    return f"{size / workers.GIB:.1f}"
+
+
+def describe(work: Work) -> str:
+    return f"{work.need.name()} {work.need.kind}"
+
+
+def running_text(host: Host, now: float) -> str:
+    """The registered work and the test runs that run, each with what a waiter wants to know of it."""
+    parts = []
+    for work in host.running:
+        left = work.since + work.need.minutes * 60 - now
+        parts.append(f"{describe(work)}, " + (f"about {-int(-left // 60)}m left" if left > 0
+                                              else f"past its {work.need.minutes}m"))
+    parts += [f"{run.label}, {run.workers} workers" for run in host.tests]
+    return ", ".join(parts) or "nothing registered"
+
+
+def reasons(work: Work, host: Host, settings: Settings, verdicts: Mapping[str, Verdict],
+            now: float) -> list[tuple[str, str]]:
+    """Why ``work`` waits, each with the part of it that stays the same while its numbers change."""
+    room, need, lacks = _Room(host, settings, now), work.need, verdicts[work.id].lacks
+    holder = None
+    for other in in_order(host, settings, now):
+        if other.id == work.id:
+            break
+        if verdicts[other.id].start:
+            room.take(other.need)
+        elif holder is None and _uses(need) & {use for use in _uses(other.need)
+                                               if use[0] in verdicts[other.id].blocks}:
+            holder = other
+    found = []
+    if MEMORY in lacks and room.available is not None:
+        found.append((MEMORY, f"memory, needs {gib(need.memory)} GiB and {gib(settings.reserve)} kept back, "
+                              f"{gib(max(0, room.available))} free"))
+    if PROCESSORS in lacks:
+        found.append(_processors_reason(need, room))
+    if GRAPHICS in lacks:
+        found.append((GRAPHICS, "graphics card, in use"))
+    if QUIET in lacks:
+        until = quiet_until(settings.quiet, now)
+        text = f"quiet window to {clock_time(until)}" if until is not None \
+            else f"would run into the quiet window at {clock_time(room.until)}"
+        found.append((text, text))
+    if ORDER in lacks and holder is not None:
+        text = f"order, the place of {holder.need.name()} is kept"
+        found.append((text, text))
+    return found
+
+
+def _processors_reason(need: Need, room: _Room) -> tuple[str, str]:
+    pool, only_tokens = room.settings.pool, room.lacks_processors(need)[1]
+    if need.pooled and room.pooled:
+        key = text = "processors, another verification runs"
+    elif need.small:
+        key, text = "small", f"processors, small work uses {room.small} of {room.small_limit}"
+    elif only_tokens and room.tokens < need.processors:
+        key, text = "tokens", f"processors, needs {need.processors}, {max(0, room.tokens)} free"
+    elif only_tokens:
+        key = text = "processors, a test run waits for workers before it"
+    else:
+        key, text = "heavy", (f"processors, needs {room.kept if need.pooled else need.processors}, registered work "
+                              f"holds {room.spoken_for()} of {pool}")
+    return key, text
+
+
+# The claim
+
+class Tree(NamedTuple):
+    """The process tree of running work: its Job on Windows, elsewhere the process group ``pid`` leads."""
+    job: int | None
+    pid: int
+
+
+def used_memory(tree: Tree) -> int | None:
+    """The sum of the working sets of the tree's processes; ``None`` where it cannot be measured."""
+    try:
+        if os.name == "nt":
+            return None if tree.job is None else cores.working_sets(tree.job)
+        return _group_memory(tree.pid, Path("/proc"), os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def _group_memory(group: int, proc: Path, page: int) -> int | None:
+    """The resident memory of the process group ``group``, as Linux lists it."""
+    total = None
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / "stat").read_text(encoding="utf-8", errors="replace").rpartition(")")[2].split()
+        except OSError:  # it ended
+            continue
+        if int(fields[2]) == group:
+            total = (total or 0) + int(fields[21]) * page
+    return total
+
+
+@dataclass
+class Claim:
+    """Work that may run now, registered or not; what it used is known once it ends."""
+    need: Need
+    waited: float = 0.0
+    peak: int | None = None
+    seconds: float | None = None
+    code: int | None = None
+    _row: workers._OwnRow | None = None
+    _clock: Callable[[], float] = time.monotonic
+    _began: float = 0.0
+    _done: threading.Event = field(default_factory=threading.Event)
+    _thread: threading.Thread | None = None
+
+    def watch(self, tree: Tree) -> None:
+        """Sample the memory ``tree`` uses every ``SAMPLE_SECONDS``, until ``unwatch``."""
+        self._done.clear()
+        self._thread = threading.Thread(target=self._sample, args=(tree,), name="atc-host-claim", daemon=True)
+        self._thread.start()
+
+    def unwatch(self) -> None:
+        """Return once the last sample is taken and the thread has ended; the caller closes the tree after it."""
+        self._done.set()
+        thread, self._thread = self._thread, None
+        if thread is not None:
+            thread.join()
+
+    def _sample(self, tree: Tree) -> None:
+        last = False
+        while True:
+            used = used_memory(tree)
+            if used is not None:
+                self.peak = max(self.peak or 0, used)
+            if self._row is not None and not (last and used is None):
+                self._row.update(used=used)
+            if last:
+                return
+            last = self._done.wait(SAMPLE_SECONDS)
+
+    def finish(self, code: int | None) -> None:
+        """The work ended with ``code``."""
+        self.code, self.seconds = code, self._clock() - self._began
+
+    def summary(self) -> str:
+        """How the work ended, after ``finish``: its code, its length and its memory against what was claimed."""
+        peak = "memory not measured" if self.peak is None \
+            else f"memory peak {gib(self.peak)} of {gib(self.need.memory)} GiB"
+        return (f"exit {self.code} after {workers._minutes(self.seconds or 0.0)} (expected {self.need.minutes}), "
+                f"{peak}")
+
+
+def check_deadline(need: Need, now: float) -> None:
+    """Stop work that can no longer end by ``finish_by``."""
+    if need.finish_by is not None and now + need.minutes * 60 > need.finish_by:
+        raise locations.Refusal(TOO_LATE, f"it needs {need.minutes} minutes and must end by "
+                                          f"{clock_time(need.finish_by)}; now it is {clock_time(now)}", STOP_EXIT)
+
+
+@contextmanager
+def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None], label: str = "",
+          config: Path | None = None, clock: Callable[[], float] = time.monotonic,
+          sleep: Callable[[float], None] = time.sleep) -> Iterator[Claim]:
+    """Hold ``need``'s part of the host for the block, from when the start rules let it begin.
+
+    Inside a verification or a test run, and with ``CI`` set, nothing is registered and nothing waits: the outer work
+    was judged as a whole. Inside ``atc run`` it is refused with ``HOST_NESTED``, ``label`` naming the call. ``say``
+    gets the ``WAIT`` and ``START`` lines. Registered work adds its line to ``RECORD_FILE`` when it or its wait ends.
+    """
+    from . import stages
+    began = clock()
+    around = None
+    if not environ.get("CI") and not environ.get(workers.HELD):
+        around = enclosing(stages.pool_directory(environ))
+        if inside_run(around):
+            raise locations.Refusal(NESTED, _nested_text(label or f"atc run {need.task}", around), STOP_EXIT)
+    check_deadline(need, time.time())
+    if environ.get("CI") or environ.get(workers.HELD) or around is not None:
+        if need.kind == RUN:
+            say("START host: waited 0s")
+        yield Claim(need, _clock=clock, _began=began)
+        return
+    chosen = settings(environ, config)
+    pool = workers.Pool(stages.pool_directory(environ), chosen.pool)
+    try:
+        row = workers._OwnRow(pool.directory / workers.ROWS, f"{need.name()} {need.kind}")
+    except OSError as error:
+        raise workers.unavailable(pool.directory, error) from error
+    wait, stopped = _Wait(need, row, pool, chosen, say, began, clock), None
+    held = None
+    try:
+        row.update(**entry(need), waiting_since=time.time())
+        while not wait.started():
+            sleep(workers.POLL_SECONDS)
+        held = Claim(need, wait.waited, _row=row, _clock=clock, _began=clock())
+        yield held
+    except BaseException as error:
+        stopped = INTERRUPTED if isinstance(error, KeyboardInterrupt) else getattr(error, "token", type(error).__name__)
+        raise
+    finally:
+        if held is not None:
+            held.unwatch()
+        pool.give(wait.taken)
+        row.remove()
+        elapsed.append(pool.directory / RECORD_FILE, wait.record(held, stopped))
+
+
+class _Wait:
+    """The wait of one piece of registered work, from its row's first write to its start."""
+
+    def __init__(self, need: Need, row: workers._OwnRow, pool: workers.Pool, settings: Settings,
+                 say: Callable[[str], None], began: float, clock: Callable[[], float]):
+        self.need, self.row, self.pool, self.settings, self.say = need, row, pool, settings, say
+        self.clock, self.began, self.passed, self.waited = clock, began, began, 0.0
+        self.limit = settings.verification_wait if need.kind == VERIFICATION else settings.run_wait
+        self.taken: list[int] = []
+        self.waited_for: dict[str, float] = {}
+        self.lacks: frozenset[str] = frozenset()
+        self.behind: list[str] | None = None
+        self.reason, self.running = "the host's registry is busy", "not read"
+        self.said: tuple[str, ...] | None = None
+        self.reported = 0.0
+
+    def started(self) -> bool:
+        """One pass: whether the work starts now. It raises past the wait's limit and past the work's deadline."""
+        now, tick = time.time(), self.clock()
+        for lack in self.lacks:
+            self.waited_for[lack] = self.waited_for.get(lack, 0.0) + tick - self.passed
+        self.passed, self.waited = tick, tick - self.began
+        check_deadline(self.need, now)
+        line = None
+        with deciding(self.pool) as decides:
+            if decides:
+                turnstile = self.pool.try_take(0)
+                try:
+                    line = self._judge(read(self.pool, turnstile=turnstile), now)
+                finally:
+                    if turnstile:
+                        self.pool.give([0])
+        if line is not None:
+            self.say(line)
+            return True
+        if self.waited >= self.limit:
+            token = TURN_TIMEOUT if self.need.kind == VERIFICATION else WAIT_TIMEOUT
+            raise locations.Refusal(token, f"waited {workers._minutes(self.waited)} for its start: {self.reason}; "
+                                           f"running: {self.running}", STOP_EXIT)
+        return False
+
+    def _judge(self, reading: Host, now: float) -> str | None:
+        """The ``START`` line when the work starts, with its tokens taken and its row saying so."""
+        verdicts = startable(reading, self.settings, now)
+        work = next(work for work in reading.waiting if work.id == self.row.id)
+        verdict = verdicts[work.id]
+        if verdict.start and self._take_tokens():
+            self.row.update(granted_at=now, waiting_since=None, blocks=[], tokens=self.taken)
+            return self._start_line(reading, verdict, now)
+        if self.row.data["blocks"] != sorted(verdict.pauses):
+            self.row.update(blocks=sorted(verdict.pauses))
+        self.lacks = verdict.lacks
+        if self.behind is None:
+            self.behind = [*map(describe, reading.running), *(run.label for run in reading.tests)]
+        found = reasons(work, reading, self.settings, verdicts, now)
+        if not found:  # it may start, and a probe of the pool held one of its tokens
+            return None
+        self.reason, self.running = " and ".join(text for _, text in found), running_text(reading, now)
+        keys = tuple(key for key, _ in found)
+        if keys != self.said or self.passed - self.reported >= REPORT_SECONDS:
+            order = [other.id for other in in_order(reading, self.settings, now)]
+            self.say(f"WAIT host: {self.reason}; running: {self.running}; "
+                     f"place {order.index(work.id) + 1} of {len(order)}")
+            self.said, self.reported = keys, self.passed
+        return None
+
+    def _take_tokens(self) -> bool:
+        """Take a token for each processor of heavy work outside the pool; none when fewer can be had."""
+        if self.need.pooled or self.need.small or not self.settings.tokens:
+            return True
+        for index in range(1, self.pool.size + 1):
+            if len(self.taken) == self.need.processors:
+                break
+            if self.pool.try_take(index):
+                self.taken.append(index)
+        if len(self.taken) == self.need.processors:
+            return True
+        self.pool.give(self.taken)
+        self.taken.clear()
+        return False
+
+    def _start_line(self, reading: Host, verdict: Verdict, now: float) -> str:
+        room = _Room(reading, self.settings, now)
+        line = f"START host: waited {workers._minutes(self.waited)}"
+        if self.waited_for:
+            line += f" ({', '.join(self.waited_for)})"
+        if verdict.tight:
+            line += f"; memory tight: claims {gib(self.need.memory)} GiB, {gib(max(0, room.available))} free"
+        if (not self.need.small or self.need.gpu_memory) and room.reaches_window(self.need):
+            line += f"; runs into the quiet window at {clock_time(room.until)}"
+        return line
+
+    def record(self, held: Claim | None, stopped: str | None) -> dict:
+        """The line of ``RECORD_FILE``; work that never started has no length, peak or exit code."""
+        need = self.need
+        if held is not None and held.seconds is None:
+            held.finish(None)
+        return {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "project": need.project,
+                "task": need.task, "kind": need.kind, "memory": need.memory, "processors": need.processors,
+                "gpu_memory": need.gpu_memory, "minutes": need.minutes, "waited_seconds": round(self.waited),
+                "waited_for": {name: round(seconds) for name, seconds in self.waited_for.items()},
+                "behind": self.behind or [], "seconds": None if held is None else round(held.seconds, 1),
+                "peak": None if held is None else held.peak, "exit": None if held is None else held.code,
+                "stopped": stopped}

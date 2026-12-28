@@ -47,8 +47,8 @@ def test_every_command_has_a_row() -> None:
                 for word in words - {"RECOVERED"}}
     promised = set().union(*(named(cells[0]) for cells in json_fields.rows(0)))
     left_out = set().union(*(named(cells[0]) for cells in json_fields.rows(1)))
-    assert promised == commands - {"test --timings"}
-    assert "test --timings" in left_out and left_out <= commands
+    assert promised == commands - {"test --timings", "host"}
+    assert {"test --timings", "host"} <= left_out and left_out <= commands
 
 
 def test_every_row_is_held() -> None:

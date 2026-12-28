@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc run X-1 --memory 1 --minutes 1 -- atc integrate X-1"
+  },
+  "cwd": "C:\\ws\\repo"
+}

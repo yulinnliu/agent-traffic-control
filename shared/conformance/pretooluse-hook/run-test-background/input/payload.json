@@ -1,0 +1,8 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc run X-1 --memory 1 --minutes 1 -- atc test X-1",
+    "run_in_background": true
+  },
+  "cwd": "C:\\ws\\repo"
+}

@@ -538,7 +538,7 @@ def cmd_segment_writes(words: list[str]) -> list[str]:
         return []
     targets = redirects(words)
     words = g.operands(words)
-    while (behind := g.private_command(words)) is not None:
+    while (behind := g.carried_command(words)) is not None:
         words = behind
     if not words:
         return targets
@@ -609,18 +609,18 @@ def unwrap_bash(words: list[str]) -> list[str]:
 
 
 def innermost(words: list[str]) -> list[str]:
-    """The command behind every wrapper and every `atc test --private --`."""
+    """The command behind every wrapper and every `atc test --private --` and `atc run ... --`."""
     words = unwrap_bash(words)
-    while (behind := g.private_command(words)) is not None:
+    while (behind := g.carried_command(words)) is not None:
         words = unwrap_bash(behind)
     return words
 
 
-def private_writes(words: list[str], parent: Shell, scope: tuple[int, ...], plainly: bool) -> list[str] | None:
-    """Anchored write targets of the command behind `atc test --private --`; None for any other call. The private
-    desktop starts a program, so its words are read as Bash's in both shells, and its `cd` moves no later command.
+def carried_writes(words: list[str], parent: Shell, scope: tuple[int, ...], plainly: bool) -> list[str] | None:
+    """Anchored write targets of the command behind `atc test --private --` or `atc run ... --`; None for any other
+    call. Both start a program, so its words are read as Bash's in both shells, and its `cd` moves no later command.
     ``plainly``: as for `nested_writes`."""
-    if g.private_command(unwrap_bash(words)) is None:
+    if g.carried_command(unwrap_bash(words)) is None:
         return None
     words = innermost(words)
     script = g.shell_script([code(w) for w in words])
@@ -1241,9 +1241,9 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
             return
         plainly = plainly_started(innermost(g.operands(item.words))) and not any(
             BASH_OWN.match(word) or word == "-u" for word in before)
-        private = private_writes(resolved, shell, scope, plainly)
-        if private is not None:
-            targets += private
+        carried = carried_writes(resolved, shell, scope, plainly)
+        if carried is not None:
+            targets += carried
             return
         script = g.shell_script(plain)
         if script is not None:
@@ -1779,11 +1779,12 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None,
         add(dotnet_writes(words, held), directories=list(dict.fromkeys([*shell.cwds(top), *shell.started])))
 
     def started(words: list[str], background: bool) -> list[str] | None:
-        """The targets of the command behind `atc test --private --` or of a shell string; None for any other call."""
-        private = private_writes([item for w in words for item in unquote(expanded(w)).split(g.COMMA) if item],
+        """The targets of the command behind an `atc` that carries one or of a shell string; None for any other
+        call."""
+        carried = carried_writes([item for w in words for item in unquote(expanded(w)).split(g.COMMA) if item],
                                  shell, top, plainly(words))
-        if private is not None:
-            return private
+        if carried is not None:
+            return carried
         script = g.shell_script([g.plain(expanded(w)) for w in words])
         return None if script is None else nested_writes(script, shell, top, plainly(words), background or jobs)
 
@@ -1890,10 +1891,10 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None,
             argument_list = next((items for kind, p, items in arguments if p.startswith("-arg")), [])
             launched = [g.plain(expanded(w)) for w in file + argument_list]
             script = g.shell_script(launched) if file else None
-            private = private_writes([part for w in file + argument_list for part in unquote(expanded(w)).split()],
+            carried = carried_writes([part for w in file + argument_list for part in unquote(expanded(w)).split()],
                                      shell, top, False) if file else None
-            if private is not None:
-                targets += private
+            if carried is not None:
+                targets += carried
             elif script is not None:
                 own = [p for kind, p, _ in arguments if p and kind != "positional"]
                 targets += nested_writes(script, shell, top, plainly(file + argument_list) and all(

@@ -112,6 +112,20 @@ def _linux_available() -> int | None:
     return available
 
 
+def total_memory() -> int | None:
+    """Bytes of physical memory of the machine: Windows and Linux; ``None`` elsewhere."""
+    if os.name == "nt":
+        found = performance()
+        return None if found is None else found.total
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
+            if line.startswith("MemTotal:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
 def memory_cap(available: int | None, per_worker: int) -> int | None:
     """The workers ``available`` bytes hold after ``RESERVE``, at least 1; ``None`` when memory is unknown."""
     if available is None:

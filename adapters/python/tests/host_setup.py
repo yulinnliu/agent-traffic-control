@@ -8,10 +8,13 @@ from pathlib import Path
 import subprocess
 import sys
 import time
+import uuid
 
 from atc_testkit import children, host, stages, workers as host_workers
 
 GIB = 1024 ** 3
+# Host settings under which work that never starts fails its test within a minute.
+WAITS = "host_run_max_wait_minutes = 1\nhost_verification_max_wait_minutes = 1\n"
 
 
 def window_now() -> str:
@@ -81,3 +84,44 @@ def inside(directory: Path, claimed: host.Need, *command: str, **values) -> tupl
     with registered(directory, claimed, *command, **values) as process:
         code, out, err = json.loads(process.stdout.readline())
         return code, out, err
+
+
+CLAIM = """
+import json, os, sys, time
+from pathlib import Path
+from atc_testkit import host, locations, workers
+directory, config, go, claimed = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), json.loads(sys.argv[4])
+said = lambda line: print(line, flush=True)
+workers.POLL_SECONDS = 0.05
+try:
+    with host.claim(host.Need(**claimed), {workers.POOL_DIRECTORY: directory}, say=said, config=config) as held:
+        print("HELD", time.time(), os.getpid(), flush=True)
+        while not go.exists():
+            time.sleep(0.02)
+        print("ENDED", time.time(), flush=True)
+        held.finish(0)
+except locations.Refusal as refusal:
+    print("REFUSED", refusal.token, refusal.code, refusal.detail, flush=True)
+"""
+
+
+class Claimant:
+    """A live process that claims ``claimed`` in ``directory`` and holds it until ``end``."""
+
+    def __init__(self, directory: Path, config: Path, claimed: host.Need) -> None:
+        self.go = directory.parent / f"go-{uuid.uuid4().hex}"
+        text = json.dumps({name: getattr(claimed, name) for name in claimed.__dataclass_fields__})
+        self.process = children.start([sys.executable, "-c", CLAIM, str(directory), str(config), str(self.go), text],
+                                      stdout=subprocess.PIPE, text=True)
+
+    def until(self, word: str) -> str:
+        """The next line that starts with ``word``."""
+        for line in self.process.stdout:
+            if line.startswith(word):
+                return line.strip()
+        raise AssertionError(f"the claimant ended without a line {word}")
+
+    def end(self) -> float:
+        """End the claim; the time it says it ended."""
+        self.go.write_text("x", encoding="utf-8")
+        return float(self.until("ENDED").split()[1])

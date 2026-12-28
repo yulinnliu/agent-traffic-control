@@ -26,7 +26,7 @@ WORDS = {
     "GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT", "GIT_COMMON_DIR", "GIT_CONFIG_NOSYSTEM", "GIT_DIR", "GIT_INDEX_FILE",
     "GIT_NO_LAZY_FETCH", "GIT_OBJECT_DIRECTORY", "GIT_OPTIONAL_LOCKS", "GIT_TERMINAL_PROMPT", "GIT_WORK_TREE", "HEAD",
     # metavars
-    "COMMAND", "DATE", "DIR", "FILE", "ID", "NAME", "SHA", "TAG", "TEXT", "TITLE", "URL",
+    "COMMAND", "DATE", "DIR", "FILE", "GIB", "ID", "NAME", "SHA", "TAG", "TEXT", "TITLE", "URL",
     # words of a sentence, of a shell and of a format
     "AN", "ATC", "GENERATED", "JSON", "NO", "NOT", "RC", "YET",
     # verdict words of a review file, and evidence nobody prints

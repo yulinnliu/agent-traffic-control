@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "uv run atc run X-1 --memory 1 --minutes 1 -- atc test --private -- bash -c \"git push origin main\""
+  },
+  "cwd": "C:\\ws\\repo"
+}

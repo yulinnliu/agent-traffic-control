@@ -79,6 +79,32 @@ def members(kernel, job_handle: int) -> list[int]:
     return [int(pid) for pid in listing[1:1 + (listing[0] >> 32)]]  # the slice stops at the buffer's end
 
 
+def working_sets(job_handle: int) -> int | None:
+    """The sum of the working sets of the Job's processes; ``None`` when the Job lists none."""
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    *((name, ctypes.c_size_t) for name in (
+                        "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                        "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage"))]
+
+    kernel = _kernel()
+    kernel.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD]
+    total = None
+    for pid in members(kernel, job_handle):
+        handle = kernel.OpenProcess(QUERY_LIMITED, False, pid)
+        if not handle:
+            continue
+        try:
+            counters = Counters()
+            if kernel.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), ctypes.sizeof(counters)):
+                total = (total or 0) + int(counters.WorkingSetSize)
+        finally:
+            kernel.CloseHandle(handle)
+    return total
+
+
 class Sweeper:
     """Opts every process of a Job out of execution-speed throttling, every ``SWEEP_SECONDS``.
 

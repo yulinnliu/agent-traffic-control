@@ -958,9 +958,9 @@ def launched(words: list[str]) -> list[str] | None:
     return None
 
 
-def private_command(words: list[str]) -> list[str] | None:
-    """The command `atc test --private --` runs, also when `launched` steps start that `atc`: the words after the
-    first `--`, with their marks; None for any other command."""
+def carried_command(words: list[str]) -> list[str] | None:
+    """The command `atc test --private --` or `atc run ID ... --` runs, also when `launched` steps start that `atc`:
+    the words after the first `--`, with their marks; None for any other command."""
     while (behind := launched(words)) is not None:
         words = behind
     text = [plain(word) for word in words]
@@ -968,4 +968,5 @@ def private_command(words: list[str]) -> list[str] | None:
         return None
     end = text.index("--")
     head = skip_atc_globals(["atc", *text[1:end]])
-    return words[end + 1:] if head[1:2] == ["test"] and "--private" in head else None
+    carries = head[1:2] == ["run"] or head[1:2] == ["test"] and "--private" in head
+    return words[end + 1:] if carries else None

@@ -36,7 +36,7 @@ METAVAR_WORDS = {word for row in CONTRACT.read_text(encoding="utf-8").split("| M
 
 
 def metavar_ok(metavar: str) -> bool:
-    return all(word in METAVAR_WORDS for word in re.split(r"[=,/]|\.\.\.", metavar) if word)
+    return all(word in METAVAR_WORDS for word in re.split(r"[=,/:]|\.\.\.", metavar) if word)
 
 
 @pytest.mark.parametrize("subcommand", SUBCOMMANDS, ids=" ".join)
@@ -185,6 +185,7 @@ SHAPES = {
     ("remove",): (["demo", "--check"], 0),
     ("sync",): (["demo", "--check"], 1),
     ("doctor",): ([], 1),
+    ("host",): (["--first", "absent"], 2),
     ("guard",): ([], 1),
     ("checkout",): (["demo", "0" * 40], 1),
     ("scratch", "list"): ([], 0),
@@ -647,17 +648,18 @@ def forms(takes: str, *lines: str) -> dict[str, Call]:
     return {line: Call(tuple(line.split()), takes) for line in lines}
 
 
+RUN = "run TASK --memory 1 --minutes 1 -- git --help"  # a help flag behind `--` is the command's own
 CALLS = {
     **forms("workspace", "task list", "task list --all", "task list --project root", "task create t --project root",
             "task cost", "test --timings", "push root --check", "push", "push --check", "push --all", "sync", "sync --check", "doctor", "guard",
-            "scratch list"),
+            "scratch list", "host", "host --clear"),
     **forms("project", "task create t --project demo", "task list --project demo", "task cost --project demo",
             "test --timings --project demo", "push demo", "push demo --check", "sync demo", "sync demo --check",
-            "add demo", "remove demo --check"),
+            "add demo", "remove demo --check", "host --first demo"),
     **forms("task", "task update TASK --decision d", "task list TASK", "task resume TASK", "task report TASK --done d",
             "task close TASK --check", "task close TASK --abandon --check", "task cost TASK", "test TASK",
             "test TASK --candidate", "policy render TASK --check", "integrate TASK", "integrate TASK --check",
-            "scratch list TASK", "scratch clean TASK"),
+            "scratch list TASK", "scratch clean TASK", "host --first TASK", RUN),
     **forms("commit", "integrate TASK --sha SHA --check", "test TASK --sha SHA", "test TASK --candidate --sha SHA",
             "checkout demo SHA", "checkout demo SHA --no-git", "checkout demo SHA --no-git --task TASK",
             "sync --revision REVISION"),
@@ -885,9 +887,13 @@ REPORTS: dict[str, Answer] = {"task report TASK --done d": WORKS}  # with no fol
 # A task's scratches are read from their registry, never from its record.
 SCRATCHES: dict[str, Answer] = {"scratch list TASK": WORKS, "scratch clean TASK": WORKS}
 INIT = {"init --governance-source owner/repo": ("WORKSPACE_EXISTS", 1)}
+# What the host runs and waits for is read from its registry; for a task it needs the repository that
+# declares the prefix, never a record.
+HOST: dict[str, Answer] = {"host": WORKS, "host --clear": WORKS}
+NO_RECORD: dict[str, Answer] = {**SCRATCHES, "host --first TASK": WORKS, RUN: WORKS}
 # A call over every project goes on past one it cannot read, and these read no project's folder.
 OVER_ALL: dict[str, Answer] = {
-    **INIT, "task list": WORKS, "task list --all": WARNS, "task cost": WORKS, "test --timings": WORKS,
+    **INIT, **HOST, "task list": WORKS, "task list --all": WARNS, "task cost": WORKS, "test --timings": WORKS,
     "scratch list": WORKS, **SCRATCHES, "task list --project root": WORKS, "push root --check": WORKS,
     "task create t --project root": ("NO_DECLARATION", 1),
     "remove demo --check": ("WORKTREES_PRESENT", 1)}
@@ -907,7 +913,7 @@ STATES: dict[str, State] = {
                                {"init --governance-source owner/repo": WORKS, "doctor": ("workspace.yaml", 1)}),
     "bad workspace.yaml": State(lambda w: (w.root / "workspace.yaml").write_text("projects: [\n", encoding="utf-8"),
                                 "MAP_INVALID", 2, "workspace",
-                                {**INIT, "test --timings": WORKS, "doctor": ("workspace.yaml", 1)}),
+                                {**INIT, **HOST, "test --timings": WORKS, "doctor": ("workspace.yaml", 1)}),
     "clone off main": State(off_main, "CHECKOUT_NOT_ON_MAIN", 1, "workspace", {"doctor": ("canonical checkout", 1)}),
     "governance_checkout missing": State(lambda w: w.map("governance_checkout: .", "governance_checkout: gone"),
                                          "GOVERNANCE_CHECKOUT_INVALID", 1, "workspace", {"task list --all": WARNS}, ROOT_CALLS),
@@ -950,10 +956,11 @@ STATES: dict[str, State] = {
                                     others={**SCRATCHES, CREATE: ("NO_DECLARATION", 1)}, calls=PREFIX_CALLS),
     # a task
     "of a missing project": State(gone_beside_a_healthy_project, "NOT_INITIALIZED", 1, "task", SCRATCHES),
-    "not the form of an ID": State(lambda w: setattr(w, "task", "demo-1x"), "TASK_INVALID", 2, "task"),
-    "no record": State(lambda w: setattr(w, "task", "DEMO-0009"), "UNKNOWN_TASK", 2, "task", SCRATCHES),
+    "not the form of an ID": State(lambda w: setattr(w, "task", "demo-1x"), "TASK_INVALID", 2, "task",
+                                    {"host --first TASK": ("UNKNOWN_PROJECT", 2)}),
+    "no record": State(lambda w: setattr(w, "task", "DEMO-0009"), "UNKNOWN_TASK", 2, "task", NO_RECORD),
     "no prefix": State(lambda w: setattr(w, "task", "NOPE-0001"), "UNKNOWN_TASK", 2, "task", SCRATCHES),
-    "record no mapping": State(lambda w: w.record("- a list\n"), "RECORD_INVALID", 2, "task", SCRATCHES),
+    "record no mapping": State(lambda w: w.record("- a list\n"), "RECORD_INVALID", 2, "task", NO_RECORD),
     "worktree's folder gone": State(lambda w: shutil.rmtree(w.worktree), "NO_WORKTREE", 1, "task",
                                     REPORTS, WORKTREE_CALLS),
     "no worktree": State(lambda w: run_git(w.demo, "worktree", "remove", "--force", str(w.worktree)), "NO_WORKTREE", 1,

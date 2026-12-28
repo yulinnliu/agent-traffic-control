@@ -1,0 +1,709 @@
+"""Registering work, waiting for its start and holding it (docs/WORKFLOW.md § Sharing the host), with live processes."""
+from __future__ import annotations
+
+from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from atc_testkit import cores, host, locations, stages, workers
+from host_setup import GIB, WAITS, Claimant, inside, need, pooled, registered, window_now
+
+pytestmark = pytest.mark.integration
+SETTLE = 20.0
+
+
+@pytest.fixture
+def pool(tmp_path: Path) -> Path:
+    return tmp_path / "run"
+
+
+@pytest.fixture
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Three tokens and room for two small processors, whatever the machine has."""
+    monkeypatch.setattr(stages, "most_host_workers", lambda: 4)
+    monkeypatch.setattr(workers, "POLL_SECONDS", 0.05)
+    path = tmp_path / "config.toml"
+    path.write_text(f"test_worker_pool = 3\n{WAITS}", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def said() -> list[str]:
+    return []
+
+
+def claimed(pool: Path, config: Path, said: list[str], wanted: host.Need, **options):
+    return host.claim(wanted, {workers.POOL_DIRECTORY: str(pool), **options.pop("environ", {})}, say=said.append,
+                      config=config, **options)
+
+
+def rows(pool: Path) -> list[dict]:
+    return [json.loads(path.read_bytes()[:workers.ROW_BYTES]) for path in (pool / workers.ROWS).glob("*.json")]
+
+
+def records(pool: Path) -> list[dict]:
+    path = pool / host.RECORD_FILE
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+CARD = need(gpu_memory=GIB)
+
+
+def test_a_second_one_waits_and_starts_when_the_first_ends(pool: Path, config: Path) -> None:
+    first = Claimant(pool, config, CARD)
+    first.until("HELD")
+    second = Claimant(pool, config, replace(CARD, project="gamma", task="GAMMA-0007"))
+    wait = second.until("WAIT")
+    assert wait.startswith("WAIT host: graphics card, in use; running: alpha ALPHA-0012 run, about ")
+    assert wait.endswith("m left; place 1 of 1")
+    ended = first.end()
+    assert second.until("START").endswith(" (graphics)")
+    assert float(second.until("HELD").split()[1]) >= ended
+    second.end()
+    second.process.wait(SETTLE)
+    assert rows(pool) == []
+    behind = {record["project"]: record for record in records(pool)}
+    assert behind["alpha"]["behind"] == [] and behind["alpha"]["waited_for"] == {}
+    assert behind["gamma"]["behind"] == ["alpha ALPHA-0012 run"] and set(behind["gamma"]["waited_for"]) == {"graphics"}
+
+
+def test_a_killed_holder_frees_its_row_and_its_tokens(pool: Path, config: Path, said: list[str]) -> None:
+    config.write_text(WAITS, encoding="utf-8")
+    size = host.settings({}, config).pool
+    heavy = need(processors=3)
+    first = Claimant(pool, config, heavy)
+    first.until("HELD")
+    [row] = rows(pool)
+    assert row["tokens"] == [1, 2, 3] and row["granted_at"] and row["waiting_since"] is None and row["reserved"] == 0
+    assert workers.Pool(pool, 3).free() == 0 and size == 3
+    first.process.kill()
+    first.process.wait()
+    with claimed(pool, config, said, heavy):
+        assert [row["pid"] for row in rows(pool)] == [os.getpid()]
+        assert workers.Pool(pool, 3).free() == 0
+    assert workers.Pool(pool, 3).free() == 3 and rows(pool) == []
+
+
+def test_two_that_fit_only_singly_never_both_run(tmp_path: Path, pool: Path, config: Path) -> None:
+    holder = Claimant(pool, config, CARD)
+    holder.until("HELD")
+    waiters = [Claimant(pool, config, replace(CARD, task=f"ALPHA-000{index}")) for index in range(3)]
+    for waiter in waiters:
+        waiter.until("WAIT")
+    spans: list[tuple[float, float]] = []
+
+    def follow(waiter: Claimant) -> None:
+        started = float(waiter.until("HELD").split()[1])
+        time.sleep(0.3)
+        spans.append((started, waiter.end()))
+    threads = [threading.Thread(target=follow, args=(waiter,)) for waiter in waiters]
+    for thread in threads:
+        thread.start()
+    holder.end()
+    for thread in threads:
+        thread.join(SETTLE)
+    spans.sort()
+    assert len(spans) == 3
+    assert all(before[1] <= after[0] for before, after in zip(spans, spans[1:])), spans
+
+
+def test_no_pass_decides_while_another_does(pool: Path, config: Path, said: list[str],
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """The byte is held through the first two passes, and work that would fit starts only after it is given back."""
+    monkeypatch.setattr(host, "DECISION_SECONDS", 0.001)
+    held = workers.Pool(pool, 3)
+    assert held.try_take(host.DECISION)
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == 2:
+            held.give([host.DECISION])
+    with claimed(pool, config, said, need(), sleep=sleep):
+        assert len(slept) == 2
+
+
+def test_a_wait_gives_the_turnstile_back(pool: Path, config: Path, said: list[str]) -> None:
+    shared, seen = workers.Pool(pool, 3), []
+    with registered(pool, need(processors=3), tokens=[]):
+        def sleep(seconds: float) -> None:
+            seen.append(shared.try_take(0))
+            shared.give([0])
+            raise KeyboardInterrupt
+        with pytest.raises(KeyboardInterrupt), claimed(pool, config, said, need(processors=3), sleep=sleep):
+            pass
+    assert seen == [True]
+    assert said[0].startswith("WAIT host: processors, needs 3, registered work holds 3 of 3; running: ")
+
+
+def test_heavy_work_lacks_the_tokens_a_test_run_holds_and_leaves_the_others(pool: Path, config: Path,
+                                                                           said: list[str]) -> None:
+    other = workers.Budget(workers.Pool(pool, 3), label="atc test GAMMA-0007")
+    grant = other.acquire("tests", 1, 1)
+    # this process holds the token, so the claim is made as if it were another one
+    free: list[int] = []
+
+    def sleep(seconds: float) -> None:
+        free.append(workers.Pool(pool, 3).free())
+        other.release(grant)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(host, "enclosing", lambda directory: None)
+        with claimed(pool, config, said, need(processors=3), sleep=sleep):
+            assert workers.Pool(pool, 3).free() == 0
+    assert free == [2]
+    assert said[0] == ("WAIT host: processors, needs 3, 2 free; running: atc test GAMMA-0007, 1 workers; place 1 of 1")
+    assert said[1].endswith(" (processors)")
+
+
+@pytest.mark.parametrize("wanted", [need(processors=2), pooled()], ids=["small", "pooled"])
+def test_small_work_and_a_pooled_verification_take_no_token(pool: Path, config: Path, said: list[str],
+                                                            wanted: host.Need) -> None:
+    with claimed(pool, config, said, wanted):
+        [row] = rows(pool)
+        assert row["tokens"] == [] and workers.Pool(pool, 3).free() == 3
+
+
+def test_fewer_tokens_than_it_needs_are_all_given_back(pool: Path, config: Path, said: list[str]) -> None:
+    """The reading saw three free tokens and another process took one since."""
+    shared, wanted = workers.Pool(pool, 3), need(processors=3)
+    assert shared.try_take(2)
+    row = workers._OwnRow(pool / workers.ROWS, "x")
+    wait = host._Wait(wanted, row, shared, host.settings({}, config), said.append, 0.0, time.monotonic)
+    assert not wait._take_tokens() and wait.taken == [] and shared.free() == 2
+    shared.give([2])
+    assert wait._take_tokens() and wait.taken == [1, 2, 3]
+    shared.give(wait.taken)
+    row.remove()
+
+
+def test_with_the_pool_off_work_queues_and_takes_no_token(pool: Path, config: Path) -> None:
+    config.write_text(f"test_worker_pool = 0\n{WAITS}", encoding="utf-8")
+    heavy = need(processors=max(3, workers.default_pool_size(os.cpu_count() or 1)))
+    first = Claimant(pool, config, heavy)
+    first.until("HELD")
+    [row] = rows(pool)
+    assert row["tokens"] == [] and workers.Pool(pool, 3).free() == 3
+    second = Claimant(pool, config, heavy)
+    assert second.until("WAIT").startswith("WAIT host: processors, needs ")
+    first.end()
+    second.until("HELD")
+    second.end()
+
+
+# What the work uses
+
+ALLOCATE = "import sys, time; held = bytearray(200 * 1024 * 1024); print('READY', flush=True); time.sleep(60)"
+
+
+@pytest.mark.skipif(os.name != "nt" and not sys.platform.startswith("linux"), reason="measured on Windows and Linux")
+def test_the_memory_of_the_whole_tree_is_sampled(pool: Path, config: Path, said: list[str],
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.05)
+    parent = "import subprocess, sys; subprocess.run([sys.executable, '-c', sys.argv[1]])"
+    with claimed(pool, config, said, need(memory=GIB)) as held:
+        options = {} if os.name == "nt" else {"start_new_session": True}
+        process = subprocess.Popen([sys.executable, "-c", parent, ALLOCATE], stdout=subprocess.PIPE, text=True,
+                                   **options)
+        job = workers.StageJob(process)
+        try:
+            assert process.stdout.readline().strip() == "READY"
+            assert rows(pool)[0]["used"] is None
+            held.watch(host.Tree(job.handle, process.pid))
+            deadline = time.monotonic() + SETTLE
+            while (rows(pool)[0]["used"] or 0) < 200 * 1024 ** 2 and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert 200 * 1024 ** 2 <= rows(pool)[0]["used"] < GIB
+            held.unwatch()
+        finally:
+            if os.name != "nt":
+                os.killpg(process.pid, 9)
+            job.terminate()
+            process.kill()
+            process.wait()
+            job.close()
+            process.stdout.close()
+        held.finish(0)
+    assert 200 * 1024 ** 2 <= held.peak < GIB
+    [record] = records(pool)
+    assert record["peak"] == held.peak and record["exit"] == 0 and record["stopped"] is None
+
+
+def test_the_peak_is_the_largest_sample_and_the_row_has_the_latest(pool: Path, config: Path, said: list[str],
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    samples, seen = iter([2 * GIB, 3 * GIB, GIB, None]), []
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.0)
+    measured = threading.Event()
+
+    def used(tree: host.Tree) -> int | None:
+        seen.append(rows(pool)[0]["used"])
+        value = next(samples, None)
+        if len(seen) == 5:
+            measured.set()
+        return value
+    monkeypatch.setattr(host, "used_memory", used)
+    with claimed(pool, config, said, need(memory=4 * GIB)) as held:
+        held.watch(host.Tree(None, 0))
+        assert measured.wait(SETTLE)
+        held.unwatch()
+        held.finish(0)
+        assert seen[:5] == [None, 2 * GIB, 3 * GIB, GIB, None]
+        assert held.summary() == "exit 0 after 0s (expected 10), memory peak 3.0 of 4.0 GiB"
+
+
+def test_the_last_sample_of_an_ended_command_keeps_what_was_measured(pool: Path, config: Path, said: list[str],
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Null would count the claim as not taken at all until it is released."""
+    ended, measured = threading.Event(), threading.Event()
+
+    def used(tree: host.Tree) -> int | None:
+        if ended.is_set():
+            return None
+        measured.set()
+        return 2 * GIB
+    monkeypatch.setattr(host, "used_memory", used)
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", SETTLE)
+    with claimed(pool, config, said, need(memory=4 * GIB)) as held:
+        held.watch(host.Tree(None, 0))
+        assert measured.wait(SETTLE)
+        ended.set()
+        held.unwatch()
+        assert rows(pool)[0]["used"] == 2 * GIB and held.peak == 2 * GIB
+
+
+def test_work_that_is_not_registered_is_measured_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    samples, measured = iter([GIB, 3 * GIB]), threading.Event()
+
+    def used(tree: host.Tree) -> int | None:
+        value = next(samples, None)
+        if value is None:
+            measured.set()
+        return value
+    monkeypatch.setattr(host, "used_memory", used)
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.0)
+    held = host.Claim(need())
+    held.watch(host.Tree(None, 0))
+    assert measured.wait(SETTLE)
+    held.unwatch()
+    assert held.peak == 3 * GIB
+
+
+def test_an_error_in_the_work_ends_the_sampling_and_is_recorded(pool: Path, config: Path, said: list[str],
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "used_memory", lambda tree: GIB)
+    threads = []
+    with pytest.raises(RuntimeError), claimed(pool, config, said, need()) as held:
+        held.watch(host.Tree(None, 0))
+        threads.append(held._thread)
+        raise RuntimeError("the caller failed")
+    assert not threads[0].is_alive() and rows(pool) == []
+    [record] = records(pool)
+    assert (record["stopped"], record["exit"]) == ("RuntimeError", None) and record["seconds"] >= 0
+
+
+def test_the_record_counts_the_wait_and_the_work_apart(pool: Path, config: Path, said: list[str]) -> None:
+    """It waits 30 s, in which other work starts beside what it waits for, and runs 7 s."""
+    seconds, later = [0.0], registered(pool, need(project="gamma", task="GAMMA-0007"))
+    with registered(pool, CARD) as first:
+        def sleep(_seconds: float) -> None:
+            if not seconds[0]:
+                later.__enter__()
+            elif seconds[0] == 15.0:
+                first.kill()
+                first.wait()
+            seconds[0] = min(30.0, seconds[0] + 15.0)
+            time.sleep(0.05)
+        try:
+            with claimed(pool, config, said, CARD, clock=lambda: seconds[0], sleep=sleep) as held:
+                assert len(rows(pool)) == 2
+                seconds[0] = 37.0
+                held.finish(0)
+        finally:
+            later.__exit__(None, None, None)
+    [record] = records(pool)
+    assert (record["waited_seconds"], record["seconds"], held.waited) == (30, 7.0, 30.0)
+    assert record["behind"] == ["alpha ALPHA-0012 run"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="reads a Job")
+def test_a_job_without_a_process_is_not_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    listed = [[], [os.getpid()]]
+    monkeypatch.setattr(cores, "members", lambda kernel, job: listed.pop(0))
+    assert host.used_memory(host.Tree(1, 0)) is None
+    assert host.used_memory(host.Tree(1, 0)) > 0
+
+
+def test_memory_that_cannot_be_read_is_not_measured(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: object) -> int:
+        raise OSError("refused")
+    monkeypatch.setattr(cores, "working_sets", broken)
+    monkeypatch.setattr(host, "_group_memory", broken)
+    assert host.used_memory(host.Tree(1, os.getpid())) is None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the figures of Windows")
+def test_the_machines_memory_is_the_total_not_what_is_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workers, "performance", lambda: workers.Performance(64 * GIB, 9 * GIB, GIB))
+    assert workers.total_memory() == 64 * GIB
+    monkeypatch.setattr(workers, "performance", lambda: None)
+    assert workers.total_memory() is None
+
+
+def test_the_machines_memory_on_linux_is_its_memtotal_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read on every system from a copy of the file."""
+    meminfo = tmp_path / "meminfo"
+    monkeypatch.setattr(workers, "os", SimpleNamespace(name="posix"))
+    monkeypatch.setattr(workers, "Path", {"/proc/meminfo": meminfo}.__getitem__)
+    assert workers.total_memory() is None
+    meminfo.write_text("MemAvailable:    9000 kB\nMemTotal:       64000 kB\nMemFree:        8000 kB\n", encoding="ascii")
+    assert workers.total_memory() == 64000 * 1024
+
+
+def test_a_tree_without_a_job_is_not_measured() -> None:
+    if os.name == "nt":
+        assert host.used_memory(host.Tree(None, os.getpid())) is None
+    claim = host.Claim(need(), code=3, seconds=61.0)
+    assert claim.summary() == "exit 3 after 1m (expected 10), memory not measured"
+
+
+def test_the_memory_of_a_process_group_is_read_from_proc(tmp_path: Path) -> None:
+    def process(pid: int, group: int, pages: int) -> None:
+        (tmp_path / str(pid)).mkdir()
+        fields = ["S", "1", str(group), *["0"] * 18, str(pages), "0"]
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} (a b) c) {' '.join(fields)}", encoding="utf-8")
+    process(10, 10, 3)
+    process(11, 10, 4)
+    process(12, 12, 50)
+    (tmp_path / "13").mkdir()  # it ended
+    (tmp_path / "self").mkdir()  # the reader once more
+    (tmp_path / "self" / "stat").write_text((tmp_path / "10" / "stat").read_text(encoding="utf-8"), encoding="utf-8")
+    assert host._group_memory(10, tmp_path, 4096) == 7 * 4096
+    assert host._group_memory(99, tmp_path, 4096) is None
+
+
+# Inside other work
+
+INNER = """
+import json, sys
+from pathlib import Path
+from atc_testkit import host, locations, workers
+said = []
+need = host.Need(**json.loads(sys.argv[3]))
+try:
+    with host.claim(need, {workers.POOL_DIRECTORY: sys.argv[1]}, say=said.append, config=Path(sys.argv[2])) as held:
+        rows = len(list((Path(sys.argv[1]) / workers.ROWS).glob("*.json")))
+        print(json.dumps([rows, said, held.waited]))
+except locations.Refusal as refusal:
+    print(json.dumps([refusal.token, refusal.code, refusal.detail]))
+"""
+BEHIND_A_SCRIPT = "import subprocess, sys; sys.exit(subprocess.run([sys.executable, *sys.argv[1:]]).returncode)"
+
+
+def inner(wanted: host.Need, pool: Path, config: Path) -> list[str]:
+    text = json.dumps({name: getattr(wanted, name) for name in wanted.__dataclass_fields__})
+    return ["-c", INNER, str(pool), str(config), text]
+
+
+@pytest.mark.parametrize("wanted", [need(gpu_memory=GIB), pooled()], ids=["run", "verification"])
+@pytest.mark.parametrize("scripted", [False, True], ids=["direct", "behind a script"])
+def test_work_inside_a_verification_starts_and_registers_nothing(pool: Path, config: Path, wanted: host.Need,
+                                                                 scripted: bool) -> None:
+    command = [sys.executable, *(["-c", BEHIND_A_SCRIPT] if scripted else []), *inner(wanted, pool, config)]
+    code, out, err = inside(pool, pooled(gpu_memory=GIB), *command)
+    assert code == 0, err
+    assert json.loads(out) == [1, ["START host: waited 0s"] if wanted.kind == host.RUN else [], 0.0]
+    assert records(pool) == []
+
+
+@pytest.mark.parametrize(("wanted", "label"), [(need(task="GAMMA-0007"), "atc run GAMMA-0007")])
+@pytest.mark.parametrize("scripted", [False, True], ids=["direct", "behind a script"])
+def test_work_inside_atc_run_is_refused(pool: Path, config: Path, wanted: host.Need, label: str,
+                                        scripted: bool) -> None:
+    command = [sys.executable, *(["-c", BEHIND_A_SCRIPT] if scripted else []), *inner(wanted, pool, config)]
+    code, out, err = inside(pool, need(), *command)
+    assert code == 0, err
+    token, exit_code, detail = json.loads(out)
+    assert (token, exit_code) == ("HOST_NESTED", 1)
+    assert detail.startswith(f"{label} is inside atc run of alpha ALPHA-0012, pid ")
+    assert records(pool) == []
+
+
+def test_a_verification_inside_atc_run_is_named_as_its_caller_says(pool: Path, config: Path, said: list[str],
+                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    around = host.Work("r", 4711, need(), 0.0)
+    monkeypatch.setattr(host, "enclosing", lambda directory: around)
+    with pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, pooled(), label="atc integrate X-1"):
+        pass
+    assert refused.value.detail == "atc integrate X-1 is inside atc run of alpha ALPHA-0012, pid 4711"
+
+
+@pytest.mark.parametrize("environ", [{"CI": "true"}, {workers.HELD: "1"}], ids=["CI", "a test run's child"])
+def test_with_ci_or_in_a_test_run_nothing_is_registered(pool: Path, config: Path, said: list[str],
+                                                        environ: dict[str, str]) -> None:
+    with registered(pool, CARD), claimed(pool, config, said, CARD, environ=environ) as held:
+        assert len(rows(pool)) == 1 and held.waited == 0
+    assert said == ["START host: waited 0s"] and records(pool) == []
+
+
+def test_work_inside_a_run_that_holds_tokens_registers_nothing(pool: Path, config: Path, said: list[str]) -> None:
+    budget = workers.Budget(workers.Pool(pool, 3), label="tests")
+    grant = budget.acquire("tests", 1, 1)
+    with registered(pool, CARD), claimed(pool, config, said, CARD):
+        assert len(rows(pool)) == 2
+    budget.release(grant)
+
+
+@pytest.mark.parametrize("environ", [{"CI": "true"}, {workers.HELD: "1"}], ids=["CI", "a test run's child"])
+def test_with_ci_or_in_a_test_run_no_ancestor_is_asked_for(pool: Path, config: Path, said: list[str],
+                                                           environ: dict[str, str],
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "enclosing", lambda directory: host.Work("r", 4711, need(), 0.0))
+    with claimed(pool, config, said, need(), environ=environ):
+        assert not pool.exists()
+
+
+def test_a_row_that_cannot_be_made_is_the_pools_refusal(pool: Path, config: Path, said: list[str],
+                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*_args: object) -> None:
+        raise OSError("no space")
+    monkeypatch.setattr(workers, "_OwnRow", full)
+    with pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, need()):
+        pass
+    assert (refused.value.token, refused.value.code) == ("WORKER_POOL_UNAVAILABLE", 9)
+
+
+# The end of a wait
+
+@pytest.mark.parametrize(("wanted", "key", "token"), [
+    (CARD, "host_run_max_wait_minutes", "HOST_WAIT_TIMEOUT"),
+    (pooled(gpu_memory=GIB), "host_verification_max_wait_minutes", "VERIFIER_TURN_TIMEOUT")])
+def test_a_wait_ends_at_its_own_limit(pool: Path, config: Path, said: list[str], wanted: host.Need, key: str,
+                                      token: str) -> None:
+    config.write_text(f"test_worker_pool = 3\n{key} = 2\n", encoding="utf-8")
+    seconds = [0.0]
+
+    def sleep(_seconds: float) -> None:
+        seconds[0] += 59.0
+    with registered(pool, CARD), pytest.raises(locations.Refusal) as refused, claimed(
+            pool, config, said, wanted, clock=lambda: seconds[0], sleep=sleep):
+        pass
+    assert refused.value.token == token and seconds[0] == 177.0
+    assert refused.value.detail.startswith("waited 2m for its start: graphics card, in use; running: alpha ALPHA-0012 run")
+    [record] = records(pool)
+    assert record["stopped"] == token and record["waited_seconds"] == 177 and record["waited_for"] == {"graphics": 177}
+    assert record["seconds"] is record["peak"] is record["exit"] is None
+    assert record["behind"] == ["alpha ALPHA-0012 run"]
+    assert rows(pool) == [] or [row["pid"] for row in rows(pool)] != [os.getpid()]
+
+
+def test_the_wait_line_comes_again_when_the_reason_changes_or_after_ten_minutes(
+        pool: Path, config: Path, said: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    config.write_text("test_worker_pool = 3\n", encoding="utf-8")
+    seconds, free = [0.0], [9 * GIB]
+    monkeypatch.setattr(workers, "available_memory", lambda: free[0])
+    wanted = need(memory=11 * GIB, gpu_memory=GIB)
+    heard: list[int] = []
+
+    def sleep(_seconds: float) -> None:
+        heard.append(len(said))
+        seconds[0] += 299.0
+        free[0] = {1: 8 * GIB, 2: 20 * GIB}.get(len(heard), free[0])
+        if len(heard) == 6:
+            raise KeyboardInterrupt
+    with registered(pool, need(memory=0, gpu_memory=GIB)), pytest.raises(KeyboardInterrupt), claimed(
+            pool, config, said, wanted, clock=lambda: seconds[0], sleep=sleep):
+        pass
+    # memory and the card, the same with another number, the card alone, 299 s and 598 s after that, 897 s after that
+    assert heard == [1, 1, 2, 2, 2, 3]
+    assert said[0].startswith("WAIT host: memory, needs 11.0 GiB and 3.0 kept back, 9.0 free and graphics card, in use; ")
+    assert said[1].startswith("WAIT host: graphics card, in use; ")
+    [record] = records(pool)
+    assert record["stopped"] == "INTERRUPTED" and record["waited_for"] == {"memory": 598, "graphics": 1495}
+
+
+def test_work_that_can_no_longer_end_in_time_stops(pool: Path, config: Path, said: list[str]) -> None:
+    now = time.time()
+    with pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, need(finish_by=now + 599)):
+        pass
+    assert refused.value.token == "HOST_TOO_LATE" and refused.value.code == 1
+    assert refused.value.detail.startswith(f"it needs 10 minutes and must end by {host.clock_time(now + 599)}; now it is ")
+    assert records(pool) == [] and said == []
+    wanted = replace(CARD, finish_by=now + 602)
+    with registered(pool, CARD), pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, wanted):
+        pass
+    assert refused.value.token == "HOST_TOO_LATE" and said[0].startswith("WAIT host: ")
+    assert records(pool)[0]["stopped"] == "HOST_TOO_LATE"
+    with claimed(pool, config, said, need(finish_by=time.time() + 660)):
+        assert said[-1] == "START host: waited 0s"
+
+
+def test_tokens_lost_between_the_reading_and_the_start_are_no_reason_to_print(
+        pool: Path, config: Path, said: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    answers, slept = iter([False, True]), []
+    monkeypatch.setattr(host._Wait, "_take_tokens", lambda wait: next(answers))
+    with claimed(pool, config, said, need(processors=3), sleep=slept.append):
+        pass
+    assert len(slept) == 1 and said == ["START host: waited 0s"]
+
+
+# What the start line adds
+
+def test_the_start_line_says_that_memory_is_tight(pool: Path, config: Path, said: list[str],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(workers, "available_memory", lambda: int(8.2 * GIB))
+    with claimed(pool, config, said, need(memory=11 * GIB)):
+        pass
+    with claimed(pool, config, said, need(memory=8 * GIB)):
+        pass
+    assert said == ["START host: waited 0s; memory tight: claims 11.0 GiB, 8.2 free", "START host: waited 0s"]
+
+
+def test_the_start_line_names_the_window_long_work_runs_into(pool: Path, config: Path, said: list[str]) -> None:
+    start, end = (host.clock_time(time.time() + minutes * 60) for minutes in (120, 180))
+    config.write_text(f'test_worker_pool = 3\nhost_quiet = ["{start}-{end}"]\n{WAITS}', encoding="utf-8")
+    for wanted in (need(gpu_memory=GIB, minutes=1400), need(gpu_memory=GIB, minutes=30), need(minutes=1400),
+                   need(processors=3, minutes=1400)):
+        with claimed(pool, config, said, wanted):
+            pass
+    plain = "START host: waited 0s"
+    assert said == [f"{plain}; runs into the quiet window at {start}", plain, plain,
+                    f"{plain}; runs into the quiet window at {start}"]
+
+
+def test_the_wait_line_names_the_window(pool: Path, config: Path, said: list[str]) -> None:
+    def sleep(_seconds: float) -> None:
+        raise KeyboardInterrupt
+    window = window_now()
+    soon = "-".join(host.clock_time(time.time() + minutes * 60) for minutes in (20, 60))
+    for text in (window, soon):
+        config.write_text(f'test_worker_pool = 3\nhost_quiet = ["{text}"]\n', encoding="utf-8")
+        with pytest.raises(KeyboardInterrupt), claimed(pool, config, said, need(gpu_memory=GIB, minutes=30), sleep=sleep):
+            pass
+    assert said[0].startswith(f"WAIT host: quiet window to {window[6:]}; running: nothing registered; place 1 of 1")
+    assert said[1].startswith(f"WAIT host: would run into the quiet window at {soon[:5]}; ")
+
+
+def test_the_row_tells_test_runs_to_pause_for_a_kept_place(pool: Path, config: Path, said: list[str]) -> None:
+    """Named first, heavy work that lacks one token asks for a pause, and its row says so until it starts."""
+    other = workers.Budget(workers.Pool(pool, 3), label="tests")
+    grant = other.acquire("tests", 1, 1)
+    host.put_first(pool, "alpha", time.time())
+    seen = []
+
+    def sleep(_seconds: float) -> None:
+        seen.append([row["blocks"] for row in rows(pool) if row.get("kind")])
+        other.release(grant)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(host, "enclosing", lambda directory: None)
+        with claimed(pool, config, said, need(processors=3), sleep=sleep):
+            assert [row["blocks"] for row in rows(pool) if row.get("kind")] == [[]]
+    assert seen == [[["tokens"]]]
+
+
+# A row read in the middle of a write
+
+def test_a_live_row_read_in_the_middle_of_a_write_is_read_again(pool: Path, config: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    with registered(pool, need(memory=5 * GIB)):
+        true = workers._row_data
+        answers = iter([ValueError("torn"), None])
+
+        def torn(path: Path) -> dict | None:
+            answer = next(answers, True)
+            if isinstance(answer, Exception):
+                raise answer
+            return true(path) if answer else None
+        monkeypatch.setattr(host, "ROW_SECONDS", 0.0)
+        monkeypatch.setattr(workers, "_row_data", torn)
+        reading = host.read(workers.Pool(pool, 3), turnstile=False)
+        assert host.untaken(reading, time.time()) == 5 * GIB
+
+
+def test_a_row_that_never_says_anything_is_left_out_after_its_reads(pool: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+    monkeypatch.setattr(host, "ROW_SECONDS", 0.0)
+    with registered(pool, need()):
+        monkeypatch.setattr(workers, "_row_data", lambda path: reads.append(path))
+        assert host.read(workers.Pool(pool, 3), turnstile=False).running == ()
+    assert len(reads) == host.ROW_TRIES
+
+
+def test_a_row_gone_between_two_reads_is_not_read_again(pool: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = []
+
+    def gone(path: Path) -> dict:
+        reads.append(path)
+        raise FileNotFoundError(path)
+    with registered(pool, need()):
+        monkeypatch.setattr(workers, "_row_data", gone)
+        assert host.read(workers.Pool(pool, 3), turnstile=False).running == ()
+    assert len(reads) == 1
+
+
+# Reasons, on readings
+
+SETTINGS = host.Settings(pool=18, tokens=True, cpus=24, reserve=3 * GIB, graphics=None, keep_seconds=1200.0,
+                         verification_wait=7200.0, run_wait=28800.0, quiet=(), quiet_workers=2, outside={})
+NOW = time.mktime((2030, 5, 1, 12, 0, 0, 0, 0, -1))
+
+
+def works(*needs: host.Need, minutes: float = 1, prefix: str = "r") -> tuple[host.Work, ...]:
+    return tuple(host.Work(f"{prefix}{index}", 10, one, NOW - minutes * 60) for index, one in enumerate(needs))
+
+
+@pytest.mark.parametrize(("wanted", "reading", "text"), [
+    (need(processors=16), {"tokens_free": 4, "tests": (host.TestRun(1, "t", 0, NOW),)}, "processors, needs 16, 4 free"),
+    (need(processors=6), {"turnstile_free": False}, "processors, a test run waits for workers before it"),
+    (need(processors=16), {"running": works(need(processors=6))}, "processors, needs 16, registered work holds 6 of 18"),
+    (need(processors=7), {"running": works(pooled())}, "processors, needs 7, registered work holds 12 of 18"),
+    (pooled(), {"running": works(need(processors=16))}, "processors, needs 12, registered work holds 16 of 18"),
+    (need(processors=2), {"running": works(*[need(processors=2)] * 3)}, "processors, small work uses 6 of 6"),
+    (pooled(), {"running": works(pooled())}, "processors, another verification runs"),
+    (need(memory=11 * GIB), {"available": int(11.6 * GIB), "running": works(need(memory=0))},
+     "memory, needs 11.0 GiB and 3.0 kept back, 11.6 free"),
+    (need(memory=GIB), {"available": 2 * GIB, "running": works(need(memory=5 * GIB))},
+     "memory, needs 1.0 GiB and 3.0 kept back, 0.0 free"),
+])
+def test_each_reason_has_its_text(wanted: host.Need, reading: dict, text: str) -> None:
+    [work] = works(wanted, prefix="w")
+    seen = host.Host(**{"available": None, "tokens_free": 18, "turnstile_free": True, **reading}, waiting=(work,))
+    found = host.reasons(work, seen, SETTINGS, host.startable(seen, SETTINGS, NOW), NOW)
+    assert [said for _, said in found] == [text]
+
+
+def test_a_reason_counts_what_starts_before_it_and_names_the_place_that_is_kept() -> None:
+    kept, = works(need(memory=30 * GIB, minutes=60), minutes=30, prefix="kept")
+    small, late = works(need(memory=GIB, minutes=5, finish_by=NOW + 3600), need(memory=GIB, minutes=5), prefix="w")
+    seen = host.Host(int(20 * GIB), 18, True, works(need(memory=0)), (late, kept, small))
+    verdicts = host.startable(seen, SETTINGS, NOW)
+    assert verdicts[small.id].start
+    [(_, first)] = host.reasons(kept, seen, SETTINGS, verdicts, NOW)
+    assert first == "memory, needs 30.0 GiB and 3.0 kept back, 19.0 free"
+    assert host.reasons(late, seen, SETTINGS, verdicts, NOW) == [
+        ("order, the place of alpha ALPHA-0012 is kept",) * 2]
+
+
+def test_the_kept_place_named_is_the_first_that_blocks_what_the_waiter_uses() -> None:
+    """The first kept place lacks the graphics card alone; the two after it lack memory, as the waiter does."""
+    card, first, second = (host.Work(name, 10, need(task=name, **values), NOW - minutes * 60) for name, values, minutes in (
+        ("CARD-0001", {"gpu_memory": GIB}, 60), ("MEMO-0001", {"memory": 30 * GIB}, 50),
+        ("MEMO-0002", {"memory": 30 * GIB}, 40)))
+    late, = works(need(memory=GIB), prefix="late")
+    seen = host.Host(20 * GIB, 18, True, works(need(memory=0, gpu_memory=GIB)), (late, second, first, card))
+    verdicts = host.startable(seen, SETTINGS, NOW)
+    assert host.reasons(late, seen, SETTINGS, verdicts, NOW) == [("order, the place of alpha MEMO-0001 is kept",) * 2]
+
+
+def test_what_runs_is_listed_with_its_expected_end() -> None:
+    running = works(need(), pooled(minutes=15), minutes=12.5)
+    seen = host.Host(None, 0, True, running, (), (host.TestRun(1, "atc test GAMMA-0007", 0, NOW, workers=18),))
+    assert host.running_text(seen, NOW) == ("alpha ALPHA-0012 run, past its 10m, beta BETA-0040 verification, about 3m "
+                                            "left, atc test GAMMA-0007, 18 workers")
+    assert host.running_text(host.Host(None, 0, True), NOW) == "nothing registered"

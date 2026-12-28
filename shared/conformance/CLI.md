@@ -53,14 +53,15 @@ changes, when the pin is behind it or missing; the Owner's `uv tool install`
 of the pinned release when the pin is ahead of it. The
 workspace root is never compared, and an install that records no commit
 (an editable development install) compares nothing (`docs/WORKFLOW.md`
-§ Installing a release).
+§ Installing a release). `atc run` and `atc host` compare nothing: they read
+no project contract.
 
 ## Command groups
 
 | Group | Commands |
 | --- | --- |
-| Task lifecycle | `task` (`create`, `update`, `list`, `resume`, `report`, `close`, `cost`), `test`, `policy` (`render`), `integrate`, `push` |
-| Workspace | `init`, `add`, `remove`, `sync`, `doctor`, `guard`, `checkout`, `scratch` (`list`, `clean`), `hook` |
+| Task lifecycle | `task` (`create`, `update`, `list`, `resume`, `report`, `close`, `cost`), `test`, `run`, `policy` (`render`), `integrate`, `push` |
+| Workspace | `init`, `add`, `remove`, `sync`, `doctor`, `host`, `guard`, `checkout`, `scratch` (`list`, `clean`), `hook` |
 
 `atc hook` is the command a PreToolUse hook entry runs: it reads no
 workspace, so it runs before root resolution and the canonical checkout
@@ -93,6 +94,9 @@ option takes is named by its type in capitals:
 | `SHA` | a commit: full, or a unique prefix where the help says so |
 | `DIR`, `FILE` | a directory, a file |
 | `DATE` | a UTC date or time, `YYYY-MM-DD` or longer |
+| `HH:MM` | a local time of day, the next one |
+| `GIB` | a size in GiB, above 0, one decimal at most |
+| `N` | a whole number from 1 |
 | `TEXT` | free text |
 | `TITLE` | a task's title |
 | `TEST`, `PYTEST_ARG` | a test path, an argument for pytest |
@@ -123,7 +127,8 @@ place of 1 and 2 once the action row 3 names for them has happened. A registered
 `atc test ID --sha` and `atc checkout --no-git` keep their codes after one.
 `atc test ID` exits with pytest's own code (0 to 5), which is why the
 `atc-testkit` refusals take 8 and 9; `atc test --private` exits with its
-command's code. Codes 4 to 7 are reserved. The first stderr line of a refusal
+command's code, and so does `atc run`, whose own refusals come before the
+command starts: the `END` line on stderr says that a code is the command's. Codes 4 to 7 are reserved. The first stderr line of a refusal
 is `STOP <TOKEN>: <detail>` for 1 and 3 and `ERROR <TOKEN> <detail>` for 2. For
 an `atc-testkit` refusal it is `STOP <TOKEN>: <detail>` when the command prints
 it, as `integrate`, `test ID --candidate`, `task`, `checkout` and `scratch` do, and
@@ -181,6 +186,7 @@ These commands take no `--json`:
 | --- | --- |
 | `atc hook` | it speaks the protocol of the harness that calls it |
 | `atc test`, except with `--candidate` or `--timings` | a run leaves its evidence record and its log for machines; `--private` passes its command's output through |
+| `atc run` | it passes its command's output through; `run/host.jsonl` keeps the figures |
 
 ## JSON fields
 
@@ -244,6 +250,7 @@ read it, and any version may change it. Among them:
 | Result | Left out | Why |
 | --- | --- | --- |
 | `doctor` | `worker_pool`, `verifier_turn`, `memory`, `leftovers`, `checks[].follows` | readings of the host, whose checks carry their conclusion |
+| `host` | `running`, `waiting`, `first` | readings of the host |
 | `test --timings` | `groups` | figures for a person |
 | `task cost`, `task close` | `tasks[].roles`, `mean`, `cost`, `cost_lines` | the lines of the cost store as stored, and figures from them |
 | `task close` | `counts` | counts of `items` |
@@ -273,6 +280,7 @@ its own version, and those of `atc-maintain` follow none.
 | `task` | `ALREADY_EXISTS`, `ARCHIVE_MISMATCH`, `CANDIDATE_IN_USE`, `CANDIDATE_LEFTOVER`, `COST_STORE`, `FILE_INVALID`, `FILE_UNREADABLE`, `HARNESS_UNKNOWN`, `IDENTITY_AMBIGUOUS`, `IDENTITY_MISMATCH`, `NOTHING_TO_UPDATE`, `NOT_INTEGRATED`, `NOT_MERGED`, `NO_COST_RECORD`, `NO_DECLARATION`, `NO_GOVERNANCE_BINDING`, `PATH_UNSAFE`, `PERMISSION_DENIED`, `RECORD_DIRTY`, `REPORT_EXISTS`, `REPORT_TOO_LONG`, `TASK_IDS_EXHAUSTED`, `TESTS_NONE_UNDECIDED`, `TESTS_UNAVAILABLE`, `UNSUPPORTED_ENVIRONMENT` |
 | Signals of `task cost` | `CONTEXT`, `HIGH`, `REWRITE`, `SIGNAL` |
 | `test`, `checkout` | `NOT_ON_TASK`, `NO_TESTKIT`, `NO_TESTS`, `PATH_OCCUPIED`, `REMOVE_FAILED`, `SYNC_FAILED`, `TEST_PATH_NOT_FOUND` |
+| `run`, `host`, and a verification's start | `COMMAND_NOT_FOUND`, `HOST_NESTED`, `HOST_TOO_LATE`, `HOST_WAIT_TIMEOUT` |
 | `integrate`, `test --candidate`: refusals | `AUTHORITY_REFERENCE_REFUSED`, `BRANCH_AMBIGUOUS`, `CANDIDATE_CHANGED`, `CANDIDATE_MERGE_FAILED`, `CANDIDATE_NOT_CREATED`, `CANDIDATE_REF_FAILED`, `CARRY_OVER_REFUSED`, `CONFLICT`, `FETCH_FAILED`, `LEDGER_WRITE_FAILED`, `MAIN_BEHIND_ORIGIN`, `MAIN_DIVERGED_FROM_ORIGIN`, `NO_BRANCH_AT_REVIEWED`, `NO_PASS_REVIEW`, `NO_REVIEWED_SHA`, `OVERLAP`, `REBASE_REQUIRED`, `RECOVERY_REQUIRED`, `REF_DRIFT`, `REPO_LINKED_WORKTREE`, `REVIEW_REWRITTEN`, `TASK_AUTHORITY_CHANGED`, `TASK_BRANCH_MISMATCH`, `TASK_ID_TAKEN`, `TASK_NOT_FOUND`, `UNREVIEWED_COMMITS`, `VERIFICATION_FAILED`, `VERIFICATION_SECTION_MISSING`, `VERIFICATION_TIMEOUT`, `VERIFIER_ARGV_INVALID`, `VERIFIER_NOT_FOUND`, `VERIFIER_NOT_STARTED`, `VERIFIER_TURN_TIMEOUT`, `VERIFY_TIMEOUT_INVALID`, `WORKER_WAIT_TIMEOUT` |
 | `integrate`, `test --candidate`: outcomes and their reasons | `ALREADY_MERGED`, `CANDIDATE_ALREADY_ON_MAIN`, `COMPATIBLE`, `CONSISTENT`, `DIFF_CHECK`, `FAIL`, `FAST_FORWARD`, `FF`, `NOT_RUN`, `NO_FF`, `PASS`, `PRESENT`, `RECORDS_ONLY`, `REQUIRES_MANUAL_RECONCILIATION`, `REUSED`, `WRITTEN` |
 | Why evidence was not reused | `ARGV_MISMATCH`, `DEPENDENCY_MISMATCH`, `INPUTS_MISMATCH`, `INVALID_REPORT`, `NOT_CLEAN`, `NOT_PASS`, `NO_RECORD`, `NO_REPORT`, `PLATFORM_MISMATCH`, `REPORT_SCHEMA_UNSUPPORTED`, `SCHEMA_MISMATCH`, `SELECTOR_MISMATCH`, `TIMEOUT_MISMATCH`, `TIME_SLACK_MISMATCH`, `TREE_MISMATCH`, `UNREADABLE` |
@@ -280,7 +288,7 @@ its own version, and those of `atc-maintain` follow none.
 | `guard`, the hook, `policy render` | `ALTERNATES_PRESENT`, `BASELINE_INVALID`, `BASELINE_MISSING`, `COMPOSE_BUSY`, `COMPOSE_FAILED`, `COMPOSE_TIMEOUT`, `ENTRY_MISSING`, `ENTRY_OUTDATED`, `INSTALL_FAILED`, `MAIN_UNREADABLE`, `NO_POLICY`, `POLICY_INVALID`, `POLICY_TOO_LARGE`, `REPLACE_REFS_PRESENT`, `ROOT_POLICY`, `SETTINGS_INVALID`, `USAGE` |
 | `doctor` | `ATC_BEHIND_MAIN`, `ATC_BEHIND_RELEASE`, `ATC_BELOW_MIN`, `ATC_ENV_IN_USE`, `ATC_SKEW_UNKNOWN`, `NOTE`, `NOT_READY`, `WARN` |
 | The worktree audit of `task list -v` | `KEEP`, `MAIN_CHECKOUT`, `NOT_A_WORKTREE`, `REMOVABLE`, `SAFE_TO_REMOVE` |
-| First words of a line beside the verdict | `FAILED`, `PROBLEM`, `START`, `STEP`, `WAIT`, `WARNING` |
+| First words of a line beside the verdict | `END`, `FAILED`, `PROBLEM`, `START`, `STEP`, `WAIT`, `WARNING` |
 
 ## Flags and names
 
