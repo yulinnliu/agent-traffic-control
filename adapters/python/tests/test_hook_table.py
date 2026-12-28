@@ -94,6 +94,12 @@ def built_projects(built: Path) -> None:
     new_repo(built / "q")
 
 
+@pytest.fixture(autouse=True)
+def _host_has_codex(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test here finds Codex whatever the host has installed; a test without Codex supplies that."""
+    monkeypatch.setattr(hook_report, "codex_on_path", lambda: True)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch) -> Path:
     path = tmp_path / "home"
@@ -908,6 +914,47 @@ def test_install_prints_the_baseline_and_the_settings_files(workspace, home, cap
     assert result["baseline_path"] == str(paths(workspace, home)["baseline"])
     assert result["settings"] == {"claude": str(home / ".claude" / "settings.json"),
                                   "codex": str(home / ".codex" / "hooks.json")}
+
+
+def test_a_host_without_codex_gets_no_codex_entry_until_it_has_codex(workspace, home, monkeypatch, capsys):
+    monkeypatch.setattr(hook_report, "codex_on_path", lambda: False)
+    assert install(workspace, home) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("INSTALLED guard (baseline and 1 hook entry)\n") and "no Codex on this host" in out
+    assert not (home / ".codex").exists()
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    capsys.readouterr()
+    assert guard.main(["--json"], root=workspace.parent, home=home) == 0
+    assert json.loads(capsys.readouterr().out)["entries"] == {"claude": "current", "codex": "absent"}
+    line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse entries"]
+    assert (line.status, line.detail) == ("READY", "claude entry current; no Codex on this host")
+    assert guard.main(["--reset", "--yes"], root=workspace.parent, home=home) == 0
+    assert uninstall(home) == 0
+    assert not (home / ".codex").exists()
+    assert install(workspace, home) == 0
+    (home / ".codex").mkdir()
+    capsys.readouterr()
+    assert guard.main([], root=workspace.parent, home=home) == 1
+    assert "the codex hook entry" in capsys.readouterr().err
+    assert install(workspace, home) == 0
+    assert (home / ".codex" / "hooks.json").is_file()
+
+
+def test_a_host_without_any_entry_and_without_codex_reads_not_initialized(workspace, home, monkeypatch):
+    monkeypatch.setattr(hook_report, "codex_on_path", lambda: False)
+    [line] = doctor.hook_checks(workspace, home)
+    assert line.status == "NOT_INITIALIZED"
+
+
+@pytest.mark.parametrize("environ, folder, on_path, present", [
+    ({}, False, False, False), ({}, True, False, True), ({}, False, True, True),
+    ({"CODEX_HOME": "elsewhere"}, False, False, True), ({"CODEX_HOME": ""}, False, False, False)])
+def test_codex_is_present_by_its_home_folder_its_variable_or_its_command(home, monkeypatch, environ, folder, on_path,
+                                                                        present):
+    monkeypatch.setattr(hook_report, "codex_on_path", lambda: on_path)
+    if folder:
+        (home / ".codex").mkdir()
+    assert hook_report.codex_present(home, environ) is present
 
 
 SETTING = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"

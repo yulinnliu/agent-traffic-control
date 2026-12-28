@@ -6,6 +6,7 @@ memory; writes nothing."""
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -32,14 +33,30 @@ def settings_files(home: Path, environ: Mapping[str, str] | None = None) -> dict
             "codex": folder("CODEX_HOME", ".codex") / "hooks.json"}
 
 
+def codex_on_path() -> bool:
+    return shutil.which("codex") is not None
+
+
+def codex_present(home: Path, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this host has Codex: `CODEX_HOME` names a folder, `~/.codex` is one, or `codex` is on PATH. Any one
+    counts, so that a doubt writes the hook."""
+    environ = os.environ if environ is None else environ
+    return bool(environ.get("CODEX_HOME")) or (home / ".codex").is_dir() or codex_on_path()
+
+
+def harnesses(home: Path) -> tuple[str, ...]:
+    """The harnesses of this host, the ones that hold a hook entry."""
+    return HARNESSES if codex_present(home) else ("claude",)
+
+
 def groups(workspace: Path, home: Path, atc_home: Path) -> dict[str, dict]:
     return {h: ge.hook_group(h, ge.engine_command(workspace, h, home, atc_home)) for h in HARNESSES}
 
 
 def entries(workspace: Path, home: Path, atc_home: Path) -> dict[str, str]:
-    """Each harness's entry: `current`, `missing` or `outdated`."""
-    wanted = groups(workspace, home, atc_home)
-    return {h: ge.entry_state(path, wanted[h]) for h, path in settings_files(home).items()}
+    """Each harness's entry: `current`, `missing` or `outdated`, or `absent` for a harness this host has not."""
+    wanted, here = groups(workspace, home, atc_home), harnesses(home)
+    return {h: ge.entry_state(path, wanted[h]) if h in here else "absent" for h, path in settings_files(home).items()}
 
 
 def working_directory(settings: Path) -> str:
@@ -115,7 +132,7 @@ ENTRY_TOKENS = {"missing": "ENTRY_MISSING", "outdated": "ENTRY_OUTDATED"}
 def stop_of(found: dict) -> cli_conventions.Refusal | None:
     """The first problem of a report, as the refusal `atc guard` prints."""
     for harness, state in found["entries"].items():
-        if state != "current":
+        if state not in ("current", "absent"):
             return cli_conventions.Refusal(ENTRY_TOKENS[state], f"the {harness} hook entry in "
                                            f"{found['settings'][harness]} is {state}", INSTALL_HINT)
     if found["baseline"]["status"] != "READY":

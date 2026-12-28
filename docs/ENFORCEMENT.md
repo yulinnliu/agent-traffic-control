@@ -635,7 +635,11 @@ composes the table in the Owner's terminal, refuses on the checks of
 baseline (the old baseline ⊕ fresh, with the two settings files below as
 protected paths), deletes the map's cache, and replaces, in Claude Code's
 `settings.json` and Codex's `hooks.json`, every PreToolUse entry running the
-engine with:
+engine with the entry below. Claude Code's is written on every host. Codex's is written
+where the host has Codex: `CODEX_HOME` is set, `~/.codex` is a folder, or `codex`
+is on PATH. A host with none of the three gets nothing for Codex, `atc guard`
+reads its entry as `absent`, which is no fault, and after installing Codex the
+Owner runs `atc guard --install` again.
 
 | Harness | Matcher | Command |
 | --- | --- | --- |
@@ -669,7 +673,7 @@ reads a static table instead; `--workspace` with `--table`, or neither of
 them, is a `USAGE` deny.
 
 **Reset.** `atc guard --reset`, from the Owner's terminal, is the one way to
-loosen the table. It refuses unless both entries are current; refuses on
+loosen the table. It refuses unless each entry is current or `absent`; refuses on
 `refs/replace/*` (`REPLACE_REFS_PRESENT`), `objects/info/alternates`
 (`ALTERNATES_PRESENT`) or a `main` that does not descend from
 `refs/remotes/origin/main` (`MAIN_BEHIND_ORIGIN` when it is only behind, with

@@ -282,12 +282,13 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     home = Path(home) if home is not None else ge.default_home()
     found = hook_report.report(workspace_file.absolute(), home, ge.default_atc_home(home))
     entries, baseline, table = found["entries"], found["baseline"], found["table"]
-    if all(state == "missing" for state in entries.values()) and baseline["status"] == "BASELINE_MISSING":
+    if all(state in ("missing", "absent") for state in entries.values()) and baseline["status"] == "BASELINE_MISSING":
         return [Check("pretooluse entries", "NOT_INITIALIZED", f"no hook entry; {hook_report.INSTALL_HINT}")]
-    bad = {h: s for h, s in entries.items() if s != "current"}
+    bad = {h: s for h, s in entries.items() if s not in ("current", "absent")}
     checks = [Check("pretooluse entries", "ERROR", "; ".join(
         f"{hook_report.ENTRY_TOKENS[s]}: the {h} entry in {found['settings'][h]} is {s}" for h, s in bad.items()) + f"; {hook_report.INSTALL_HINT}")
-              if bad else Check("pretooluse entries", "READY", "claude and codex entries current")]
+              if bad else Check("pretooluse entries", "READY", "claude entry current; no Codex on this host"
+                                if entries["codex"] == "absent" else "claude and codex entries current")]
     checks.append(Check("pretooluse baseline", "READY", f"written by {baseline['written_by']} at {baseline['at']}")
                   if baseline["status"] == "READY" else
                   Check("pretooluse baseline", "ERROR", f"{baseline['status']}: {baseline['detail']}"))

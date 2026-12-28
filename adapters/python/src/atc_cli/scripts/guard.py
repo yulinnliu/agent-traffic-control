@@ -19,7 +19,7 @@ import generate_enforcement as ge
 import git_preflight as gp
 import hook_state
 from hook_report import (ENTRY_TOKENS, _table_of, compose, directory_warning, entries,
-                         groups, report, settings_files, stop_of, table_refusal, warnings)
+                         groups, harnesses, report, settings_files, stop_of, table_refusal, warnings)
 from pretooluse_hook import MAINTAIN
 import workspace_files
 
@@ -31,8 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
         "Check the PreToolUse hook: its harness entries, its baseline, and whether its table composes.",
         "The hook composes its table from the workspace map and each repository's main and caches it; a\n"
         "composition only tightens the baseline. --install (once per host) writes the baseline and the hook\n"
-        "entries of ~/.claude/settings.json and ~/.codex/hooks.json (in the folder CLAUDE_CONFIG_DIR or\n"
-        "CODEX_HOME names, when set), and in Claude Code's file the setting with which a cd lasts for one\n"
+        "entries of ~/.claude/settings.json and, on a host with Codex, ~/.codex/hooks.json (in the folder\n"
+        "CLAUDE_CONFIG_DIR or CODEX_HOME names, when set), and in Claude Code's file the setting with which a cd lasts for one\n"
         f"call, {MAINTAIN}=1. --reset replaces the baseline with the\n"
         "current inputs after listing what it drops: the one way to loosen the table. --uninstall removes the\n"
         "hook entries and nothing else, and reads no workspace. All three are the Owner's.",
@@ -186,7 +186,10 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     installed = {}
     environment: dict = {}
     wanted = groups(workspace, home, atc_home)
+    here = harnesses(home)
     for harness, path in settings_files(home).items():
+        if harness not in here:
+            continue
         try:
             added = ge.install_hook(path, wanted[harness], {MAINTAIN: "1"} if harness == "claude" else None)
         except (OSError, ValueError) as exc:
@@ -201,8 +204,11 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
                           "environment": environment, "inputs": result.get("inputs")}, indent=2))
     else:
         print(f"INSTALLED guard (baseline and {len(installed)} hook entries; Codex asks to trust the hook once in "
-              "/hooks)")
+              "/hooks)" if "codex" in installed else "INSTALLED guard (baseline and 1 hook entry)")
         print(*(f"  {harness} {path}" for harness, path in installed.items()), sep="\n")
+        if "codex" not in installed:
+            print("  no Codex on this host, so nothing is written for it; after installing Codex, run atc guard "
+                  "--install again")
         for name, value in environment["added"].items():
             print(f"  env {name}={value} {environment['path']}")
         print(*result["lines"], sep="\n")
@@ -253,7 +259,7 @@ YES_HINT = "pass --yes to write it"
 
 def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool, answer=input) -> int:
     for harness, state in entries(workspace, home, atc_home).items():
-        if state != "current":
+        if state not in ("current", "absent"):
             return _refuse(ENTRY_TOKENS[state], f"the {harness} hook entry in {settings_files(home)[harness]} is "
                            f"{state}; a hook with it would not read the table a reset writes", "first, the Owner runs: atc guard --install", as_json)
     result = _composed(workspace, home, atc_home, as_json, "--reset")
