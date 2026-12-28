@@ -265,9 +265,14 @@ workspace 只裝 skill、安裝 workspace 的更多細節，以及讓已安裝�
 
 ## 狀態
 
-目前版本是 0.19.0，也就是 Python adapter 的版號。
-governance、policy、schema、skill、conformance fixture 和 Python 參考實作都
-已經到位。release 怎麼驗證和發布，寫在 `docs/development/RELEASING.md`。
+目前版本是 1.0.0，也就是 Python adapter 的版號。從 1.0.0 起，`atc` 遵循
+Semantic Versioning：你所依賴的指令、exit code、列出的 token 與 `--json` 欄位、
+檔案格式，只會在新的 major 版本出現不相容的變更（[承諾涵蓋的範圍](shared/conformance/CLI.md#versions-and-compatibility)，英文）。
+測試工具組 `atc-testkit` 仍是 0.x，minor 版本可能有不相容的變更。
+每個 release 都在 Windows 和 Linux 的 CI 上測試；macOS 沒有測試過。
+從 0.x 升級到 1.0.0 的步驟見 [`docs/MIGRATION.md`](docs/MIGRATION.md)（英文），
+release 怎麼驗證和發布，寫在
+[`docs/development/RELEASING.md`](docs/development/RELEASING.md)（英文）。
 
 ## 授權
 

@@ -300,10 +300,15 @@ change from outside enters.
 
 ## Status
 
-Version 0.19.0, the version the Python adapter carries. Governance, policies,
-schemas, skills, conformance fixtures and the Python reference implementation
-are in place. `docs/development/RELEASING.md` says how a release is validated
-and published.
+Version 1.0.0, the version the Python adapter carries. From 1.0.0 on, `atc`
+follows Semantic Versioning: a command, exit code, listed token or `--json`
+field, or file format you build on changes incompatibly only in a new major
+version ([what the promise covers](shared/conformance/CLI.md#versions-and-compatibility)).
+`atc-testkit`, the test kit, stays on 0.x, and its minor versions may break.
+CI tests every release on Windows and Linux; macOS is not tested.
+[`docs/MIGRATION.md`](docs/MIGRATION.md) takes a workspace from 0.x to 1.0.0,
+and [`docs/development/RELEASING.md`](docs/development/RELEASING.md) says how a
+release is validated and published.
 
 ## License
 

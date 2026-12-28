@@ -5,10 +5,10 @@ requires-python = ">=3.12"
 dependencies = []
 
 [dependency-groups]
-dev = ["atc-testkit==0.24.0", "pytest>=8", "pytest-xdist>=3.6"]
+dev = ["atc-testkit==0.25.0", "pytest>=8", "pytest-xdist>=3.6"]
 
 [tool.uv.sources]
-atc-testkit = { path = "vendor/atc_testkit-0.24.0-py3-none-any.whl" }
+atc-testkit = { path = "vendor/atc_testkit-0.25.0-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

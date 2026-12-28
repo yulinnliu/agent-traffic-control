@@ -101,7 +101,7 @@ own terminal:
    on Windows, write `curl.exe` for `curl`):
 
    ```sh
-   curl -fL --create-dirs --output-dir vendor -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v0.19.0/atc-testkit.json -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v0.19.0/atc_testkit-0.24.0-py3-none-any.whl
+   curl -fL --create-dirs --output-dir vendor -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v1.0.0/atc-testkit.json -O https://github.com/yulinnliu/agent-traffic-control/releases/download/v1.0.0/atc_testkit-0.25.0-py3-none-any.whl
    ```
 
 3. Lock, install, set the hook and check:
