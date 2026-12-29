@@ -251,7 +251,7 @@ def test_the_peak_is_the_largest_sample_and_the_row_has_the_latest(pool: Path, c
             measured.set()
         return value
     monkeypatch.setattr(host, "used_memory", used)
-    with claimed(pool, config, said, need(memory=4 * GIB)) as held:
+    with claimed(pool, config, said, need(memory=4 * GIB), clock=stopped_clock) as held:
         held.watch(host.Tree(None, 0))
         assert measured.wait(SETTLE)
         held.unwatch()
