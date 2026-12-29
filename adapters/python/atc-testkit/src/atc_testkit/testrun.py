@@ -398,7 +398,8 @@ def _worker_request(arguments: Sequence[str], tree: Path, environ: Mapping[str, 
 def granted_arguments(arguments: list[str], grant: host_workers.Grant, want: int,
                       workers: stages.Workers | None) -> tuple[list[str], str]:
     """The arguments with the count the run got, and the ``workers:`` line naming what cut or delayed it (empty for
-    a serial run): ``-n auto``, ``-n logical`` and an ``-n K`` above the grant become the granted count."""
+    a serial run): ``-n auto``, ``-n logical`` and an ``-n K`` above the grant become the granted count. Two or more
+    workers share the tests by ``loadgroup``, as the parallel stage's do, unless an argument names a ``--dist``."""
     option = worker_option(arguments)
     if option is None or workers is None:
         return arguments, ""
@@ -406,6 +407,8 @@ def granted_arguments(arguments: list[str], grant: host_workers.Grant, want: int
     if value in DEFAULT_VALUES or grant.count < want:
         count = 0 if value in DEFAULT_VALUES and grant.count == 1 else grant.count
         arguments = [*arguments[:first], "-n", str(count), *arguments[last + 1:]]
+    if run_workers(arguments) > 1 and not any(item.startswith("--dist") for item in arguments):
+        arguments = [*arguments, "--dist", "loadgroup"]
     return arguments, workers.granted(grant).line()
 
 
@@ -500,6 +503,16 @@ def _related(tree: Path, python: str, base: str, paths: Sequence[str], declared:
     return chosen, len(notes)
 
 
+GROUP_SUFFIX = re.compile(r"(::[^\[@]+(?:\[.*\])?)@[^\]]*$")
+
+
+def failed_tests(result: Result) -> list[str]:
+    """The node IDs of the ``FAILED`` and ``ERROR`` lines of a run, as pytest takes them: without the ``@<group>``
+    that pytest-xdist's ``loadgroup`` appends to a grouped test's."""
+    return [GROUP_SUFFIX.sub(r"\1", line.split(" ", 1)[1].split(" - ", 1)[0]) for line in result.lines
+            if line.startswith(("FAILED ", "ERROR ")) and " " in line]
+
+
 def summary(result: Result | None, log: Path) -> tuple[str, int]:
     """The one console line after a run and the command's exit code; ``None`` is an interrupted wait."""
     if result is None:
@@ -512,8 +525,7 @@ def summary(result: Result | None, log: Path) -> tuple[str, int]:
     status = {0: "PASS", 1: "FAIL", PYTEST_INTERRUPTED: "INTERRUPTED", PYTEST_NO_TESTS: "NO_TESTS"}.get(
         result.code, f"ERROR exit {result.code}")
     counts = next((", ".join(COUNTS.findall(line)) for line in reversed(result.lines) if COUNTS.search(line)), "")
-    failed = [line.split(" ", 1)[1].split(" - ", 1)[0] for line in result.lines
-              if line.startswith(("FAILED ", "ERROR ")) and " " in line]
+    failed = failed_tests(result)
     parts = [status, *([counts] if counts else [])]
     tail = [*([f"failed: {', '.join(failed)}"] if failed else []), f"log: {log}"]
     return f"{' '.join(parts)}; {'; '.join(tail)}", result.code

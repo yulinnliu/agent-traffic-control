@@ -559,7 +559,10 @@ def test_test_run_asks_the_default_or_its_n_cut_by_memory(monkeypatch: pytest.Mo
     default, arguments = testrun._worker_request(["-nauto"], tmp_path, pooled)
     assert (default.count, default.floor()) == (18, 2)
     granted, line = testrun.granted_arguments(arguments, workers.Grant(2, (1, 2), 0, 2, 18, 1, True), 18, default)
-    assert granted == ["-n", "2"]
+    assert granted == ["-n", "2", "--dist", "loadgroup"]
+    for own in (["--dist", "loadfile"], ["--dist=load"]):
+        kept = testrun.granted_arguments([*own, "-n", "4"], workers.Grant(4), 4, stages.Workers(4, "flag"))[0]
+        assert kept == [*own, "-n", "4"]
     assert line == "workers: 2 of 18 (default 18; host budget: 2 of 18 free, 1 run active)"
     assert testrun.granted_arguments(["-n", "0"], workers.Grant(1), 1, None) == (["-n", "0"], "")
     one = workers.Grant(1, (1, 1), 0, 1, 18, 1, True)
@@ -652,7 +655,7 @@ def test_a_flag_above_the_pool_runs_the_pool_size_and_names_it(tmp_path: Path, p
     assert cut.granted(grant).line() == \
         "workers: 2 of 2 (flag 8, memory ceiling: 7.0 GiB available, host pool: 2)"
     assert testrun.granted_arguments(["-n", "8", "tests"], grant, 8, flag) == \
-        (["-n", "2", "tests"], "workers: 2 of 2 (flag 8, host pool: 2)")
+        (["-n", "2", "tests", "--dist", "loadgroup"], "workers: 2 of 2 (flag 8, host pool: 2)")
     budget.release(grant)
     seen: list[list[str]] = []
 

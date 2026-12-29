@@ -1283,7 +1283,12 @@ scratch entries. In order:
    to 2 workers, and a grant of 1 runs in-process as `-n 0`. `-n 0` runs
    serially, and `-n K` runs K, cut by memory and the pool (§ Host worker
    budget). A project's own `-n` in `addopts` comes before the run's option,
-   so the run's option wins. The console shows `LOG <path>` first, then the
+   so the run's option wins. A run of two workers or more adds
+   `--dist loadgroup`, as the parallel stage does (§ Stages): pytest-xdist's
+   default hands out tests in blocks, so a block of slow neighbouring tests
+   can keep one worker busy after the others are done, and the groups of
+   § Stages have no effect. It outranks a `--dist` in `addopts`; one among the
+   pytest arguments is kept. The console shows `LOG <path>` first, then the
    private desktop's exclusion line (§ Private desktop), the `workers:` line
    of a parallel run (§ Stages), and, with `-v`, the output too.
    A run without `-n` is parallel under this testkit; `-n 0` keeps it
@@ -1291,7 +1296,8 @@ scratch entries. In order:
 7. A run that may record input evidence prints its evidence line
    (§ Input evidence). The run's stage-time line (§ Stage times; none after an interrupt), then one summary line, ends the command: `PASS`, `FAIL`, `NO_TESTS`,
    `INTERRUPTED` or `ERROR exit <code>`, pytest's counts, the failed and
-   errored tests by node ID, and the log path. A run that the timeout ends
+   errored tests by node ID, without the `@<group>` that `loadgroup` appends,
+   and the log path. A run that the timeout ends
    prints the log's last fifteen lines and `TIMEOUT` (exit 124); one the
    caller interrupts prints them and `INTERRUPTED` (exit 130). A run that
    stalls prints its `STALL` line with the log's last twenty lines and the

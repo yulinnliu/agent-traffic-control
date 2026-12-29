@@ -135,6 +135,45 @@ def test_the_exit_code_is_pytests(tree: Path, atc_tmp: Path) -> None:
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("form", ["all", "explicit", "related"])
+def test_a_run_distributes_its_tests_by_loadgroup(tree: Path, atc_tmp: Path, form: str) -> None:
+    """In a project whose ``addopts`` name another distribution, which the run's own outranks. A failed grouped test
+    is named as pytest takes it."""
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(tree), *args], check=True, capture_output=True, text=True,
+                              env=git_env).stdout.strip()
+
+    (tree / "pyproject.toml").write_text('[project]\nname = "fixture-name"\nversion = "1"\n\n'
+                                         '[tool.pytest.ini_options]\naddopts = "--dist=loadfile"\n', encoding="utf-8")
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+    (tree / "tests/test_loadgroup.py").write_text(
+        f"{LOADGROUP_TEST}\n\nimport pytest\n\n\n@pytest.mark.xdist_group('g')\ndef test_bad():\n    assert False\n",
+        encoding="utf-8")
+    chosen = {"all": [], "explicit": ["--", "tests"], "related": ["--related", git("rev-parse", "HEAD")]}[form]
+    run = run_command("run", "--scratch", "s", "--task", TASK, "--tree", str(tree), "--python", sys.executable, *chosen)
+    assert re.search(r"^workers: 2 ", run.stdout, re.MULTILINE), run.stdout + run.stderr
+    assert run.stdout.splitlines()[-1].startswith("FAIL 1 failed, "), run.stdout
+    assert "; failed: tests/test_loadgroup.py::test_bad; log: " in run.stdout.splitlines()[-1]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("printed", "named"), [
+    ("tests/a.py::t@g", "tests/a.py::t"),
+    ("tests/a.py::C::t@tests/a.py::C", "tests/a.py::C::t"),
+    ("tests/a.py::t[x@y]@g", "tests/a.py::t[x@y]"),
+    ("tests/a.py::t[x@y]", "tests/a.py::t[x@y]"),
+    ("tests/a@b/c.py::t", "tests/a@b/c.py::t"),
+    ("tests/a@b/c.py", "tests/a@b/c.py"),
+])
+def test_a_failed_test_is_named_without_its_group(printed: str, named: str) -> None:
+    assert testrun.failed_tests(testrun.Result(1, [f"FAILED {printed} - assert 0"])) == [named]
+
+
+@pytest.mark.integration
 def test_a_repository_without_the_lint_config_runs_its_tests_after_the_lint_stage(tree: Path, atc_tmp: Path) -> None:
     git_env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
     for args in (["init", "-q", "-b", "main"], ["add", "-A"],
@@ -844,7 +883,7 @@ def test_a_red_baseline_applies_no_mutant_names_its_failures_and_leaves_nothing_
 @pytest.mark.unit
 def test_the_failed_tests_of_a_run_are_its_failed_and_errored_node_ids() -> None:
     result = testrun.Result(1, ["x", "FAILED tests/a.py::t - assert 0", "ERROR tests/b.py::u", "FAILED"])
-    assert mutant_run.failed_tests(result) == ["tests/a.py::t", "tests/b.py::u"]
+    assert testrun.failed_tests(result) == ["tests/a.py::t", "tests/b.py::u"]
 
 
 @pytest.mark.integration

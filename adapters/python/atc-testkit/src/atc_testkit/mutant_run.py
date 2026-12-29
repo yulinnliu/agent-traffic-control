@@ -226,12 +226,6 @@ class _Tokens:
         self.grant = self.budget.release(self.grant, keep=count, record=False)
 
 
-def failed_tests(result: testrun.Result) -> list[str]:
-    """The node IDs of the ``FAILED`` and ``ERROR`` lines of a run."""
-    return [line.split(" ", 1)[1].split(" - ", 1)[0] for line in result.lines
-            if line.startswith(("FAILED ", "ERROR ")) and " " in line]
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="atc test --mutants", allow_abbrev=False,
@@ -348,8 +342,6 @@ def _baseline(runs: _Runs, stored: Mapping | None, arguments: list[str],
         print(f"BASELINE-OK reused{origin} {stored.get('time', '')} ({stored.get('seconds', 0):.1f}s, workers "
               f"{stored.get('workers', 1)}) {stored.get('summary', '')}", flush=True)
         return ""
-    if testrun.run_workers(arguments) > 1 and not any(item.startswith("--dist") for item in arguments):
-        arguments = [*arguments, "--dist", "loadgroup"]
     if recording is not None and boot is None:
         print(lines.NO_BOOT.format(python=runs.session.python), flush=True)
     try:
@@ -361,7 +353,7 @@ def _baseline(runs: _Runs, stored: Mapping | None, arguments: list[str],
         if recording is not None and boot is not None:
             lines.remove_boot(boot)
     if verdict != SURVIVED:
-        failed = failed_tests(runs.result)
+        failed = testrun.failed_tests(runs.result)
         print(f"BASELINE-RED {summary}" + (f"; failed: {', '.join(failed)}" if failed else ""), flush=True)
         return None
     print(f"BASELINE-OK {summary}", flush=True)
