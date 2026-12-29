@@ -16,8 +16,8 @@ import sys
 import time
 import tomllib
 
-from . import children, config as project_config, desktop, elapsed, host as host_rules, locations, stall, timing, \
-    toolchain as toolchains, workers as host_workers
+from . import children, config as project_config, desktop, elapsed, host as host_rules, locations, pace, stall, \
+    timing, toolchain as toolchains, workers as host_workers
 from .evidence import Stage
 from .toolchain import Toolchain
 
@@ -424,7 +424,7 @@ def open_budget(label: str, environ: Mapping[str, str] | None = None, config: Pa
                                max_wait=host_workers.MAX_WAIT_SECONDS if limit is None else limit,
                                wait_file=Path(wait_file) if wait_file else None, per_worker=per_worker,
                                per_worker_source=origin, memory_key=memory_key(root),
-                               quiet=(settings.quiet, settings.quiet_workers) if settings is not None else None,
+                               quiet=None if settings is None else settings.quiet,
                                inside=around.id if isinstance(around, host_rules.Work) else None)
 
 
@@ -621,14 +621,15 @@ def run_stages(runner: Sequence[str], paths: Sequence[str], *, cwd: Path | str, 
                 print(granted.line(), slack_line(env), sep="\n", flush=True)
             options = [*options_for(stage), *stall_options(toolchain, stall.seconds(env))]
             command = toolchain.stage_command(runner, stage, stage_workers(stage, granted.count), options, own)
-            started, stalled = time.monotonic(), None
+            started, slowed, stalled = time.monotonic(), pace.slowed(), None
             try:
                 code = run(command, cwd=cwd, env=env, log=log, private=private_desktop(stage))
             except stall.Stalled as stop:
                 stalled, code = stop, stall.EXIT
             if clock is not None:
                 clock.stage(stage.name, time.monotonic() - started, granted.count if parallel else 1,
-                            STALL if stalled else stage_result(code, toolchain.no_tests_exit), log=log)
+                            STALL if stalled else stage_result(code, toolchain.no_tests_exit), log=log,
+                            slowed=pace.slowed() - slowed)
             if stalled is not None:
                 return Outcome(STALL, stage, stall.EXIT, log, stalled)
             if code not in (0, toolchain.no_tests_exit):

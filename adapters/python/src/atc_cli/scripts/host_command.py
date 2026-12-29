@@ -4,35 +4,45 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterator
+import contextlib
 import json
 import os
 from pathlib import Path
 import sys
 import time
 
-from atc_testkit import host, locations, stages, workers
+from atc_testkit import cores, host, locations, pace, stages, workers
 
 import cli_conventions
 import managed_worktree as hw
 import task_records
 from cli_conventions import Refusal
+from run_command import next_time
 
 ROOT = hw.ROOT
-LACKS = {host.MEMORY: "memory", host.PROCESSORS: "processors", host.GRAPHICS: "the graphics card", host.SERVER: "its server",
+AUTO = "auto"
+LACKS = {host.MEMORY: "memory", host.PROCESSORS: "processors", host.GRAPHICS: "the graphics card",
+         host.CARD: "the graphics card, used by another program or not read yet", host.SERVER: "its server",
          host.QUIET: "the end of a quiet window", host.ORDER: "a place kept before it"}
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc host", allow_abbrev=False, **cli_conventions.form(
-        "Show what runs and waits on this host, or change the order.",
+        "Show what runs and waits on this host, or change the order or the pace.",
         "It lists the work registered by atc run and by verifications; the test runs that hold workers are in\n"
         "atc doctor -v. --first covers what waits under the name and what arrives later the same day; the last\n"
-        "call wins, and running work is never stopped.",
+        "call wins, and running work is never stopped. --pace sets how far running work gives way to other\n"
+        "programs; running work follows within 5 seconds.",
         exit="0 OK; 1 STOP; 2 ERROR; 9 a refusal of the host's settings or worker pool",
         see="docs/WORKFLOW.md § Sharing the host"))
     order = parser.add_mutually_exclusive_group()
     order.add_argument("--first", metavar="NAME", help="this task or project goes first until midnight")
     order.add_argument("--clear", action="store_true", help="back to the normal order")
+    order.add_argument("--pace", choices=(pace.LOW, pace.FULL, AUTO),
+                       help="give way now, take the whole host, or go by the settings again")
+    parser.add_argument("--until", type=cli_conventions.clock_time, metavar="HH:MM",
+                        help="when --pace low or full ends; 3 hours from now when absent")
     cli_conventions.add_json(parser)
     return parser
 
@@ -50,8 +60,10 @@ def reading(environ: dict[str, str], now: float) -> dict:
     """The registered work, the running and the waiting in their order, as `--json` prints it."""
     settings = host.settings(environ)
     found = host.look(environ, settings)
-    verdicts = host.startable(found, settings, now)
-    first = host.named_first(stages.pool_directory(environ), now)
+    directory = stages.pool_directory(environ)
+    paced, read = pace.look(directory, settings, now)
+    verdicts = host.startable(found, settings, now, paced.pace == pace.LOW)
+    first = host.named_first(directory, now)
 
     def shown(work: host.Work) -> dict:
         need = work.need
@@ -63,7 +75,20 @@ def reading(environ: dict[str, str], now: float) -> dict:
             "waiting": [{**shown(work), "place": place, "lacks": sorted(verdicts[work.id].lacks),
                          "kept": host.is_kept(work, found, settings, now)}
                         for place, work in enumerate(host.in_order(found, settings, now), 1)],
-            "first": None if first is None else {"name": first[0], "until": first[1]}}
+            "first": None if first is None else {"name": first[0], "until": first[1]},
+            "pace": {"pace": paced.pace, "cause": paced.cause, "entry": paced.entry, "until": paced.until,
+                     "moves": cores.movable(), "read": read}}
+
+
+def pace_line(found: dict) -> str:
+    """``low: quiet window to 09:30`` of the field ``pace``."""
+    shown = found["pace"]
+    line = pace.text(pace.Pace(shown["pace"], shown["cause"], shown["until"], shown["entry"]))
+    if shown["cause"] is None and not shown["read"]:
+        line += "; the running programs were not read"
+    if shown["pace"] == pace.LOW and not shown["moves"]:
+        line += "; running work is not moved"
+    return line
 
 
 def running_line(work: dict) -> str:
@@ -88,25 +113,44 @@ def waiting_line(work: dict) -> str:
 def lines(found: dict) -> list[str]:
     first = found["first"]
     return [f"OK host: {len(found['running'])} runs, {len(found['waiting'])} wait; "
-            f"first: {first['name'] if first else 'none'}",
+            f"first: {first['name'] if first else 'none'}", f"  pace   {pace_line(found)}",
             *map(running_line, found["running"]), *map(waiting_line, found["waiting"])]
 
 
 def change(directory: Path, first: str | None, size: int) -> None:
     """Name ``first`` as what goes first; with ``None``, nothing."""
     pool = workers.Pool(directory, size)
-    try:
+    with _writing(pool.directory / host.FIRST_FILE):
         if first is None:
             host.clear_first(pool.directory)
         else:
             host.put_first(pool.directory, first, time.time())
+
+
+def set_pace(directory: Path, chosen: str, until: float | None, size: int) -> tuple[str, str]:
+    """Set the pace by hand to ``until``, or go back to the settings with ``auto``; the verdict and its line."""
+    pool = workers.Pool(directory, size)
+    with _writing(pool.directory / pace.HAND_FILE):
+        pace.put_hand(pool.directory, None if chosen == AUTO else chosen, until)
+    if chosen == AUTO:
+        return "RESET", "RESET host pace"
+    return "UPDATED", f"UPDATED host pace: {chosen} until {host.clock_time(until)}"
+
+
+@contextlib.contextmanager
+def _writing(path: Path) -> Iterator[None]:
+    try:
+        yield
     except OSError as error:
-        raise Refusal("WRITE_FAILED", f"{pool.directory / host.FIRST_FILE}: {error.strerror or error}",
+        raise Refusal("WRITE_FAILED", f"{path}: {error.strerror or error}",
                       "make the file writable, then run it again", cli_conventions.ERROR) from error
 
 
 def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.until is not None and args.pace not in (pace.LOW, pace.FULL):
+        parser.error("--until goes with --pace low or --pace full")
     environ = dict(os.environ) if environ is None else environ
     try:
         verdict, said = "OK", None
@@ -115,6 +159,11 @@ def main(argv: list[str] | None = None, root: Path = ROOT, environ: dict[str, st
             change(stages.pool_directory(environ), name, host.settings(environ).pool)
             verdict, said = (("RESET", "RESET host order") if name is None
                              else ("UPDATED", f"UPDATED host order: {name} first until midnight"))
+        if args.pace is not None:
+            now = time.time()
+            verdict, said = set_pace(stages.pool_directory(environ), args.pace,
+                                     now + pace.HAND_SECONDS if args.until is None else next_time(args.until, now),
+                                     host.settings(environ).pool)
         if args.json:
             print(json.dumps({"verdict": verdict, **reading(environ, time.time())}, indent=2))
         else:

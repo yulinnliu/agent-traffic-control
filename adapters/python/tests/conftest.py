@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from atc_testkit import locations, owner, stages, workers
+from atc_testkit import card, locations, owner, stages, workers
 
 pytest_plugins = ("atc_testkit.plugin",)
 
@@ -71,6 +71,12 @@ def _no_host_worker_pool(monkeypatch: pytest.MonkeyPatch, _test_worker_pool: Pat
                         lambda environ: named(environ) if environ.get(workers.POOL_DIRECTORY) else _test_worker_pool)
     for name in (workers.HELD, workers.WAIT_FILE, workers.MAX_WAIT):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_host_graphics_card(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Graphics work a test registers in process does not wait for what the host's own card shows."""
+    monkeypatch.setattr(card, "present", lambda: False)
 
 
 @pytest.fixture(autouse=True)

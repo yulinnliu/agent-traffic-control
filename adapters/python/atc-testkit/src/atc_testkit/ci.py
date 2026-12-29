@@ -20,7 +20,7 @@ import threading
 
 import pytest
 
-from . import config, desktop_guard, isolation, locations, python_toolchain, stages, stall, timing
+from . import config, desktop_guard, isolation, locations, pace, python_toolchain, stages, stall, timing
 from .evidence import Stage
 
 REPORT_LIMIT = 4000  # characters of a failing report kept, counted from its end where the exception line sits
@@ -130,6 +130,11 @@ def _self_command() -> list[str]:
 
 def run_all_stages(paths: Sequence[str], workers: int | None, run: stages.Run = stages.run_logged) -> int:
     """The three stages, each its own process; a run in which every stage collects no test is refused."""
+    with pace.following(os.environ, stall.say_error):
+        return _run_all_stages(paths, workers, run)
+
+
+def _run_all_stages(paths: Sequence[str], workers: int | None, run: stages.Run) -> int:
     logs = Path(stages.LOG_DIRECTORY)
     refused = stages.refuse_log_directory(logs)
     if refused:

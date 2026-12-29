@@ -327,7 +327,8 @@ def list_processes() -> list[HostProcess]:
 ANCESTORS_MOST = 64
 
 
-def _windows_parents() -> dict[int, int]:
+def _windows_entries() -> list[tuple[int, int, str]]:
+    """Every process of the system by the toolhelp snapshot: its ID, its parent's and its file name."""
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
     kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
@@ -337,17 +338,21 @@ def _windows_parents() -> dict[int, int]:
     snapshot = kernel.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if snapshot in (None, wintypes.HANDLE(-1).value):
         raise ctypes.WinError(ctypes.get_last_error())
-    parents: dict[int, int] = {}
+    entries: list[tuple[int, int, str]] = []
     try:
         entry = _ProcessEntry()
         entry.dwSize = ctypes.sizeof(_ProcessEntry)
         more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
         while more:
-            parents[int(entry.th32ProcessID)] = int(entry.th32ParentProcessID)
+            entries.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID), entry.szExeFile))
             more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snapshot)
-    return parents
+    return entries
+
+
+def _windows_parents() -> dict[int, int]:
+    return {pid: parent for pid, parent, _name in _windows_entries()}
 
 
 def _windows_created(pid: int) -> int | None:

@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 
-from . import elapsed, evidence, inputs, isolation, lint, locations, managed, scratch, stages, stall, timing, \
+from . import elapsed, evidence, inputs, isolation, lint, locations, managed, pace, scratch, stages, stall, timing, \
     workers as workers_module
 from .git import SelectionError, baseline_deltas, changed_paths, git_env
 from .project import Project, StaticCheck
@@ -326,31 +326,34 @@ class _Checks:
         self.project, self.work, self.isolated, self.run_logged = project, work, isolated, run
         self.workers, self.budget, self.clock = workers, budget, clock
         self.reuse: _Reuse | None = None
-        self.check_seconds, self.checks_run = 0.0, 0
+        self.check_seconds, self.checks_slowed, self.checks_run = 0.0, 0.0, 0
 
     def row(self, row: _Row | StaticCheck, name: str | None = None) -> None:
         log = self.work / f"{(name or row.token).lower()}.log"
-        started = time.monotonic()
+        started, slowed = time.monotonic(), pace.slowed()
         env = {**self.isolated.environment("static"), stall.STAGE_NAME: (name or row.token).lower()}
         try:
             code = self.run_logged(list(row.argv), cwd=self.project.root / row.cwd, env=env, log=log)
         except stall.Stalled as stalled:
-            self.check_seconds += time.monotonic() - started
-            self.checks_run += 1
+            self._ran(started, slowed)
             self.report_checks(stall.TOKEN)
             raise _stall_refusal(stalled) from None
-        self.check_seconds += time.monotonic() - started
-        self.checks_run += 1
+        self._ran(started, slowed)
         if code:
             self.report_checks("FAIL")
             raise VerifyError(row.token, f"{' '.join(row.argv)} exited {code}; log {log}",
                               *(lint.failures if row.token == lint.TOKEN else stages.failure_lines)(log))
 
+    def _ran(self, started: float, slowed: float) -> None:
+        self.check_seconds += time.monotonic() - started
+        self.checks_slowed += pace.slowed() - slowed
+        self.checks_run += 1
+
     def report_checks(self, result: str = "PASS") -> None:
         """The static checks run since the last report, as one ``checks`` stage of the clock."""
         if self.clock is not None and self.checks_run:
-            self.clock.stage(CHECKS_STAGE, self.check_seconds, 1, result)
-        self.check_seconds, self.checks_run = 0.0, 0
+            self.clock.stage(CHECKS_STAGE, self.check_seconds, 1, result, slowed=self.checks_slowed)
+        self.check_seconds, self.checks_slowed, self.checks_run = 0.0, 0.0, 0
 
     def select(self, kind: str, reasons: Sequence[str], changed: int) -> None:
         """The run's selection on the clock's records (docs/TESTKIT.md § Stage times)."""
@@ -525,6 +528,16 @@ def main(project: Project, environ: Mapping[str, str] | None = None, run: stages
     environ = os.environ if environ is None else environ
     if environ.get(inputs.CLASSIFY):
         return _classify(project, environ[inputs.CLASSIFY])
+    with pace.following(environ, _say):
+        return _verify(project, environ, run)
+
+
+def _say(line: str) -> None:
+    """To stdout: the first line on stderr is a refusal's token."""
+    stall.say(line, sys.stdout)
+
+
+def _verify(project: Project, environ: Mapping[str, str], run: stages.Run) -> int:
     work = None
     try:
         isolation.drop_hami_variables(os.environ)

@@ -251,7 +251,7 @@ read it, and any version may change it. Among them:
 | Result | Left out | Why |
 | --- | --- | --- |
 | `doctor` | `worker_pool`, `host`, `memory`, `leftovers`, `checks[].follows` | readings of the host, whose checks carry their conclusion |
-| `host` | `running`, `waiting`, `first` | readings of the host |
+| `host` | `running`, `waiting`, `first`, `pace` | readings of the host |
 | `test --timings` | `groups` | figures for a person |
 | `task cost`, `task close` | `tasks[].roles`, `mean`, `cost`, `cost_lines` | the lines of the cost store as stored, and figures from them |
 | `task close` | `counts` | counts of `items` |
@@ -289,7 +289,7 @@ its own version, and those of `atc-maintain` follow none.
 | `guard`, the hook, `policy render` | `ALTERNATES_PRESENT`, `BASELINE_INVALID`, `BASELINE_MISSING`, `COMPOSE_BUSY`, `COMPOSE_FAILED`, `COMPOSE_TIMEOUT`, `ENTRY_MISSING`, `ENTRY_OUTDATED`, `INSTALL_FAILED`, `MAIN_UNREADABLE`, `NO_POLICY`, `POLICY_INVALID`, `POLICY_TOO_LARGE`, `REPLACE_REFS_PRESENT`, `ROOT_POLICY`, `SETTINGS_INVALID`, `USAGE` |
 | `doctor` | `ATC_BEHIND_MAIN`, `ATC_BEHIND_RELEASE`, `ATC_BELOW_MIN`, `ATC_ENV_IN_USE`, `ATC_SKEW_UNKNOWN`, `NOTE`, `NOT_READY`, `WARN` |
 | The worktree audit of `task list -v` | `KEEP`, `MAIN_CHECKOUT`, `NOT_A_WORKTREE`, `REMOVABLE`, `SAFE_TO_REMOVE` |
-| First words of a line beside the verdict | `END`, `FAILED`, `PROBLEM`, `START`, `STEP`, `WAIT`, `WARNING` |
+| First words of a line beside the verdict | `END`, `FAILED`, `PACE`, `PROBLEM`, `START`, `STEP`, `WAIT`, `WARNING` |
 
 ## Flags and names
 

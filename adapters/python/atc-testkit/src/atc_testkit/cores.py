@@ -1,12 +1,13 @@
 """Windows may hold a process to the efficiency cores; a run's processes opt out (docs/TESTKIT.md § Processor use)."""
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 import contextlib
 import ctypes
 import os
 import threading
 import time
+from typing import NamedTuple
 
 POWER_THROTTLING = 4  # ProcessPowerThrottling
 EXECUTION_SPEED = 1
@@ -18,6 +19,10 @@ PROCESS_ID_LIST = 3  # JobObjectBasicProcessIdList
 COMPLETION_PORT = 7  # JobObjectAssociateCompletionPortInformation
 NEW_PROCESS = 6  # JOB_OBJECT_MSG_NEW_PROCESS
 WAIT_TIMEOUT = 258
+EXTENDED_LIMITS = 9  # JobObjectExtendedLimitInformation
+LIMIT_AFFINITY = 0x10  # JOB_OBJECT_LIMIT_AFFINITY
+CPU_SET_INFORMATION = 0  # CpuSetInformation
+LEAST_CORES = 4  # physical cores below which no part of them is set apart
 SWEEP_SECONDS = 0.5
 LISTED_MOST = 4096
 
@@ -117,6 +122,147 @@ def process_working_sets(pids: Iterable[int]) -> dict[int, int]:
         finally:
             kernel.CloseHandle(handle)
     return sizes
+
+
+def below_normal() -> int:
+    """The creation flag that starts a process at ``BelowNormal`` when this one runs at ``Normal``; else, and outside
+    Windows, 0. Without a flag Windows starts it at ``Normal``, or at this one's priority where that is lower."""
+    if os.name != "nt":
+        return 0
+    from ctypes import wintypes
+    kernel = _kernel()
+    kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+    return BELOW_NORMAL if kernel.GetPriorityClass(CURRENT_PROCESS) == NORMAL else 0
+
+
+def limit_structure():
+    """``JOBOBJECT_EXTENDED_LIMIT_INFORMATION``."""
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                    ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
+                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    return Extended
+
+
+class Processor(NamedTuple):
+    """One logical processor: its group, its index and its core's within the group, and its efficiency class, which
+    is higher for a faster core."""
+    group: int
+    index: int
+    core: int
+    efficiency: int
+
+
+class Masks(NamedTuple):
+    """Affinity masks: every processor, and those work keeps to at a ``low`` pace."""
+    full: int
+    low: int
+
+
+def split(processors: Sequence[Processor]) -> Masks | None:
+    """The masks of a machine with ``processors``: ``low`` is every core slower than the fastest kind, or the last
+    third of the cores, rounded up, where all are alike. ``None`` with fewer than ``LEAST_CORES`` cores or more than
+    one processor group."""
+    cores = sorted({processor.core for processor in processors})
+    if len(cores) < LEAST_CORES or len({processor.group for processor in processors}) != 1:
+        return None
+    fastest = max(processor.efficiency for processor in processors)
+    low = ({processor.core for processor in processors if processor.efficiency < fastest}
+           or set(cores[-len(cores) // 3:]))
+    return Masks(sum(1 << processor.index for processor in processors),
+                 sum(1 << processor.index for processor in processors if processor.core in low))
+
+
+def _processors() -> list[Processor]:
+    """The machine's processors, whatever this process is confined to; none outside Windows or when they cannot be
+    read."""
+    if os.name != "nt":
+        return []
+    from ctypes import wintypes
+
+    class CpuSet(ctypes.Structure):
+        _fields_ = [("Size", wintypes.DWORD), ("Type", wintypes.DWORD), ("Id", wintypes.DWORD), ("Group", wintypes.WORD),
+                    *((name, ctypes.c_ubyte) for name in (
+                        "LogicalProcessorIndex", "CoreIndex", "LastLevelCacheIndex", "NumaNodeIndex",
+                        "EfficiencyClass", "AllFlags")),
+                    ("Reserved", wintypes.DWORD), ("AllocationTag", ctypes.c_uint64)]
+
+    try:
+        kernel = _kernel()
+        ask = kernel.GetSystemCpuSetInformation
+        ask.argtypes = [ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG), wintypes.HANDLE, wintypes.ULONG]
+        length = wintypes.ULONG()
+        ask(None, 0, ctypes.byref(length), None, 0)
+        data = ctypes.create_string_buffer(length.value)
+        if not length.value or not ask(data, length, ctypes.byref(length), None, 0):
+            return []
+    except (OSError, AttributeError):
+        return []
+    found, offset = [], 0
+    while offset + ctypes.sizeof(CpuSet) <= length.value:
+        entry = CpuSet.from_buffer_copy(data, offset)
+        if entry.Type == CPU_SET_INFORMATION:
+            found.append(Processor(entry.Group, entry.LogicalProcessorIndex, entry.CoreIndex, entry.EfficiencyClass))
+        offset += max(entry.Size, 1)
+    return found
+
+
+def masks() -> Masks | None:
+    """The machine's masks (``split``); ``None`` where it gives no answer."""
+    return split(_processors())
+
+
+def own_mask() -> int:
+    """The processors this process may use; 0 when they cannot be read."""
+    if os.name != "nt":
+        return 0
+    from ctypes import wintypes
+    own, system = ctypes.c_size_t(), ctypes.c_size_t()
+    try:
+        kernel = _kernel()
+        kernel.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(ctypes.c_size_t)] * 2]
+        if not kernel.GetProcessAffinityMask(CURRENT_PROCESS, ctypes.byref(own), ctypes.byref(system)):
+            return 0
+    except (OSError, AttributeError):
+        return 0
+    return own.value
+
+
+def movable() -> bool:
+    """Whether this process may move work: the machine has masks and the process is on all processors itself."""
+    found = masks()
+    return found is not None and own_mask() == found.full
+
+
+def confine(job_handle: int, mask: int) -> bool:
+    """Set the affinity of every process of the Job to ``mask`` and keep its other limits; whether Windows took it.
+
+    Setting a Job's limits replaces all its flags, so they are read first: without its kill-on-close flag the tree
+    would outlive its holder."""
+    from ctypes import wintypes
+    try:
+        kernel = _kernel()
+        kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        limits = limit_structure()()
+        if not kernel.QueryInformationJobObject(job_handle, EXTENDED_LIMITS, ctypes.byref(limits),
+                                                ctypes.sizeof(limits), None):
+            return False
+        limits.BasicLimitInformation.LimitFlags |= LIMIT_AFFINITY
+        limits.BasicLimitInformation.Affinity = mask
+        return bool(kernel.SetInformationJobObject(job_handle, EXTENDED_LIMITS, ctypes.byref(limits),
+                                                   ctypes.sizeof(limits)))
+    except (OSError, AttributeError):
+        return False
 
 
 class _Association(ctypes.Structure):

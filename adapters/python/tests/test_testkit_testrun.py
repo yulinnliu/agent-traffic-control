@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import host_setup
 from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, mutant_baseline, mutant_run,
                          python_toolchain, scratch, stages, stall, testrun, workers)
 from atc_testkit.locations import Refusal
+import pace_setup
 
 TASK = "ATC-0044"
 # A child process runs the scratch run or the mutant run; a refusal is printed as ``TOKEN detail`` with its exit code.
@@ -1704,3 +1706,14 @@ def test_a_quiet_window_cuts_a_run_and_a_mutant_run(export: Export, tmp_path: Pa
     assert cut("flag 3", testrun.run, *run, "-n", "3", "tests")
     assert cut("default 4", mutant_run.run, export.place.name, export.sha, str(export.worktree), str(listing), *common,
                "--tests", "tests")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("logged", [True, False], ids=["atc test", "a mutant"])
+def test_a_slowed_test_run_and_mutant_time_out_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     logged: bool) -> None:
+    pace_setup.following(monkeypatch, tmp_path)
+    command, started = [sys.executable, "-c", "import time; time.sleep(120)"], time.monotonic()
+    result = (testrun._logged(command, tmp_path, os.environ, False, 1.0, tmp_path / "x.log", False) if logged
+              else testrun.capture(command, tmp_path, os.environ, False, 1.0))
+    assert result.code is None and time.monotonic() - started >= 4

@@ -14,7 +14,7 @@ import sys
 import time
 import xml.etree.ElementTree as ElementTree
 
-from . import elapsed, inputs, lines, mutant_baseline, scratch, stages, testrun, timing
+from . import elapsed, inputs, lines, mutant_baseline, pace, scratch, stages, stall, testrun, timing
 from . import workers as host_workers
 from .git import git_env
 from .locations import Refusal
@@ -212,8 +212,9 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
     worker tokens for the baseline, and then what the mutants still to run can use (docs/TESTKIT.md § Host worker
     budget).
     """
-    with contextlib.ExitStack() as stack:
-        return _run(build_parser().parse_args(argv), os.environ if environ is None else environ, stack)
+    args, environ = build_parser().parse_args(argv), os.environ if environ is None else environ
+    with pace.following(environ, stall.say_error), contextlib.ExitStack() as stack:
+        return _run(args, environ, stack)
 
 
 @dataclass
@@ -320,7 +321,7 @@ class _Runs:
             junit.unlink(missing_ok=True)
         self.attempts += 1
         tests = testrun.distinct_tests(tests)
-        started = time.monotonic()
+        started, slowed = time.monotonic(), pace.slowed()
         result = execute(str(session.tree), str(session.place), session.python,
                          ["-x", *options, *lines.arguments(tests, session.place, f"{self.attempts:03d}")],
                          session.environ, task=session.args.task, timeout=MUTANT_SECONDS, junit=junit,
@@ -328,7 +329,8 @@ class _Runs:
         verdict = _verdict(result, junit)
         word = verdict[0] if stage != BASELINE_STAGE else ("PASS" if verdict[0] == SURVIVED else "FAIL")
         self.result, self.seconds = result, time.monotonic() - started
-        self.clock.stage(stage, self.seconds, testrun.run_workers([*options, *tests]), word, summary=verdict[1])
+        self.clock.stage(stage, self.seconds, testrun.run_workers([*options, *tests]), word, summary=verdict[1],
+                         slowed=pace.slowed() - slowed)
         return verdict
 
 

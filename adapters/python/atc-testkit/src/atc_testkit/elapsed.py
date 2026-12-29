@@ -10,7 +10,7 @@ import re
 import subprocess
 import time
 
-from . import __version__
+from . import __version__, pace
 
 FILE = "timings.jsonl"
 TASK_VARIABLE = "ATC_TASK"
@@ -30,9 +30,10 @@ SUMMARY_LINES = 200
 GIT_TIMEOUT = 10
 
 
-def line(stage: str, seconds: float, workers: int, result: str) -> str:
-    """``ELAPSED <stage> <seconds>s workers <n> <result>``."""
-    return f"{PREFIX} {stage} {seconds:.1f}s workers {workers} {result}"
+def line(stage: str, seconds: float, workers: int, result: str, slowed: float = 0.0) -> str:
+    """``ELAPSED <stage> <seconds>s workers <n> <result>[ slowed <n>s]``."""
+    text = f"{PREFIX} {stage} {seconds:.1f}s workers {workers} {result}"
+    return f"{text} slowed {slowed:.0f}s" if slowed >= pace.NOTED else text
 
 
 def counts(text: str) -> dict[str, int | None]:
@@ -118,17 +119,19 @@ class Clock:
         self.notes.setdefault(stage, {}).update(values)
 
     def stage(self, stage: str, seconds: float, workers: int, result: str, log: Path | None = None,
-              summary: str | None = None, show: bool = True) -> str:
+              summary: str | None = None, show: bool = True, slowed: float = 0.0) -> str:
         """Print the stage's line (unless not ``show``) and append its record; a record that cannot be written is
-        skipped. The test counts come from ``summary``, else from ``log``."""
-        shown = line(stage, seconds, workers, result)
+        skipped. The test counts come from ``summary``, else from ``log``; ``slowed`` is the part of ``seconds``
+        at a low pace."""
+        shown = line(stage, seconds, workers, result, slowed)
         if show:
             print(shown, flush=True)
         if self.directory is not None:
             tally = counts(summary) if summary is not None else log_counts(log)
             append(self.directory / FILE, {
                 "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "task": self.task, "sha": self.sha,
-                "command": self.command, "stage": stage, "seconds": round(seconds, 1), "workers": workers,
+                "command": self.command, "stage": stage, "seconds": round(seconds, 1),
+                "slowed_seconds": round(slowed, 1), "workers": workers,
                 "result": result, "reused_files": None, "run_files": None, **self.fields, **tally,
                 **self.notes.get(stage, {}),
             })

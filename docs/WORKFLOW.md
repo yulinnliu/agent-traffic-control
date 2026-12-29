@@ -156,8 +156,9 @@ verdict lines and the `--json` object; `--check` prints no step line.
 A run that needs the verifier first waits for its start (§ Sharing the host),
 before it takes the repository's Integration Slot, so `atc sync` of the project
 goes on meanwhile. After a wait it reads `main` anew. The wait is outside the
-verifier's timeout. A run that has waited `host_verification_max_wait_minutes`
-stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main` unchanged), judges nothing
+verifier's timeout. While the host runs the verifier at a reduced pace, its
+timeout counts a quarter of the time (§ Sharing the host). A run that has waited
+`host_verification_max_wait_minutes` stops with `VERIFIER_TURN_TIMEOUT` (exit 3, `main` unchanged), judges nothing
 and writes no record. A reused verification and a records-only range wait for
 nothing, and neither does a verifier run inside another verification or a test
 run; inside `atc run` it stops with `HOST_NESTED`. The verifier's program is
@@ -347,21 +348,60 @@ verification takes its workers from the pool itself, one verification at a time;
 one of a project named in `host_outside_pool` takes the number given there,
 whatever it is.
 
+Running work gives way to programs and at times the user names. While a program
+of `host_yield_programs` runs, and inside a quiet window, the pace is `low`: all
+running work, tests included, moves to the processor's efficiency cores (without
+such cores, the last third of its cores) and goes on there. It moves back within
+5 seconds after the program ended. Nothing is stopped or started again. What a
+program uses does not matter, only that it runs: name one that suffers beside
+test runs. Programs are looked for on Windows only. The settings (`ATC_HOME.md`
+§ Host settings) are read when a run starts: a program added to the list later
+counts from the next run on, and `atc host --pace low` helps meanwhile. With a
+bad value in them the pre-push gate and the verifier's stages, and a test run
+with the worker pool turned off, run on without giving way and say so in a
+`WARNING` line.
+
+While the pace is `low`:
+
+- the limits on running work (the verifier's timeout, `atc test`'s, the stall
+  limit) count a quarter of the time, so a hung run ends after 4 times its limit
+  at most, and a sound one that uses most of its limit at `full` can reach it;
+  limits on waits run on;
+- new test runs start with as many workers as there are efficiency cores;
+- a verification that lacks memory starts once its place is kept, whatever else
+  runs; an `atc run` waits until its memory is free.
+
+`PACE` lines name each change and its cause while work runs, on stderr, and for
+a verifier in its log. The `END` line says how long the work was slowed. A test
+with a short time limit of its own can fail for being slowed; the run then says
+that it was.
+
+`atc host --pace low` gives way at once, `--pace full` takes the whole host, and
+`--pace auto` goes back to the settings. The first two end at `--until HH:MM`,
+or after 3 hours. By hand goes before the settings. `--pace full` opens no
+window.
+
 Work starts when the host has its memory, its graphics memory, its processors
 and the server it names, and when it would end before the next quiet window. Two
 kinds of work do not wait for that: an `atc run` of 1 or 2 processors without
 graphics memory starts inside a window too, and work longer than the longest
 time between two windows less 10 minutes starts at any time outside one; its
 `START` line names the window it runs into. When nothing else runs, the first
-one that no window holds back starts whatever memory it claims, and its `START`
-line says when memory is tight.
+one that neither a window nor another program's use of the graphics card holds
+back starts whatever memory it claims, and its `START` line says when memory is
+tight; not so while the pace is `low` (above). Graphics work also waits while
+another program uses the graphics card, by the card's own figure from
+`nvidia-smi`, for at least 15 seconds of readings; where that tool is missing,
+only the claims count, and the `START` line says so.
 
 Among those that wait, what `atc host --first` names goes first, then what has a
 `--finish-by HH:MM`, then work that has waited `host_keep_place_minutes`, then
 the shorter, then the earlier. Later work may start first when it fits, until
 the place of the earlier one is kept, which is after `host_keep_place_minutes`,
 and at once for what `--first` names: then nothing after it starts that takes
-what it lacks. What a window holds back keeps nothing from the others.
+what it lacks. Two kinds of work keep nothing from the others even then:
+graphics work while another program uses the card, and at a `low` pace an `atc
+run` that lacks memory. What a window holds back keeps nothing from the others.
 
 A wait has an end. An `atc run` that has waited `host_run_max_wait_minutes`
 stops with `HOST_WAIT_TIMEOUT`, and one that can no longer end by its

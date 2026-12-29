@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from atc_testkit import host, locations, workers
+from atc_testkit import cores, host, locations, workers
 
 import cli_conventions
 import managed_worktree as hw
@@ -90,7 +90,7 @@ def passed_on(code: int) -> int:
 
 def run_command(command: list[str], environ: dict[str, str], claim: host.Claim) -> int:
     """Run ``command`` with this process's streams and end its whole tree; an interrupt ends it too and passes on."""
-    options = {} if os.name == "nt" else {"start_new_session": True}
+    options = {"creationflags": cores.below_normal()} if os.name == "nt" else {"start_new_session": True}
     process = subprocess.Popen(command, env=environ, **options)
     job = workers.StageJob(process)
     code = None

@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from atc_testkit import workers
+from atc_testkit import pace, workers
 
 import doctor
 import git_integrate as gi
 import integration_candidate
+import pace_setup
 import verifier_run
 
 pytestmark = pytest.mark.integration
@@ -216,10 +217,77 @@ def test_the_verifiers_job_is_swept_once_adopted_and_closed_after_the_sweep_stop
     monkeypatch.setattr(verifier_run, "_kernel32", lambda: _Kernel(calls, assigned))
     monkeypatch.setattr(verifier_run.cores, "Sweeper", lambda handle: _Recorder(calls, handle))
     tree = verifier_run._ProcessTree.__new__(verifier_run._ProcessTree)
-    tree.job, tree.sweeper, tree.warning = 77, None, None
+    tree.job, tree.sweeper, tree.warning, tree.held = 77, None, None, None
     tree.adopt(type("Process", (), {"_handle": 5})())
     tree.close()
     if assigned:
         assert calls == [("sweeper", 77), "start", "stop", ("close", 77)] and tree.warning is None
     else:
         assert calls == [("close", 77)] and tree.sweeper is None and "job assignment" in tree.warning
+
+
+# At a low pace (docs/WORKFLOW.md § Sharing the host)
+
+def spent(timeout: float, *steps: tuple[float, float, float]) -> verifier_run.RunClock:
+    clock = verifier_run.RunClock(timeout)
+    for step in steps:
+        clock.step(*step)
+    return clock
+
+
+def test_a_slowed_verifier_ends_after_four_times_its_limit() -> None:
+    assert not spent(100, (99.9, 99.9, 0)).over and spent(100, (100, 100, 0)).over
+    assert not spent(100, *[(100, 25, 0)] * 3, (99, 24.75, 0)).over and spent(100, *[(100, 25, 0)] * 4).over
+
+
+def test_queued_time_at_low_is_not_multiplied() -> None:
+    queued = spent(100, (100, 25, 100))
+    assert (queued.spent, queued.left) == (0, 100 + verifier_run.WAIT_GRACE)
+    queued.step(100, 25, 200)
+    assert queued.spent == 25  # past the limit a second in the queue counts as one of running
+    assert spent(100, (10, 2.5, 4)).spent == pytest.approx(1.5)  # a step partly in the queue
+    late = spent(100, (5, 1.25, 8), (5, 1.25, 8))  # the total was written after the looks it belongs to
+    assert late.spent == pytest.approx(1.25 * 2 / 5)
+    assert spent(100, (0, 0, 0)).spent == 0
+
+
+@pytest.mark.parametrize(("body", "queued", "limit", "least"), [
+    ("time.sleep(4)", None, 3.0, None), ("time.sleep(120)", None, 1.0, 4), ("time.sleep(120)", "1", 1.0, 5)],
+    ids=["within four times", "hung", "hung after its queue"])
+def test_run_verifier_ends_by_the_paced_clock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str,
+                                              queued: str | None, limit: float, least: int | None) -> None:
+    monkeypatch.setattr(verifier_run, "WAIT_GRACE", 0.0)
+    pace_setup.following(monkeypatch, tmp_path)
+    wait_file = tmp_path / "wait.txt"
+    if queued:
+        wait_file.write_text(queued, encoding="utf-8")
+    begun = time.monotonic()
+    code, *_ = verifier_run.run_verifier(verifier(tmp_path, body), tmp_path, dict(__import__("os").environ), limit,
+                                         tmp_path, wait_file)
+    took = time.monotonic() - begun
+    if least is None:
+        assert code == 0 and took >= 4
+    else:
+        assert code is None and took >= least
+
+
+def test_the_verifiers_job_joins_and_leaves_the_pacer(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list = []
+    monkeypatch.setattr(verifier_run, "_kernel32", lambda: _Kernel(calls, True))
+    monkeypatch.setattr(verifier_run.cores, "Sweeper", lambda handle: _Recorder(calls, handle))
+    monkeypatch.setattr(pace, "_CURRENT", type("Pacer", (), {
+        "add": lambda self, job: calls.append(("add", job)) or "held",
+        "remove": lambda self, held: calls.append(("remove", held))})())
+    tree = verifier_run._ProcessTree.__new__(verifier_run._ProcessTree)
+    tree.job, tree.sweeper, tree.warning, tree.held = 77, None, None, None
+    tree.adopt(type("Process", (), {"_handle": 5})())
+    tree.close()
+    assert calls == [("sweeper", 77), "start", ("add", 77), ("remove", "held"), "stop", ("close", 77)]
+
+
+def test_a_stop_at_low_says_so_before_the_verifiers_own_lines(tmp_path: Path) -> None:
+    log = tmp_path / "verify.log"
+    log.write_text("FAILED a.py::b - x\n", encoding="utf-8")
+    extra = verifier_run.failure_extra(log, "", "TESTS_FAILED\nparallel failed\n", "slowed 12m of 20m")
+    assert extra == [f"log {log}", f"slowed 12m of 20m; {pace.SHORT_LIMIT}", "verifier: TESTS_FAILED", "  FAILED a.py::b - x"]
+    assert verifier_run.failure_extra(None, "", "", "slowed 1m of 2m") == [f"slowed 1m of 2m; {pace.SHORT_LIMIT}"]

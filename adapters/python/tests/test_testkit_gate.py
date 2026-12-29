@@ -12,7 +12,7 @@ import pytest
 
 import git_history
 import host_setup
-from atc_testkit import elapsed, evidence, gate, inputs, selection, stages, workers
+from atc_testkit import elapsed, evidence, gate, inputs, pace, selection, stages, workers
 from atc_testkit.git import SelectionError
 from atc_testkit.project import Project, StaticCheck
 
@@ -564,3 +564,30 @@ def test_a_quiet_window_does_not_cut_the_gate(repo: Path, tmp_path: Path, monkey
     assert gate.main(project(repo), ["--run", "--workers", "3"], [push_line(repo, base, sha)], Recorder()) == 0
     out = capsys.readouterr().out
     assert "workers: 3 of 4 (flag" in out and "quiet window" not in out
+
+
+@pytest.mark.integration
+def test_a_bad_host_file_gives_no_pacer_and_no_refusal(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    host_file = tmp_path / "config.toml"
+    host_file.write_text("host_quiet = 3\n", encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: host_file)
+    monkeypatch.delenv("CI", raising=False)
+    base = git(repo, "rev-parse", "HEAD")
+    assert gate.main(project(repo), ["--run"], [push_line(repo, base, commit(repo, "a.py"))], Recorder()) == 0
+    said = [line for line in capsys.readouterr().err.splitlines() if line.startswith("WARNING ")]
+    assert len(said) == 1 and said[0].startswith("WARNING host settings not used, this run does not give way: ")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bad", [True, False], ids=["a bad host file", "low"])
+def test_a_mode_that_runs_nothing_has_no_pacer(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                               capsys: pytest.CaptureFixture[str], bad: bool) -> None:
+    host_file = tmp_path / "config.toml"
+    host_file.write_text("host_quiet = 3\n" if bad else f'host_quiet = ["{host_setup.window_now()}"]\n', encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: host_file)
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.setattr(pace, "Pacer", lambda *_args, **_options: pytest.fail("a pacer was made"))
+    assert gate.main(project(repo), ["--paths", "a.py"], run=Recorder()) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "pre-push selection: targeted: tests\n  a.py: python\n" and captured.err == ""

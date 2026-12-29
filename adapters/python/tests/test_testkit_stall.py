@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from types import SimpleNamespace
 import uuid
@@ -15,6 +16,7 @@ import pytest
 
 from atc_testkit import children, locations, python_toolchain, stages, stall, testrun, verifier, workers
 from atc_testkit.locations import Refusal
+import pace_setup
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "src" / "atc_cli" / "scripts"
 if str(SCRIPTS) not in sys.path:
@@ -364,3 +366,54 @@ def test_acquire_records_who_holds_the_other_tokens(tmp_path: Path) -> None:
     finally:
         holder.kill()
         holder.wait()
+
+
+# at a low pace
+
+@pytest.mark.integration
+def test_a_slowed_stage_stalls_later(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                     capfd: pytest.CaptureFixture[str]) -> None:
+    pace_setup.following(monkeypatch, tmp_path)
+    started = time.monotonic()
+    with pytest.raises(stall.Stalled) as stalled:
+        stages.run_logged([sys.executable, "-c", "import time; time.sleep(120)"], cwd=tmp_path, env=env_with("1"),
+                          log=tmp_path / "x.log")
+    assert time.monotonic() - started >= 4 and stalled.value.silent >= 3.9  # wall seconds
+    assert f"no output for {int(stalled.value.silent)}s" in capfd.readouterr().out
+
+
+HALF = """
+import sys, time
+from pathlib import Path
+sys.stdout.write("FAILED a.py::test_x"); sys.stdout.flush()
+while not Path(sys.argv[1]).exists():
+    time.sleep(0.02)
+sys.stdout.write(sys.argv[2]); sys.stdout.flush()
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("rest", "shown"), [
+    (" - boom\nnext\n", "FAILED a.py::test_x - boom\nPACE low\nnext\n"),
+    (" - boom", "FAILED a.py::test_x - boom\nPACE low\n")], ids=["the line ends", "the output ends"])
+def test_a_pace_line_never_splits_an_echoed_line(tmp_path: Path, capfd: pytest.CaptureFixture[str], rest: str,
+                                                 shown: str) -> None:
+    go, log = tmp_path / "go", tmp_path / "x.log"
+    log.write_text("", encoding="utf-8")
+    process = children.start([sys.executable, "-c", HALF, str(go), rest], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    watch = stall.Watch(process, log=log, name="tests", limit=0, echo=True, own_session=False)
+
+    def between() -> None:
+        deadline = time.monotonic() + 60
+        while watch.tail == b"\n" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        stall.say("PACE low", sys.stdout)
+        go.write_text("x", encoding="utf-8")
+    speaker = threading.Thread(target=between)
+    speaker.start()
+    assert watch.run() == 0
+    speaker.join()
+    stall.say("PACE full", sys.stdout)  # with no echo under way it is said at once
+    assert capfd.readouterr().out.replace("\r\n", "\n") == shown + "PACE full\n"
+    assert stages.failure_lines(log) == ["FAILED a.py::test_x - boom"]

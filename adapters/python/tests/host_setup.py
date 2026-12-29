@@ -63,6 +63,18 @@ time.sleep(120)
 """
 
 
+def end_registered(process: subprocess.Popen) -> None:
+    """End a process of ``registered`` and wait until the registry no longer counts its row. The row's lock can outlast
+    ``wait``: a virtual environment's interpreter is a launcher whose child holds it, and Windows frees the locks of
+    an ended process with a delay."""
+    process.kill()
+    process.wait()
+    deadline = time.monotonic() + 30
+    while host_workers._row_alive(process.row, prune=False):
+        assert time.monotonic() < deadline, "the row of an ended process stays locked"
+        time.sleep(0.02)
+
+
 @contextmanager
 def registered(directory: Path, claimed: host.Need, *command: str, **values) -> Iterator[subprocess.Popen]:
     """A live process whose row in ``directory`` registers ``claimed``, running unless ``values`` say otherwise; it
@@ -71,8 +83,11 @@ def registered(directory: Path, claimed: host.Need, *command: str, **values) -> 
     process = children.start([sys.executable, "-c", REGISTERED, str(directory), text, *command],
                              stdout=subprocess.PIPE, text=True)
     try:
-        assert process.stdout.readline().startswith("REGISTERED")
+        word, row = process.stdout.readline().split()
+        assert word == "REGISTERED"
+        process.row = directory / host_workers.ROWS / f"{row}.json"
         yield process
+        end_registered(process)
     finally:
         process.kill()
         process.wait()
@@ -89,11 +104,12 @@ def inside(directory: Path, claimed: host.Need, *command: str, **values) -> tupl
 CLAIM = """
 import json, os, sys, time
 from pathlib import Path
-from atc_testkit import host, locations, workers
+from atc_testkit import card, host, locations, workers
 directory, config, go, claimed = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), json.loads(sys.argv[4])
 said = lambda line: print(line, flush=True)
 workers.POLL_SECONDS = 0.05
-workers.available_memory = lambda: None  # as conftest.py sets it in the test's own process
+workers.available_memory = lambda: None  # as conftest.py sets it and the next line in the test's own process
+card.present = lambda: False
 try:
     with host.claim(host.Need(**claimed), {workers.POOL_DIRECTORY: directory}, say=said, config=config) as held:
         print("HELD", time.time(), os.getpid(), flush=True)

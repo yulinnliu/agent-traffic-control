@@ -15,11 +15,12 @@ import sys
 import tempfile
 import time
 
-from atc_testkit import cores, host, stages, workers as host_workers
+from atc_testkit import cores, host, pace, stages, workers as host_workers
 from integration_stop import Refused, program_hint
 
 WAIT_GRACE = 30.0  # seconds past the verifier's own wait limit before its clock ends it
 WAIT_POLL = 5.0
+LEAST_WAIT = 0.05  # seconds: at a low pace a wait uses up a part of what is left, and the waits would shrink to 0
 ECHO_POLL = 1.0  # seconds between looks at a running verifier's log when its lines are echoed
 LOG_STDOUT, LOG_STDERR = "--- stdout ---", "--- stderr ---"
 TAIL_LINES = 20
@@ -43,6 +44,8 @@ class _ProcessTree:
         self.job = None
         self.sweeper: cores.Sweeper | None = None
         self.warning: str | None = None
+        self.pacer: pace.Pacer | None = None
+        self.held: pace.Held | None = None
         if sys.platform == "win32":
             self.job = _create_kill_on_close_job()
             if self.job is None:
@@ -54,6 +57,12 @@ class _ProcessTree:
         return {"start_new_session": True}
 
     def adopt(self, process: subprocess.Popen) -> None:
+        self._take_in(process)
+        self.pacer = pace.current()
+        if self.pacer is not None:
+            self.held = self.pacer.add(None if self.job is None else int(self.job))
+
+    def _take_in(self, process: subprocess.Popen) -> None:
         if self.job is None:
             return
         kernel32 = _kernel32()
@@ -83,6 +92,9 @@ class _ProcessTree:
         process.wait()
 
     def close(self) -> None:
+        if self.held is not None:
+            self.pacer.remove(self.held)
+            self.held = None
         if self.sweeper is not None:
             self.sweeper.stop()
             self.sweeper = None
@@ -181,21 +193,50 @@ class _Follow:
                 self.echo(text)
 
 
+class RunClock:
+    """How long a verifier ran toward its ``timeout``: paced seconds, less the wall seconds it waited for host test
+    workers, up to ``timeout`` of those. A second in the queue costs nothing at either pace."""
+
+    def __init__(self, timeout: float) -> None:
+        self.timeout = timeout
+        self.spent = 0.0
+        self._queued = self._pending = 0.0
+
+    def step(self, wall: float, paced: float, queued: float) -> None:
+        """``wall`` and ``paced`` seconds passed since the last step; ``queued`` is the total the verifier reports."""
+        grown = max(0.0, min(queued, self.timeout) - self._queued)
+        self._queued += grown
+        self._pending += grown
+        waited = min(self._pending, wall)
+        self._pending -= waited
+        if wall > 0:
+            self.spent += paced * (1 - waited / wall)
+
+    @property
+    def left(self) -> float:
+        """Seconds to the end at full pace."""
+        return self.timeout + (WAIT_GRACE if self._queued else 0.0) - self.spent
+
+    @property
+    def over(self) -> bool:
+        return self.left <= 0
+
+
 def run_verifier(
     argv: list[str], cwd: Path, env: dict[str, str], timeout: float, captures: Path,
     wait_file: Path | None = None, live: Path | None = None, echo: Callable[[str], None] | None = None,
     program: str = "", claim: host.Claim | None = None,
 ) -> tuple[int | None, str, str, str | None]:
-    """Run the verifier with a bounded wall clock and end its whole process tree. ``program``, when given, is the
-    file started for ``argv[0]``. ``claim``, when given, samples the memory of that tree.
+    """Run the verifier with a bounded clock (``RunClock``) and end its whole process tree. ``program``, when given, is
+    the file started for ``argv[0]``. ``claim``, when given, samples the memory of that tree.
 
-    Output goes to files rather than pipes so a descendant that outlives the verifier cannot hold the wait open past
-    the timeout: stdout is appended to ``live``, the log `start_verifier_log` began, else to a temporary file in
+    Output goes to files rather than pipes so a descendant that outlives the verifier cannot hold the wait open past the
+    timeout: stdout is appended to ``live``, the log `start_verifier_log` began, else to a temporary file in
     ``captures``, and stderr to a temporary file. ``echo`` receives each line the verifier writes to ``live`` as it
-    lands. When the verifier returns or times out, every process it started is terminated. The time the verifier
-    reports in ``wait_file`` as queued for host test workers extends the clock, by at most ``timeout`` and
-    ``WAIT_GRACE`` (docs/TESTKIT.md § Host worker budget). Returns the exit code (``None`` on timeout), both streams,
-    and the weaker isolation the run had to fall back to, if any.
+    lands. When the verifier returns or times out, every process it started is terminated. The time the verifier reports
+    in ``wait_file`` as queued for host test workers does not count, up to ``timeout``, and a second at a low pace of
+    the host counts as a quarter (docs/TESTKIT.md § Host worker budget). Returns the exit code (``None`` on timeout),
+    both streams, and the weaker isolation the run had to fall back to, if any.
     """
     tree = _ProcessTree()
     with contextlib.ExitStack() as files:
@@ -219,15 +260,17 @@ def run_verifier(
             tree.adopt(process)
             if claim is not None:
                 claim.watch(host.Tree(None if tree.job is None else int(tree.job), process.pid))
-            started = time.monotonic()
+            clock, wall, paced = RunClock(timeout), time.monotonic(), pace.clock()
             returncode: int | None = None
             while True:
-                queued = min(host_workers.wait_total(wait_file), timeout) if wait_file is not None else 0.0
-                left = started + timeout + (queued + WAIT_GRACE if queued else 0.0) - time.monotonic()
-                if left <= 0:
+                now, now_paced = time.monotonic(), pace.clock()
+                clock.step(now - wall, now_paced - paced,
+                           0.0 if wait_file is None else host_workers.wait_total(wait_file))
+                wall, paced = now, now_paced
+                if clock.over:
                     break
                 try:
-                    returncode = process.wait(timeout=min(left, ECHO_POLL if follow else WAIT_POLL))
+                    returncode = process.wait(max(LEAST_WAIT, min(clock.left, ECHO_POLL if follow else WAIT_POLL)))
                     break
                 except subprocess.TimeoutExpired:
                     if follow is not None:
@@ -297,15 +340,16 @@ def write_verifier_log(
     return path
 
 
-def failure_extra(log: Path | None, stdout: str, stderr: str) -> list[str]:
-    """The lines after a verifier stop: the log, the verifier's first stderr line (its refusal token,
-    `docs/TESTKIT.md` § Integration verifier), each of the log's last twenty `FAILED` or `ERROR` lines once, and the
-    working directory the verifier kept."""
+def failure_extra(log: Path | None, stdout: str, stderr: str, slowed: str = "") -> list[str]:
+    """The lines after a verifier stop: the log, how long it ran slowed (``pace.slowed_text``), the verifier's first
+    stderr line (its refusal token, `docs/TESTKIT.md` § Integration verifier), each of the log's last twenty `FAILED` or
+    `ERROR` lines once, and the working directory the verifier kept."""
+    slow = [f"{slowed}; {pace.SHORT_LIMIT}"] if slowed else []
     if log is None:
-        return _tails(stdout, stderr)
+        return [*slow, *_tails(stdout, stderr)]
     said = stderr.strip().splitlines()
     failures = dict.fromkeys(line for line in stages.failure_lines(log) if not line.startswith(KEPT))
-    return [f"log {log}", *(f"verifier: {line}" for line in said[:1]), *(f"  {line}" for line in failures),
+    return [f"log {log}", *slow, *(f"verifier: {line}" for line in said[:1]), *(f"  {line}" for line in failures),
             *(f"{line}; a later test run removes it after seven days" for line in said if line.startswith(KEPT))]
 
 

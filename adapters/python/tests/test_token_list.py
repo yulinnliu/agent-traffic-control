@@ -36,8 +36,8 @@ WORDS = {
 TESTKIT = {"ATC_TMP_UNSUITABLE", "LINT_FAILED", "MUTANTS_RUNNING", "NOT_COVERED", "SCRATCH_TREE_EXISTS", "TREE_NOT_FOUND",
            "TREE_NOT_PRISTINE", "VENV_MISSING"}
 
-# First words of lines `atc` prints through `atc_testkit.host`: they are in the list, and only there in the code.
-HOST_LINES = {"WAIT"}
+# First words of lines `atc` prints through modules of `atc_testkit`: they are in the list, and only there in the code.
+TESTKIT_LINES = {"host.py": {"WAIT"}, "pace.py": {"PACE"}}
 
 WHOLE = re.compile(r"[A-Z][A-Z0-9]+(?:_[A-Z0-9]+)*")
 INSIDE = re.compile(r"(?<![\w.%$/{-])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![\w./=}-])")
@@ -142,8 +142,9 @@ def test_the_list_and_the_code_hold_the_same_tokens() -> None:
     tokens = listed()
     assert len(tokens) > 200 and len(set(tokens)) == len(tokens), "a token twice, or a table that was not read"
     words = set().union(*map(scanned, modules().values()))
-    assert HOST_LINES <= scanned((TESTKIT_PACKAGE / "host.py").read_text(encoding="utf-8")) - words
-    words |= HOST_LINES
+    for name, lines in TESTKIT_LINES.items():
+        assert lines <= scanned((TESTKIT_PACKAGE / name).read_text(encoding="utf-8")) - words
+        words |= lines
     assert words - set(tokens) - WORDS - TESTKIT == set(), "in the code, not in CLI.md § Tokens"
     assert set(tokens) - words == set(), "in CLI.md § Tokens, not in the code"
     assert (WORDS | TESTKIT) - words == set(), "a word that left the code"

@@ -7,7 +7,7 @@ and what is decided by it happen under the decision byte (``deciding``), so two 
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -19,13 +19,14 @@ import threading
 import time
 from typing import NamedTuple
 
-from . import children, cores, elapsed, locations, servers, workers
+from . import card, children, cores, elapsed, locations, pace, servers, workers
 
 RUN = "run"
 VERIFICATION = "verification"
 MEMORY = "memory"
 PROCESSORS = "processors"
 GRAPHICS = "graphics"
+CARD = "card"
 SERVER = "server"
 QUIET = "quiet"
 ORDER = "order"
@@ -49,6 +50,7 @@ DECISION_TRIES = 25
 DECISION_SECONDS = 0.02
 SMALL = 2
 DAY = 24 * 60
+WEEK = 7 * DAY
 GAP_SLACK = 10  # minutes after a quiet window in which work that just fits the time to the next one can start
 
 RESERVE_KEY = "host_memory_reserve_gib"
@@ -59,14 +61,25 @@ RUN_WAIT_KEY = "host_run_max_wait_minutes"
 QUIET_KEY = "host_quiet"
 QUIET_WORKERS_KEY = "host_quiet_workers"
 OUTSIDE_KEY = "host_outside_pool"
-WINDOW = re.compile(r"([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)")
+PROGRAMS_KEY = "host_yield_programs"
+DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+EVERY_DAY = frozenset(range(len(DAYS)))
+_SPAN = rf"(?:{'|'.join(DAYS)})(?:-(?:{'|'.join(DAYS)}))?"
+WINDOW = re.compile(rf"(?:({_SPAN}(?:,{_SPAN})*) )?([01]\d|2[0-3]):([0-5]\d)-([01]\d|2[0-3]):([0-5]\d)")
 
 
 @dataclass(frozen=True)
 class Window:
-    """A quiet window in minutes of the local day; one whose end is before its start crosses midnight."""
+    """A quiet window in minutes of the local day; one whose end is before its start crosses midnight. ``days`` are
+    those it starts on, Monday first, and ``workers`` is the most a test run that starts inside it takes, 0 for none."""
     start: int
     end: int
+    days: frozenset[int] = EVERY_DAY
+    workers: int = 2
+
+    @property
+    def minutes(self) -> int:
+        return (self.end - self.start) % DAY
 
 
 @dataclass(frozen=True)
@@ -81,8 +94,8 @@ class Settings:
     verification_wait: float
     run_wait: float
     quiet: tuple[Window, ...]
-    quiet_workers: int
     outside: Mapping[str, int]
+    programs: tuple[str, ...] = ()  # those the user wants work to give way to while they run
 
 
 @dataclass(frozen=True)
@@ -116,6 +129,7 @@ class Work:
     since: float
     used: int | None = None
     blocks: frozenset[str] = frozenset()
+    card: str | None = None  # what a waiting drawing says of the graphics card (``card.Card.judge``)
 
 
 @dataclass(frozen=True)
@@ -150,7 +164,8 @@ class Verdict:
     lacks: frozenset[str]
     blocks: frozenset[str]  # what its kept place blocks for later waiters
     pauses: frozenset[str]  # of MEMORY and TOKENS: what its row's ``blocks`` says to test runs
-    tight: bool = False  # it starts alone with less memory free than it claims
+    tight: bool = False  # it starts with less memory free than it claims
+    takes: bool = False  # its room is gone for the later waiters: it starts, or waits only for readings of the card
 
 
 # Settings
@@ -171,8 +186,8 @@ def settings(environ: Mapping[str, str], config: Path | None = None) -> Settings
     return Settings(pool, bool(size), cpus, whole(RESERVE_KEY, 3, 0, 1024) * workers.GIB,
                     None if graphics is None else graphics * workers.GIB, whole(KEEP_KEY, 20, 1, DAY) * 60.0,
                     whole(VERIFICATION_WAIT_KEY, 120, 1, DAY) * 60.0, whole(RUN_WAIT_KEY, 480, 1, DAY) * 60.0,
-                    _windows(table.get(QUIET_KEY, []), path),
-                    whole(QUIET_WORKERS_KEY, min(2, cpus), 1, cpus), _outside(table.get(OUTSIDE_KEY, {}), pool, path))
+                    _windows(table.get(QUIET_KEY, []), path, whole(QUIET_WORKERS_KEY, min(2, cpus), 1, cpus), cpus),
+                    _outside(table.get(OUTSIDE_KEY, {}), pool, path), _programs(table.get(PROGRAMS_KEY, []), path))
 
 
 def _invalid(path: Path, key: str, value: object, rule: str) -> locations.Refusal:
@@ -180,20 +195,59 @@ def _invalid(path: Path, key: str, value: object, rule: str) -> locations.Refusa
     return locations.Refusal(stages.CONFIG_INVALID, f"{path}: {key} = {value!r} is not {rule}", stages.CONFIG_EXIT)
 
 
-def _windows(value: object, path: Path) -> tuple[Window, ...]:
-    rule = 'a list of local times such as ["03:00-03:30"]'
-    if not isinstance(value, list):
+def _windows(value: object, path: Path, workers_default: int, cpus: int) -> tuple[Window, ...]:
+    rule = ('a list of local times such as ["03:00-03:30", "Mon-Fri 21:00-21:30"] or '
+            f'{{ time = "Mon 08:45-09:30", workers = 0 }}, workers from 0 to {cpus}')
+    windows = [_window(each, workers_default, cpus) for each in value] if isinstance(value, list) else [None]
+    if None in windows:
         raise _invalid(path, QUIET_KEY, value, rule)
-    windows = []
-    for text in value:
-        found = WINDOW.fullmatch(text) if isinstance(text, str) else None
-        if found is None or found.group(1, 2) == found.group(3, 4):
-            raise _invalid(path, QUIET_KEY, value, rule)
-        first, second, third, fourth = map(int, found.groups())
-        windows.append(Window(first * 60 + second, third * 60 + fourth))
     if windows and not longest_gap(windows):
         raise _invalid(path, QUIET_KEY, value, "a list of windows with time between them")
     return tuple(windows)
+
+
+def _window(value: object, count: int, cpus: int) -> Window | None:
+    """One entry of ``host_quiet``, a time or a table with a worker count of its own; ``None`` for any other form."""
+    if isinstance(value, dict):
+        if not {"time"} <= value.keys() <= {"time", "workers"}:
+            return None
+        count = value.get("workers", count)
+        if not isinstance(count, int) or isinstance(count, bool) or not 0 <= count <= cpus:
+            return None
+        value = value["time"]
+    found = WINDOW.fullmatch(value) if isinstance(value, str) else None
+    if found is None or found.group(2, 3) == found.group(4, 5):
+        return None
+    first, second, third, fourth = map(int, found.group(2, 3, 4, 5))
+    return Window(first * 60 + second, third * 60 + fourth, _days(found.group(1)), count)
+
+
+def _days(text: str | None) -> frozenset[int]:
+    """The days of ``Mon,Wed-Fri``; a range may wrap over Sunday."""
+    if text is None:
+        return EVERY_DAY
+    days: set[int] = set()
+    for part in text.split(","):
+        first, _, last = part.partition("-")
+        start = DAYS.index(first)
+        length = (DAYS.index(last or first) - start) % len(DAYS)
+        days |= {(start + offset) % len(DAYS) for offset in range(length + 1)}
+    return frozenset(days)
+
+
+def _programs(value: object, path: Path) -> tuple[str, ...]:
+    """The programs of ``host_yield_programs``; a refusal names the entry by its number and shows no value."""
+    from . import stages
+
+    def refused(which: str) -> locations.Refusal:
+        return locations.Refusal(stages.CONFIG_INVALID, f"{path}: {PROGRAMS_KEY}{which}", stages.CONFIG_EXIT)
+
+    if not isinstance(value, list):
+        raise refused(' is not a list of program file names such as ["render.exe"]')
+    for number, name in enumerate(value, 1):
+        if not isinstance(name, str) or not name.strip() or "/" in name or "\\" in name:
+            raise refused(f', entry {number}, is not a program file name without a folder such as "render.exe"')
+    return tuple(value)
 
 
 def _outside(value: object, pool: int, path: Path) -> dict[str, int]:
@@ -205,31 +259,32 @@ def _outside(value: object, pool: int, path: Path) -> dict[str, int]:
 
 # Quiet windows
 
-def longest_gap(windows) -> int:
-    """The longest time between two windows, in minutes; 0 when they leave none."""
-    quiet = [False] * DAY
-    for window in windows:
-        for minute in range(window.start, window.end if window.end > window.start else window.end + DAY):
-            quiet[minute % DAY] = True
-    longest = current = 0
-    for minute in range(2 * DAY):  # twice round, for the gap over midnight
-        current = 0 if quiet[minute % DAY] else current + 1
-        longest = max(longest, current)
-    return min(longest, DAY)
+def longest_gap(windows: Sequence[Window]) -> int:
+    """The longest time between two windows, in minutes of the week; 0 when they leave none."""
+    spans = sorted((day * DAY + window.start, day * DAY + window.start + window.minutes)
+                   for window in windows for day in window.days)
+    if not spans:
+        return WEEK
+    longest, reached = 0, max(end for _, end in spans) - WEEK
+    for start, end in spans:
+        longest, reached = max(longest, start - reached), max(reached, end)
+    return longest
 
 
-def _spans(windows, now: float) -> list[tuple[float, float]]:
-    """The windows of the local days around ``now`` as timestamps."""
+def _spans(windows: Sequence[Window], now: float) -> list[tuple[float, float]]:
+    """The windows that start within a week of ``now`` as timestamps."""
     day, spans = time.localtime(now), []
     for window in windows:
-        for offset in (-1, 0, 1):
+        for offset in range(-7, 8):
+            if (day.tm_wday + offset) % 7 not in window.days:
+                continue
             ends = offset + (window.end < window.start)
             spans.append(tuple(time.mktime((day.tm_year, day.tm_mon, day.tm_mday + days, 0, minute, 0, 0, 0, -1))
                                for days, minute in ((offset, window.start), (ends, window.end))))
     return sorted(spans)
 
 
-def quiet_until(windows, now: float) -> float | None:
+def quiet_until(windows: Sequence[Window], now: float) -> float | None:
     """The end of the window ``now`` is in, that of one that follows without a gap included; ``None`` outside."""
     until = None
     for start, end in _spans(windows, now):
@@ -238,7 +293,12 @@ def quiet_until(windows, now: float) -> float | None:
     return until
 
 
-def next_quiet(windows, now: float) -> float | None:
+def window_workers(windows: Sequence[Window], now: float) -> int | None:
+    """The most workers of a test run that starts now, the least of the windows ``now`` is in; ``None`` outside."""
+    return min((window.workers for window in windows if quiet_until((window,), now) is not None), default=None)
+
+
+def next_quiet(windows: Sequence[Window], now: float) -> float | None:
     """The start of the next window after ``now``."""
     return min((start for start, _ in _spans(windows, now) if start > now), default=None)
 
@@ -265,7 +325,7 @@ def _work(path: Path, data: dict) -> Work:
                 None if finish_by is None else float(finish_by), None if server is None else int(server))
     since = data["waiting_since"] if data.get("granted_at") is None else data["granted_at"]
     return Work(path.stem, int(data["pid"]), need, float(since), None if used is None else int(used),
-                frozenset(map(str, data.get("blocks") or ())))
+                frozenset(map(str, data.get("blocks") or ())), data.get("card"))
 
 
 def _rows(directory: Path, prune: bool) -> Iterator[tuple[Path, dict]]:
@@ -470,7 +530,7 @@ class _Room:
         self.small_limit = max(SMALL, settings.cpus - settings.pool)
         self.quiet = quiet_until(settings.quiet, now) is not None
         self.until = next_quiet(settings.quiet, now)
-        self.longest = longest_gap(settings.quiet) if settings.quiet else DAY
+        self.longest = longest_gap(settings.quiet)
         for work in host.running:
             self._occupy(work.need)
 
@@ -537,17 +597,23 @@ def _uses(need: Need) -> set[tuple[str, int | None]]:
             *([(GRAPHICS, 0)] if need.gpu_memory else ())}
 
 
-def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
+def startable(host: Host, settings: Settings, now: float, low: bool = False) -> dict[str, Verdict]:
     """The verdict on every waiter, by its row's id (docs/WORKFLOW.md § Sharing the host).
 
     The walk takes the waiters in order, and what one that starts needs is gone for the next. One that does not fit is
-    passed over; once its place is kept, nothing after it starts that needs what it lacks."""
+    passed over; once its place is kept, nothing after it starts that needs what it lacks. ``low`` is the host's pace:
+    then missing memory is waived for a verification whose place is kept and for nothing else, and other work that
+    lacks memory keeps nothing from the others."""
     room, verdicts, blocked_uses = _Room(host, settings, now), {}, set()
     alone = not host.running and not host.tests
     for work in in_order(host, settings, now):
         need, lacks = work.need, set()
+        drawing = work.card if need.gpu_memory else None
         if room.held_back(need):
             lacks.add(QUIET)
+        if drawing == card.TAKEN:
+            lacks.add(CARD)
+        held, kept = bool(lacks), is_kept(work, host, settings, now)
         without_processors, only_tokens = room.lacks_processors(need)
         if without_processors:
             lacks.add(PROCESSORS)
@@ -557,7 +623,8 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
             lacks.add(SERVER)
         missing = room.missing(need)
         tight = room.available is not None and need.memory > room.available
-        waived = alone and QUIET not in lacks  # waiting would free no memory the registry knows of
+        # alone, waiting would free no memory the registry knows of; at a low pace another program may hold it
+        waived = not held and (kept and need.kind == VERIFICATION if low else alone)
         if waived:
             alone = False
         elif missing:
@@ -565,9 +632,11 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
         if _uses(need) & blocked_uses:
             lacks.add(ORDER)
         blocks, pauses = set(), set()
-        if not lacks:
+        if takes := not lacks:
             room.take(need)
-        elif is_kept(work, host, settings, now) and QUIET not in lacks:
+            if drawing == card.UNREAD:  # it would start: its room is set aside until the card is read
+                lacks.add(CARD)
+        elif kept and not held and not (low and MEMORY in lacks):
             blocks = lacks & {MEMORY, PROCESSORS, GRAPHICS, SERVER}
             blocked_uses |= {use for use in _uses(need) if use[0] in blocks}
             if only_tokens:
@@ -575,7 +644,7 @@ def startable(host: Host, settings: Settings, now: float) -> dict[str, Verdict]:
             if MEMORY in lacks and (not room.registered or room.tests >= missing):
                 pauses.add(MEMORY)
         verdicts[work.id] = Verdict(not lacks, frozenset(lacks), frozenset(blocks), frozenset(pauses),
-                                    waived and not lacks and tight)
+                                    waived and not lacks and tight, takes)
     return verdicts
 
 
@@ -608,7 +677,7 @@ def reasons(work: Work, host: Host, settings: Settings, verdicts: Mapping[str, V
     for other in in_order(host, settings, now):
         if other.id == work.id:
             break
-        if verdicts[other.id].start:
+        if verdicts[other.id].takes:
             room.take(other.need)
         elif holder is None and _uses(need) & {use for use in _uses(other.need)
                                                if use[0] in verdicts[other.id].blocks}:
@@ -621,6 +690,10 @@ def reasons(work: Work, host: Host, settings: Settings, verdicts: Mapping[str, V
         found.append(_processors_reason(need, room))
     if GRAPHICS in lacks:
         found.append((GRAPHICS, "graphics card, in use"))
+    if CARD in lacks:
+        text = "graphics card, another program uses it" if work.card == card.TAKEN \
+            else f"graphics card, reading its use for {card.READ * (card.RISE - 1):.0f}s"
+        found.append((text, text))
     if SERVER in lacks:
         found.append((SERVER, f"server on port {need.server}, in use"))
     if QUIET in lacks:
@@ -691,10 +764,14 @@ class Claim:
     queued: bool = False  # it did not start on its first look, so what it read before may have changed
     peak: int | None = None
     seconds: float | None = None
+    paced: float = 0.0  # its length by the paced clock
+    slowed: float = 0.0  # the seconds of it at a low pace
+    ended: float | None = None  # when, as a timestamp
     code: int | None = None
     _row: workers._OwnRow | None = None
     _clock: Callable[[], float] = time.monotonic
     _began: float = 0.0
+    _marks: tuple[float, float] = field(default_factory=lambda: (pace.clock(), pace.slowed()))
     _done: threading.Event = field(default_factory=threading.Event)
     _thread: threading.Thread | None = None
     _server: servers.Server | None = None
@@ -741,15 +818,21 @@ class Claim:
 
     def finish(self, code: int | None) -> None:
         """The work ended with ``code``."""
-        self.code, self.seconds = code, self._clock() - self._began
+        self.code, self.seconds, self.ended = code, self._clock() - self._began, time.time()
+        self.paced, self.slowed = pace.clock() - self._marks[0], pace.slowed() - self._marks[1]
 
     def summary(self) -> str:
-        """How the work ended, after ``finish``: its code, its length and its memory against what was claimed."""
+        """How the work ended, after ``finish``: its code, its length and its memory against what was claimed, and
+        by how much it missed its deadline."""
         peak = "memory not measured" if self.peak is None \
             else f"memory peak {gib(self.peak)} of {gib(self.need.memory)} GiB" + (
                 "" if self.need.server is None else f", the server on port {self.need.server} included")
-        return (f"exit {self.code} after {workers._minutes(self.seconds or 0.0)} (expected {self.need.minutes}), "
-                f"{peak}")
+        slowed = f"; slowed for {workers._minutes(self.slowed)}" if self.slowed >= pace.NOTED else ""
+        by = self.need.finish_by
+        late = "" if by is None or self.ended is None or self.ended <= by \
+            else f", {workers._minutes(self.ended - by)} past its --finish-by {clock_time(by)}"
+        return (f"exit {self.code} after {workers._minutes(self.seconds or 0.0)} (expected {self.need.minutes}{slowed}), "
+                f"{peak}{late}")
 
 
 def check_deadline(need: Need, now: float) -> None:
@@ -769,6 +852,7 @@ def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None],
     was judged as a whole. Inside ``atc run`` it is refused with ``HOST_NESTED``, ``label`` naming the call. ``say``
     gets the ``WAIT`` and ``START`` lines. A named server that does not run is refused with ``HOST_SERVER_NOT_FOUND``,
     before the wait and at the start, when its baseline is read. Registered work adds its line to ``RECORD_FILE`` when it or its wait ends.
+    The block runs inside ``pace.following``.
     """
     from . import stages
     began = clock()
@@ -784,10 +868,19 @@ def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None],
     if environ.get("CI") or environ.get(workers.HELD) or around is not None:
         if need.kind == RUN:
             say("START host: waited 0s" + _unmeasured(server))
-        yield Claim(need, _clock=clock, _began=began, _server=server)
+        with pace.following(environ, say, config):
+            yield Claim(need, _clock=clock, _began=began, _server=server)
         return
     chosen = settings(environ, config)
-    pool = workers.Pool(stages.pool_directory(environ), chosen.pool)
+    with pace.following(environ, say, config):
+        yield from _registered(need, workers.Pool(stages.pool_directory(environ), chosen.pool), chosen, say, began,
+                               clock, sleep, server)
+
+
+def _registered(need: Need, pool: workers.Pool, chosen: Settings, say: Callable[[str], None], began: float,
+                clock: Callable[[], float], sleep: Callable[[float], None],
+                server: servers.Server | None) -> Iterator[Claim]:
+    """The claim of registered work: its row, its wait and its record."""
     try:
         row = workers._OwnRow(pool.directory / workers.ROWS, f"{need.name()} {need.kind}")
     except OSError as error:
@@ -795,7 +888,7 @@ def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None],
     wait, stopped = _Wait(need, row, pool, chosen, say, began, clock, server), None
     held, queued = None, False
     try:
-        row.update(**entry(need), waiting_since=time.time())
+        row.update(**entry(need), **({"card": card.UNREAD} if need.gpu_memory else {}), waiting_since=time.time())
         while not wait.started():
             queued = True
             sleep(workers.POLL_SECONDS)
@@ -812,6 +905,12 @@ def claim(need: Need, environ: Mapping[str, str], *, say: Callable[[str], None],
         elapsed.append(pool.directory / RECORD_FILE, wait.record(held, stopped))
 
 
+def _by_hand() -> bool:
+    """Whether the user took the whole host by hand: then nobody asks who else uses the graphics card."""
+    pacer = pace.current()
+    return pacer is not None and pacer.pace.pace == pace.FULL and pacer.pace.cause == pace.HAND
+
+
 def _unmeasured(server: servers.Server | None) -> str:
     """What the ``START`` line says of a server whose memory cannot be read."""
     return "" if server is None or server.measured else f"; the server on port {server.port} cannot be measured"
@@ -825,6 +924,7 @@ class _Wait:
                  server: servers.Server | None = None):
         self.server = server
         self.need, self.row, self.pool, self.settings, self.say = need, row, pool, settings, say
+        self.card = card.Card() if need.gpu_memory else None
         self.clock, self.began, self.passed, self.waited = clock, began, began, 0.0
         self.limit = settings.verification_wait if need.kind == VERIFICATION else settings.run_wait
         self.taken: list[int] = []
@@ -842,6 +942,8 @@ class _Wait:
             self.waited_for[lack] = self.waited_for.get(lack, 0.0) + tick - self.passed
         self.passed, self.waited = tick, tick - self.began
         check_deadline(self.need, now)
+        if self.card is not None and not _by_hand():
+            self.card.look(tick)
         line = None
         with deciding(self.pool) as decides:
             if decides:
@@ -862,7 +964,8 @@ class _Wait:
 
     def _judge(self, reading: Host, now: float) -> str | None:
         """The ``START`` line when the work starts, with its tokens taken and its row saying so."""
-        verdicts = startable(reading, self.settings, now)
+        reading = self._with_card(reading)
+        verdicts = startable(reading, self.settings, now, pace.low())
         work = next(work for work in reading.waiting if work.id == self.row.id)
         verdict = verdicts[work.id]
         if verdict.start and self._take_tokens():
@@ -887,6 +990,16 @@ class _Wait:
             self.said, self.reported = keys, self.passed
         return None
 
+    def _with_card(self, reading: Host) -> Host:
+        """``reading`` with the card's state as this drawing sees it now, which its row then says to the others."""
+        if self.card is None:
+            return reading
+        state = self.card.judge(any(work.need.gpu_memory for work in reading.running), _by_hand())
+        if state != self.row.data["card"]:
+            self.row.update(card=state)
+        return replace(reading, waiting=tuple(replace(work, card=state) if work.id == self.row.id else work
+                                              for work in reading.waiting))
+
     def _take_tokens(self) -> bool:
         """Take a token for each processor of heavy work outside the pool; none when fewer can be had."""
         if self.need.pooled or self.need.small or not self.settings.tokens:
@@ -909,6 +1022,11 @@ class _Wait:
             line += f" ({', '.join(self.waited_for)})"
         if verdict.tight:
             line += f"; memory tight: claims {gib(self.need.memory)} GiB, {gib(max(0, room.available))} free"
+        if self.card is not None and not _by_hand():
+            if self.card.free is not None and self.card.free < self.need.gpu_memory:
+                line += f"; card memory tight: claims {gib(self.need.gpu_memory)} GiB, {gib(self.card.free)} free"
+            elif self.card.unreadable:
+                line += "; graphics card not read"
         if (not self.need.small or self.need.gpu_memory) and room.reaches_window(self.need):
             line += f"; runs into the quiet window at {clock_time(room.until)}"
         return line + _unmeasured(self.server)
@@ -923,5 +1041,6 @@ class _Wait:
                 "gpu_memory": need.gpu_memory, "server": need.server, "minutes": need.minutes, "waited_seconds": round(self.waited),
                 "waited_for": {name: round(seconds) for name, seconds in self.waited_for.items()},
                 "behind": self.behind or [], "seconds": None if held is None else round(held.seconds, 1),
+                "slowed_seconds": None if held is None else round(held.slowed, 1),
                 "peak": None if held is None else held.peak, "exit": None if held is None else held.code,
                 "stopped": stopped}

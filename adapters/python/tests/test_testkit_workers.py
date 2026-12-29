@@ -9,12 +9,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from atc_testkit import children, host, locations, stages, testrun, workers
+from atc_testkit import children, host, locations, pace, stages, testrun, workers
 from atc_testkit.evidence import Stage
 import host_setup
+import pace_setup
 
 GIB = workers.GIB
 SETTLE = 20.0  # seconds a child gets to reach a state on a loaded host
@@ -1085,10 +1087,11 @@ def test_a_quiet_window_cuts_the_request_and_its_floor(tmp_path: Path, pool_dir:
 def test_a_window_that_opens_during_the_wait_lowers_the_floor(pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pool = workers.Pool(pool_dir, 4)
     ends = iter([None, time.time() + 60])
-    monkeypatch.setattr(host, "quiet_until", lambda windows, now: next(ends))
+    monkeypatch.setattr(host, "window_workers", lambda windows, now: next(ends) and 1)
+    monkeypatch.setattr(host, "quiet_until", lambda windows, now: now + 60)
     monkeypatch.setattr(workers, "POLL_SECONDS", 0.05)
     taken = [index for index in (1, 2) if pool.try_take(index)]
-    budget = workers.Budget(pool, label="tests", quiet=((host.Window(0, 1),), 1), max_wait=SETTLE)
+    budget = workers.Budget(pool, label="tests", quiet=(host.Window(0, 1, workers=1),), max_wait=SETTLE)
     grant = budget.acquire("tests", 4, 4)
     assert grant.count == 1 and grant.waited > 0 and grant.quiet
     budget.release(grant)
@@ -1106,3 +1109,92 @@ def test_with_the_pool_turned_off_a_run_is_neither_cut_nor_paused(tmp_path: Path
         assert not budget.active and budget.acquire("tests", 8, 8) == workers.Grant(8)
     finally:
         waiter.remove()
+
+
+@pytest.mark.unit
+def test_low_cuts_a_flag_and_the_gate(tmp_path: Path, pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text("test_worker_pool = 8\n", encoding="utf-8")
+    monkeypatch.setattr(stages, "most_host_workers", lambda: 8)
+    named = {workers.POOL_DIRECTORY: str(pool_dir)}
+    pacer = pace_setup.following(monkeypatch, pool_dir)
+    for quiet in (True, False):  # a test run, and the gate, which no window cuts
+        budget, asked = stages.open_budget("x", named, config, quiet=quiet), stages.Workers(6, "flag")
+        grant = budget.acquire("parallel", asked.count, asked.floor())
+        assert asked.granted(grant).line() == "workers: 3 of 8 (flag 6; pace low)"
+        pacer.pace = pace.Pace(pace.FULL)
+        assert grant.count == 3  # a grant is never changed later
+        budget.release(grant)
+        later = budget.acquire("parallel", asked.count, asked.floor())
+        assert later.count == 6
+        budget.release(later)
+        pacer.pace = pace.Pace(pace.LOW)
+    # of a window and the pace the smaller number counts
+    now = host.settings({}, host_setup.quiet_host(tmp_path, monkeypatch, workers=2, pool=8)).quiet
+    for windows, cause in ((now, "quiet window to "), ((replace(now[0], workers=5),), "pace low")):
+        count, floor, said = workers.Budget(workers.Pool(pool_dir, 8), label="x", quiet=windows)._cut(8, 8)
+        assert count == floor == min(windows[0].workers, 3) and said.startswith(cause)
+
+
+@pytest.mark.unit
+def test_waits_keep_the_wall_clock_at_low(pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pacer = pace_setup.following(monkeypatch, pool_dir)
+    pacer.add(7)
+    monkeypatch.setattr(pacer, "clock", lambda: pytest.fail("a wait was timed by the paced clock"))
+    monkeypatch.setattr(workers, "POLL_SECONDS", 0.05)
+    pool = workers.Pool(pool_dir, 1)
+    assert pool.try_take(1)
+    with pytest.raises(workers.WaitTimeout):
+        workers.Budget(pool, label="tests", max_wait=0.3).acquire("tests", 1, 1)
+    pool.give([1])
+
+
+@pytest.mark.unit
+def test_a_window_of_no_workers_waits_off_the_limit(pool_dir: Path, monkeypatch: pytest.MonkeyPatch,
+                                                    capsys: pytest.CaptureFixture[str]) -> None:
+    """Ten minutes in a window that starts no test run, then one of two workers: the limit is a second."""
+    noon, passed, free = time.mktime((2030, 5, 1, 12, 0, 0, 0, 0, -1)), [0.0], []
+    pool = workers.Pool(pool_dir, 4)
+
+    def sleep(seconds: float) -> None:
+        passed[0] += seconds
+        free.append(pool.free())
+        assert pool.try_take(0)
+        pool.give([0])
+    monkeypatch.setattr(workers, "time", SimpleNamespace(time=lambda: noon + passed[0], monotonic=lambda: passed[0],
+                                                         sleep=sleep))
+    quiet = (host.Window(11 * 60, 12 * 60 + 10, workers=0), host.Window(12 * 60 + 10, 13 * 60, workers=2))
+    gate = workers.Budget(pool, label="pre-push gate", max_wait=1)
+    gate.release(gate.acquire("parallel", 4, 4))
+    assert free == []
+    grant = workers.Budget(pool, label="tests", max_wait=1, quiet=quiet).acquire("tests", 4, 4)
+    assert (grant.count, grant.waited) == (2, 0.0) and grant.quiet == "quiet window to 13:00"
+    assert 600 <= passed[0] < 600 + 2 * workers.POLL_SECONDS and set(free) == {4}
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("WAIT ")]
+    assert set(lines) == {"WAIT host workers: tests waits for the quiet window to end at 12:10; no test run starts in it"}
+
+
+@pytest.mark.unit
+def test_a_window_of_no_workers_that_opens_during_a_wait_frees_the_turnstile_and_the_limit(
+        pool_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A run waits a minute for tokens, then ten in the window, then one more pass: the limit is two minutes."""
+    noon, passed, turnstile = time.mktime((2030, 5, 1, 12, 0, 0, 0, 0, -1)), [0.0], {"before": [], "inside": []}
+    holder = workers.Pool(pool_dir, 4)
+    assert all(holder.try_take(index) for index in range(1, 5))
+
+    def sleep(seconds: float) -> None:
+        if passed[0] >= 660:
+            holder.give([1, 2, 3, 4])
+        else:
+            free = holder.try_take(0)
+            if free:
+                holder.give([0])
+            turnstile["before" if passed[0] < 60 else "inside"].append(free)
+        passed[0] += seconds
+    monkeypatch.setattr(workers, "time", SimpleNamespace(time=lambda: noon + passed[0], monotonic=lambda: passed[0],
+                                                         sleep=sleep))
+    budget = workers.Budget(workers.Pool(pool_dir, 4), label="tests", max_wait=120,
+                            quiet=(host.Window(12 * 60 + 1, 12 * 60 + 11, workers=0),))
+    grant = budget.acquire("tests", 4, 4)
+    assert grant.count == 4 and 60 <= grant.waited < 120 and passed[0] > 660
+    assert set(turnstile["before"]) == {False} and set(turnstile["inside"]) == {True}

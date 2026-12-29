@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from atc_testkit import host, stages, workers
+from atc_testkit import host, pace, stages, workers
 import doctor
 import git_integrate as gi
 import integration_evidence
@@ -433,7 +433,7 @@ def test_figures_that_cannot_be_read_are_none(pool: Path, config: Path, text: st
 
 def claim_of(peak: int | None) -> host.Claim:
     claim = host.Claim(pooled(project="repo"), peak=peak, _row=object())
-    claim._began = claim._clock() - 90
+    claim._began, claim._marks = claim._clock() - 360, (pace.clock() - 90, 0.0)  # six minutes, slowed: a minute and a half by the paced clock
     return claim
 
 
@@ -568,11 +568,12 @@ def test_doctor_shows_the_registered_work_and_removes_nothing(pool: Path, config
             ("beta", "BETA-0040"), ("gamma", "GAMMA-0007")]
         checks = doctor.host_checks(found)
         assert dead.exists()
-    assert [(check.name, check.status) for check in checks] == [("host", "READY"), ("host work", "READY"),
-                                                                ("host work", "READY")]
+    assert [(check.name, check.status) for check in checks] == [("host", "READY"), ("host pace", "READY"),
+                                                                ("host work", "READY"), ("host work", "READY")]
     assert checks[0].detail == "1 runs, 1 wait; first: none"
-    assert checks[1].detail.startswith("runs   beta BETA-0040 verification, ")
-    assert checks[2].detail.startswith("wait 1 gamma GAMMA-0007 verification, ")
+    assert checks[1].detail == "full"
+    assert checks[2].detail.startswith("runs   beta BETA-0040 verification, ")
+    assert checks[3].detail.startswith("wait 1 gamma GAMMA-0007 verification, ")
 
 
 def test_doctor_warns_of_a_host_it_cannot_read_and_keeps_its_exit_code(

@@ -368,6 +368,9 @@ set) use no pool.
   and `atc test ID --mutants`; the verifier refuses with it (§ Integration
   verifier), and `atc integrate` stops with it without judging the
   candidate.
+  Waits are wall time at every pace. At a `low` pace the test, mutant and
+  verifier timeouts count a quarter of the time a run is slowed; the queued
+  time the verifier reports is taken out second for second, up to its timeout.
 - `atc doctor -v` lists the pool's free tokens, the runs holding tokens and the
   runs waiting (`--json`: the `worker_pool` field), or `not read:` and the
   refusal when the host file or the pool is unusable; it removes nothing. A run
@@ -386,11 +389,21 @@ set) use no pool.
   is kept lacks memory or free tokens that a pause can give it, unless it runs
   inside a verification. It gives the turnstile back while it pauses, the pause
   counts as its wait, and its `WAIT host workers` line names that work.
+  It does not pause for work that keeps nothing from the others
+  (`docs/WORKFLOW.md` § Sharing the host): graphics work while another program
+  uses the card, and at a `low` pace an `atc run` that lacks memory.
 - Inside a window of `host_quiet` (`ATC_HOME.md` § Host settings) `atc test
-  ID`, its `--mutants` and the CI runner's `--stages` take at most
-  `host_quiet_workers` workers, a flag's count included, and the `workers:`
-  line names the window. The integration verifier, the pre-push gate and a run
-  inside a verification are not cut.
+  ID`, its `--mutants` and the CI runner's `--stages` take at most the
+  window's workers, else `host_quiet_workers`, a flag's count included, and
+  the `workers:` line names the window. In a window of 0 workers they wait for
+  its end, hold nothing meanwhile, and the wait counts toward no limit:
+  `WAIT host workers: <stage> waits for the quiet window to end at <HH:MM>; no test run starts in it`.
+  The integration verifier, the pre-push gate and a run inside a verification
+  are not cut by a window's count.
+- While the host's pace is `low` (`WORKFLOW.md` § Sharing the host) every run
+  takes at most as many workers as that pace has processors, a flag's count
+  included, and the `workers:` line says `pace low`. The count stays when the
+  pace rises.
 - `test_worker_pool = 0` turns all of this off for test runs, the cut in a quiet
   window included, but for `HOST_NESTED`; registered work still queues among
   itself.
@@ -579,6 +592,9 @@ The output rule every `atc` command follows is governance `GIT_WORKFLOW.md`
   runner's repeated dump of threads still alive after pytest (§ CI runner)
   is output too, so a run hanging there is ended by the CI job's own
   timeout, its stacks already in the log.
+  While a run is slowed, `S` counts a quarter of the time. The dump does not,
+  since pytest times it: at the default, a stuck test is ended after 45
+  minutes at most.
 - `atc test ID --mutants` keeps its own 900-second limit per mutant, where a
   hang is `INCONCLUSIVE`, and no watchdog; its pytest runs carry the
   faulthandler option at `S/2`, whose dump stays in their captured output.
@@ -591,7 +607,9 @@ place.
 
 - A stage is timed from its host worker tokens held to its end, so a wait
   for tokens is not part of it. Its line is
-  `ELAPSED <stage> <seconds>s workers <n> <result>`, with one decimal.
+  `ELAPSED <stage> <seconds>s workers <n> <result>[ slowed <n>s]`, the seconds
+  with one decimal, the last part when the stage was slowed for a minute or
+  more.
 - The stages:
 
   | Command | Stage | Workers | Result |
@@ -613,6 +631,7 @@ place.
   pool directory (`ATC_HOME.md` § Layout). A record has these fields:
   - `time` (UTC), `task`, `sha`, `command` (`test`, `mutants`, `verify` or
     `prepush`), `stage`, `seconds`, `workers` and `result`.
+  - `slowed_seconds`, the seconds of it at a `low` pace.
   - `project`, `atc_version` and `testkit_version`.
   - `passed`, `failed` and `skipped`, from the stage's pytest summary line,
     or `null` where the stage has none. Errors count as failed.
@@ -880,8 +899,8 @@ Its rules:
 The verifier runs with the candidate tree as its working directory. It
 refuses by printing a token as the first stderr line, a summary after it, and
 exiting 1, or exiting 9 for `ATC_TMP_UNSUITABLE`; any unexpected fault refuses
-with `VERIFIER_ERROR`. Checks run in
-this order:
+with `VERIFIER_ERROR`. Its `PACE` and `WARNING` lines go to stdout, so that the
+token stays first. Checks run in this order:
 
 | Check | Token |
 | --- | --- |
@@ -1092,6 +1111,12 @@ inherited:
 - A process that cannot be opened or refuses the call runs as it would
   otherwise; the run goes on.
 
+While the host's pace is `low`, the process that holds the Job sets the Job's
+processor affinity to the efficiency cores, and sets it back to all processors
+when the pace rises. Every process of the Job moves at once, nested Jobs
+included. The declaration above stays in force. `atc run` starts its command
+at `BelowNormal` when `atc` itself runs at `Normal`.
+
 No system setting and no other program changes. Where Windows lacks the call
 nothing changes, and where it refuses the call only the priority does; the
 tests run either way. Other systems are unaffected.
@@ -1297,7 +1322,8 @@ scratch entries. In order:
    (§ Input evidence). The run's stage-time line (§ Stage times; none after an interrupt), then one summary line, ends the command: `PASS`, `FAIL`, `NO_TESTS`,
    `INTERRUPTED` or `ERROR exit <code>`, pytest's counts, the failed and
    errored tests by node ID, without the `@<group>` that `loadgroup` appends,
-   and the log path. A run that the timeout ends
+   and the log path, before it `slowed <n>m of <m>m` for a run slowed for a
+   minute or more. A run that the timeout ends
    prints the log's last fifteen lines and `TIMEOUT` (exit 124); one the
    caller interrupts prints them and `INTERRUPTED` (exit 130). A run that
    stalls prints its `STALL` line with the log's last twenty lines and the

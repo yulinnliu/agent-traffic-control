@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import codecs
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+import contextlib
 import math
 import os
 from pathlib import Path
@@ -11,8 +12,9 @@ import signal
 import sys
 import threading
 import time
+from typing import TextIO
 
-from . import children, desktop
+from . import children, desktop, pace
 
 VARIABLE = "ATC_TEST_STALL_SECONDS"
 HOST_KEY = "test_stall_seconds"
@@ -185,19 +187,40 @@ def _left_by_member(pid: int, parent: int, members: Members, created: Created | 
     return child is not None and child >= recorded
 
 
+_OUTPUT = threading.RLock()
+_ECHOING: list[Watch] = []  # the watches whose echo a line said meanwhile must not cut in two
+
+
+def say(line: str, stream: TextIO) -> None:
+    """Write ``line`` to ``stream``; while an echoing ``Watch`` is inside a line, that one writes it at the line's
+    end."""
+    with _OUTPUT:
+        inside = next((watch for watch in _ECHOING if watch.tail != b"\n"), None)
+        if inside is None:
+            print(line, file=stream, flush=True)
+        else:
+            inside.waiting.append((line, stream))
+
+
+def say_error(line: str) -> None:
+    """``say`` to stderr."""
+    say(line, sys.stderr)
+
+
 class Watch:
-    """Read a process's output in chunks into ``log`` (opened for appending), echoed to stdout with ``echo``; end
-    it as ``Stalled`` after ``limit`` seconds without a byte (0: never). ``own_session`` says the process leads its
-    own session or process group, so an interrupt ends its tree here; otherwise the caller's group got the signal
-    too and the process is given ``DRAIN_SECONDS`` to end on its own. ``lines`` holds the decoded output lines when
-    ``keep_lines``."""
+    """Read a process's output in chunks into ``log`` (opened for appending), echoed to stdout with ``echo``; end it as
+    ``Stalled`` after ``limit`` seconds without a byte (0: never), by the paced clock (``pace``). ``own_session`` says
+    the process leads its own session or process group, so an interrupt ends its tree here; otherwise the caller's group
+    got the signal too and the process is given ``DRAIN_SECONDS`` to end on its own. ``lines`` holds the decoded output
+    lines when ``keep_lines``."""
 
     def __init__(self, process, *, log: Path, name: str, limit: float, echo: bool, own_session: bool,
                  job=None, keep_lines: bool = False):
         self.process, self.log, self.name, self.limit = process, log, name, limit
         self.echo, self.own_session, self.job, self.keep_lines = echo, own_session, job, keep_lines
-        self.last = time.monotonic()
+        self.last, self.heard = pace.clock(), time.monotonic()  # the last output, by the paced and the wall clock
         self.tail = b"\n"
+        self.waiting: list[tuple[str, TextIO]] = []
         self.lines: list[str] = []
         self._partial = ""
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
@@ -205,7 +228,7 @@ class Watch:
     def _pump(self) -> None:
         stream = self.process.stdout
         read = getattr(stream, "read1", None) or stream.read
-        with self.log.open("ab") as sink:
+        with self.log.open("ab") as sink, self._echoing():
             while True:
                 chunk = read(CHUNK)
                 if not chunk:
@@ -213,17 +236,51 @@ class Watch:
                 sink.write(chunk)
                 sink.flush()
                 if self.echo:
-                    sys.stdout.buffer.write(chunk)
-                    sys.stdout.buffer.flush()
-                    self.tail = chunk[-1:]
+                    self._echo(chunk)
                 if self.keep_lines:
                     self._keep(self._decoder.decode(chunk))
-                self.last = time.monotonic()
+                self.last, self.heard = pace.clock(), time.monotonic()
         if self.keep_lines:
             self._keep(self._decoder.decode(b"", final=True))
             if self._partial:
                 self.lines.append(self._partial.rstrip("\r"))
                 self._partial = ""
+
+    @contextlib.contextmanager
+    def _echoing(self) -> Iterator[None]:
+        """Hold back what ``say`` gets inside an echoed line, to that line's end or this echo's."""
+        if not self.echo:
+            yield
+            return
+        with _OUTPUT:
+            _ECHOING.append(self)
+        try:
+            yield
+        finally:
+            with _OUTPUT:
+                _ECHOING.remove(self)
+                if self.waiting:
+                    self.line_start()
+                    self._say_waiting()
+
+    def _echo(self, chunk: bytes) -> None:
+        with _OUTPUT:
+            if self.waiting and b"\n" in chunk:
+                end = chunk.index(b"\n") + 1
+                sys.stdout.buffer.write(chunk[:end])
+                sys.stdout.buffer.flush()
+                self._say_waiting()
+                chunk = chunk[end:]
+                self.tail = b"\n"
+            if chunk:
+                sys.stdout.buffer.write(chunk)
+                sys.stdout.buffer.flush()
+                self.tail = chunk[-1:]
+
+    def _say_waiting(self) -> None:
+        waiting, self.waiting = self.waiting, []
+        for line, stream in waiting:
+            print(line, file=stream, flush=True)
 
     def _keep(self, text: str) -> None:
         pieces = (self._partial + text).split("\n")
@@ -245,20 +302,21 @@ class Watch:
         """The exit code; ``None`` when ``timeout`` ended the run first. Raises ``Stalled`` and passes on an
         interrupt after the tree has ended."""
         reader = threading.Thread(target=self._pump, daemon=True)
-        started = self.last = time.monotonic()
+        started = self.last = pace.clock()
+        self.heard = time.monotonic()
         reader.start()
         try:
             while reader.is_alive():
                 reader.join(POLL_SECONDS)
                 if not reader.is_alive():
                     break
-                now = time.monotonic()
+                now = pace.clock()
                 if timeout is not None and now - started > timeout:
                     self._end(snapshot(self.process.pid))
                     self._finish(reader)
                     return None
                 if self.limit and now - self.last > self.limit:
-                    self._stall(reader, now - self.last)
+                    self._stall(reader, time.monotonic() - self.heard)
         except KeyboardInterrupt:
             if self.own_session:
                 self._end(snapshot(self.process.pid))

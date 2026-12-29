@@ -82,7 +82,7 @@ def ended(claim: host.Claim, code: int | None, judged: bool, environ: Mapping[st
         return
     say(f"END host: {claim.summary()}")
     if judged and claim.peak is not None:
-        _keep(environ, claim.need.project, claim.peak, claim.seconds or 0.0)
+        _keep(environ, claim.need.project, claim.peak, claim.paced)
 
 
 def say(line: str) -> None:

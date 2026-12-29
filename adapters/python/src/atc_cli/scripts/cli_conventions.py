@@ -121,7 +121,8 @@ TESTKIT_HINTS = {
     "HOST_NESTED": "run it on its own; it waits for the host by itself",
     "HOST_SERVER_NOT_FOUND": "start the server first; leave --server out when the command starts it",
     "HOST_TOO_LATE": "run it with a later --finish-by, or without one",
-    "HOST_WAIT_TIMEOUT": "run it again later; what runs and waits: atc host",
+    "HOST_WAIT_TIMEOUT": "run it again later; what runs and waits: atc host; to take the whole host: "
+                         "atc host --pace full",
     "ATC_TMP_UNSUITABLE": "set ATC_TMP as the line above says",
     "TREE_NOT_FOUND": "the task's worktree is gone; pass --sha to test a commit",
     "SCRATCH_TREE_EXISTS": "to delete the task's scratches: atc scratch clean ID",

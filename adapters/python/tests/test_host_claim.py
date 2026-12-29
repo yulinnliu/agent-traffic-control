@@ -13,8 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from atc_testkit import cores, host, locations, servers, stages, workers
-from host_setup import GIB, WAITS, Claimant, inside, need, pooled, registered, serving, window_now
+from atc_testkit import card, cores, host, locations, pace, servers, stages, workers
+from host_setup import GIB, WAITS, Claimant, end_registered, inside, need, pooled, registered, serving, window_now
+import pace_setup
 
 pytestmark = pytest.mark.integration
 SETTLE = 20.0
@@ -65,7 +66,7 @@ def test_a_second_one_waits_and_starts_when_the_first_ends(pool: Path, config: P
     assert wait.startswith("WAIT host: graphics card, in use; running: alpha ALPHA-0012 run, about ")
     assert wait.endswith("m left; place 1 of 1")
     ended = first.end()
-    assert second.until("START").endswith(" (graphics)")
+    assert second.until("START").endswith(" (graphics); graphics card not read")
     assert float(second.until("HELD").split()[1]) >= ended
     second.end()
     second.process.wait(SETTLE)
@@ -690,6 +691,142 @@ def test_tokens_lost_between_the_reading_and_the_start_are_no_reason_to_print(
     assert len(slept) == 1 and said == ["START host: waited 0s"]
 
 
+@pytest.mark.parametrize("wanted", [CARD, pooled(gpu_memory=GIB)], ids=["run", "verification"])
+def test_waits_keep_the_wall_clock_at_low(pool: Path, config: Path, said: list[str], wanted: host.Need,
+                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    pacer = pace_setup.following(monkeypatch, pool)
+    pacer.add(7)
+    monkeypatch.setattr(pacer, "clock", lambda: pytest.fail("a wait was timed by the paced clock"))
+    defaults = host.settings
+    monkeypatch.setattr(host, "settings", lambda *args: replace(defaults(*args), run_wait=0.3, verification_wait=0.3))
+    with registered(pool, CARD), pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, wanted):
+        pass
+    assert refused.value.token == (host.WAIT_TIMEOUT if wanted.kind == host.RUN else host.TURN_TIMEOUT)
+
+
+# The graphics card others use
+
+@pytest.fixture
+def shown(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, int]]:
+    """What the card shows from now on; a test changes it. A reading is due at every pass."""
+    now = [(90.0, 6 * GIB)]
+    monkeypatch.setattr(card, "present", lambda: True)
+    monkeypatch.setattr(card, "read", lambda: now[0])
+    monkeypatch.setattr(card, "READ", 0.0)
+    return now
+
+
+def test_a_drawing_waits_for_the_card_and_its_row_says_its_state(pool: Path, config: Path, said: list[str],
+                                                                 shown: list[tuple[float, int]]) -> None:
+    states: list[str | None] = []
+
+    def sleep(_seconds: float) -> None:
+        [row] = [row for row in rows(pool) if row["pid"] == os.getpid()]
+        states.append(row["card"])
+        if len(states) == card.RISE + 2:
+            shown[0] = (0.0, 6 * GIB)
+    with claimed(pool, config, said, CARD, sleep=sleep, clock=lambda: 0.0):
+        pass
+    assert states[:card.RISE] == [card.UNREAD] * (card.RISE - 1) + [card.TAKEN] and set(states[card.RISE:]) == {card.TAKEN}
+    assert said == [f"WAIT host: {text}; running: nothing registered; place 1 of 1" for text in (
+        "graphics card, reading its use for 0s", "graphics card, another program uses it")] + [
+        "START host: waited 0s (card)"]
+
+
+def test_every_waiter_judges_a_drawing_by_its_row(pool: Path, config: Path, said: list[str]) -> None:
+    """A verification takes no place from a drawing before it whose card is taken; a row that is no drawing, or that
+    an older copy wrote, has no state."""
+    held = {"granted_at": None, "waiting_since": time.time() - 3600}
+    drawing = need(gpu_memory=GIB, processors=3)
+    with registered(pool, drawing, card=card.TAKEN, **held), claimed(pool, config, said, need(processors=3)):
+        assert [row["project"] for row in rows(pool) if row["granted_at"]] == ["alpha"]
+        mine, = [row for row in rows(pool) if row["pid"] == os.getpid()]
+        assert "card" not in mine
+        assert {work.card for work in host.read(workers.Pool(pool, 3), turnstile=False).waiting} == {card.TAKEN}
+    assert said == ["START host: waited 0s"]
+    with registered(pool, drawing, **held):
+        assert [work.card for work in host.read(workers.Pool(pool, 3), turnstile=True).waiting] == [None]
+
+
+def test_a_waiting_drawing_reads_the_card_only_after_the_registered_one_ended(
+        pool: Path, config: Path, said: list[str], shown: list[tuple[float, int]]) -> None:
+    """Beside registered graphics work the claims decide; what the card shows then is not another program's use."""
+    states: list[str | None] = []
+    with registered(pool, CARD) as first:
+        def sleep(_seconds: float) -> None:
+            [row] = [row for row in rows(pool) if row["pid"] == os.getpid()]
+            states.append(row["card"])
+            if len(states) == 3:
+                end_registered(first)
+                shown[0] = (0.0, 6 * GIB)
+        with claimed(pool, config, said, CARD, sleep=sleep):
+            pass
+    # the pass that sees the end, the reading that is dropped, and the readings before the state is known
+    assert states == [None] * 3 + [card.UNREAD] * (2 + card.RISE - 1)
+
+
+def test_the_start_line_names_tight_card_memory(pool: Path, config: Path, said: list[str],
+                                                shown: list[tuple[float, int]], monkeypatch: pytest.MonkeyPatch) -> None:
+    tight = "; card memory tight: claims 1.0 GiB, 0.5 free"
+
+    def started() -> str:
+        said.clear()
+        with claimed(pool, config, said, CARD, clock=lambda: 0.0):
+            pass
+        return said[-1]
+    shown[0] = (10.0, GIB // 2)
+    assert started() == f"START host: waited 0s (card){tight}"
+    shown[0] = (10.0, GIB)
+    assert started() == "START host: waited 0s (card)"
+    monkeypatch.setattr(card, "read", lambda: None)
+    assert started() == "START host: waited 0s (card); graphics card not read"
+    for replaced in (lambda: None, lambda: (90.0, GIB // 2)):
+        monkeypatch.setattr(card, "read", replaced)
+        pace.put_hand(pool, pace.FULL, time.time() + 3600)
+        assert started() == "START host: waited 0s"
+    monkeypatch.setattr(card, "present", lambda: False)
+    assert started() == "START host: waited 0s"
+
+
+# Work at a low pace
+
+def test_a_claim_is_judged_by_the_pace(pool: Path, config: Path, said: list[str],
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    """Alone on the host without the memory it claims: it waits at ``low`` and starts at the first pass at ``full``."""
+    pacer = pace_setup.following(monkeypatch, pool)
+    monkeypatch.setattr(workers, "available_memory", lambda: 2 * GIB)
+    passes: list[str] = []
+
+    def sleep(_seconds: float) -> None:
+        passes.append(pacer.pace.pace)
+        if len(passes) == 3:
+            pacer.pace = pace.Pace(pace.FULL)
+    with claimed(pool, config, said, need(memory=4 * GIB), sleep=sleep, clock=lambda: 0.0):
+        pass
+    assert passes == [pace.LOW] * 3
+    wait, start = said
+    assert wait.startswith("WAIT host: memory, needs 4.0 GiB ")
+    assert start.startswith("START host: waited 0s (memory); memory tight: claims 4.0 GiB")
+
+
+def test_slowed_time_is_named_from_a_minute_on(pool: Path, config: Path, said: list[str],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    pacer = pace_setup.following(monkeypatch, pool)
+    for slowed, shown in ((59.0, ""), (720.0, "; slowed for 12m")):
+        with claimed(pool, config, said, need()) as held:
+            pacer._slowed += slowed
+            pacer._paced += 180.0
+            held.finish(0)
+        assert held.summary() == f"exit 0 after 0s (expected 10{shown}), memory not measured"
+        assert records(pool)[-1]["slowed_seconds"] == slowed and 180 <= held.paced < 190
+    late = host.Claim(need(finish_by=time.time() - 125))
+    late.finish(0)
+    assert late.summary().endswith(f", 2m past its --finish-by {host.clock_time(late.need.finish_by)}")
+    early = host.Claim(need(finish_by=time.time() + 60))
+    early.finish(0)
+    assert "--finish-by" not in early.summary()
+
+
 # What the start line adds
 
 def test_the_start_line_says_that_memory_is_tight(pool: Path, config: Path, said: list[str],
@@ -710,7 +847,8 @@ def test_the_start_line_names_the_window_long_work_runs_into(pool: Path, config:
         with claimed(pool, config, said, wanted):
             pass
     plain = "START host: waited 0s"
-    assert said == [f"{plain}; runs into the quiet window at {start}", plain, plain,
+    assert said == [f"{plain}; graphics card not read; runs into the quiet window at {start}",
+                    f"{plain}; graphics card not read", plain,
                     f"{plain}; runs into the quiet window at {start}"]
 
 
@@ -787,7 +925,7 @@ def test_a_row_gone_between_two_reads_is_not_read_again(pool: Path, monkeypatch:
 # Reasons, on readings
 
 SETTINGS = host.Settings(pool=18, tokens=True, cpus=24, reserve=3 * GIB, graphics=None, keep_seconds=1200.0,
-                         verification_wait=7200.0, run_wait=28800.0, quiet=(), quiet_workers=2, outside={})
+                         verification_wait=7200.0, run_wait=28800.0, quiet=(), outside={})
 NOW = time.mktime((2030, 5, 1, 12, 0, 0, 0, 0, -1))
 
 
@@ -825,6 +963,17 @@ def test_a_reason_counts_what_starts_before_it_and_names_the_place_that_is_kept(
     assert first == "memory, needs 30.0 GiB and 3.0 kept back, 19.0 free"
     assert host.reasons(late, seen, SETTINGS, verdicts, NOW) == [
         ("order, the place of alpha ALPHA-0012 is kept",) * 2]
+
+
+def test_a_reason_counts_the_room_set_aside_for_a_drawing_whose_card_is_unread() -> None:
+    drawing, = works(need(memory=5 * GIB, minutes=5, gpu_memory=GIB), minutes=2, prefix="draw")
+    drawing = replace(drawing, card=card.UNREAD)
+    late, = works(need(memory=5 * GIB), prefix="late")
+    seen = host.Host(12 * GIB, 18, True, works(need(memory=0)), (late, drawing))
+    verdicts = host.startable(seen, SETTINGS, NOW)
+    assert verdicts[drawing.id].takes and not verdicts[drawing.id].start
+    [(_, text)] = host.reasons(late, seen, SETTINGS, verdicts, NOW)
+    assert text == "memory, needs 5.0 GiB and 3.0 kept back, 7.0 free"
 
 
 def test_the_kept_place_named_is_the_first_that_blocks_what_the_waiter_uses() -> None:

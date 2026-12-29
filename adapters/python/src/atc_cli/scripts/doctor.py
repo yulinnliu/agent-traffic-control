@@ -166,15 +166,16 @@ def host_work(environ: dict[str, str]) -> dict:
         return {"state": "error", "reason": refusal.token, "detail": f"{refusal.token} {refusal.detail}"}
     except (ImportError, SyntaxError) as error:  # doctor reports the gap and goes on
         return {"state": "error", "detail": f"not read: {error}"}
-    summary, *work = host_command.lines(found)
+    summary, _pace, *work = host_command.lines(found)
     return {"state": "read", **found, "detail": summary.removeprefix("OK host: "),
-            "lines": [line.strip() for line in work]}
+            "pace_line": host_command.pace_line(found), "lines": [line.strip() for line in work]}
 
 
 def host_checks(found: dict) -> list[Check]:
-    """The registered work as doctor's lines: the counts, then one line per work. They never change doctor's exit
-    code."""
+    """The registered work as doctor's lines: the counts, the pace, then one line per work. They never change doctor's
+    exit code."""
     return [Check("host", "WARN" if found["state"] == "error" else "READY", found["detail"]),
+            *([Check("host pace", "READY", found["pace_line"])] if "pace_line" in found else []),
             *(Check("host work", "READY", line) for line in found.get("lines", ()))]
 
 

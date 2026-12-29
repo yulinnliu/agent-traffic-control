@@ -1,21 +1,23 @@
 """Who may start on the host (docs/WORKFLOW.md § Sharing the host): the start rules on readings, and the settings."""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
+import random
 import time
 
 import pytest
 
 from atc_testkit import host, locations, stages, workers
-from atc_testkit.host import GRAPHICS, MEMORY, ORDER, PROCESSORS, QUIET, SERVER, TOKENS, Host, TestRun, Window, Work
+from atc_testkit.card import FREE as CARD_FREE, TAKEN, UNREAD
+from atc_testkit.host import CARD, GRAPHICS, MEMORY, ORDER, PROCESSORS, QUIET, SERVER, TOKENS, Host, TestRun, Window, Work
 from host_setup import GIB, need, pooled
 
 pytestmark = pytest.mark.unit
 NOW = time.mktime((2030, 5, 1, 12, 0, 0, 0, 0, -1))
 SETTINGS = host.Settings(pool=18, tokens=True, cpus=24, reserve=3 * GIB, graphics=None, keep_seconds=1200.0,
-                         verification_wait=7200.0, run_wait=28800.0, quiet=(), quiet_workers=2, outside={})
+                         verification_wait=7200.0, run_wait=28800.0, quiet=(), outside={})
 FREE = Host(available=100 * GIB, tokens_free=18, turnstile_free=True)
 NIGHT = (Window(180, 210),)  # 03:00-03:30
 
@@ -40,8 +42,9 @@ def tokened(reserved: int = 0, ago: float = 30, inside: str | None = None) -> Te
     return TestRun(12, "atc test", reserved, NOW - ago, inside)
 
 
-def judge(*waiting: Work, settings: host.Settings = SETTINGS, now: float = NOW, **reading) -> dict[str, host.Verdict]:
-    return host.startable(replace(FREE, waiting=waiting, **reading), settings, now)
+def judge(*waiting: Work, settings: host.Settings = SETTINGS, now: float = NOW, low: bool = False,
+          **reading) -> dict[str, host.Verdict]:
+    return host.startable(replace(FREE, waiting=waiting, **reading), settings, now, low)
 
 
 def lacks(claimed: host.Need, **options) -> set[str]:
@@ -183,6 +186,172 @@ def test_where_memory_is_unknown_it_holds_nothing_back() -> None:
     assert lacks(need(memory=500 * GIB), available=None, running=(runs(need(memory=GIB)),)) == set()
 
 
+# At a low pace
+
+@pytest.mark.parametrize("beside", [{}, {"running": (runs(need(memory=0)),)}, {"tests": (tokened(),)}],
+                         ids=["alone", "beside registered work", "beside a test run"])
+def test_at_low_memory_holds_a_verification_until_its_place_is_kept(beside: dict) -> None:
+    big = pooled(memory=60 * GIB)
+    reading = {"available": 3 * GIB, "low": True, **beside}
+    assert judge(waits(big, minutes=19.9), **reading)["w"].lacks == {MEMORY}
+    for verdict in (judge(waits(big, minutes=20), **reading)["w"], judge(waits(big), first="beta", **reading)["w"]):
+        assert verdict.start and verdict.tight
+    assert judge(waits(big), low=True)["w"].start  # with its memory free it waits for nothing
+    # what else holds it back still does
+    assert judge(waits(big, minutes=30, now=at(3, 10)), settings=replace(SETTINGS, quiet=NIGHT), now=at(3, 10),
+                 **reading)["w"].lacks == {QUIET, MEMORY}
+    reading["running"] = (runs(pooled(memory=0)),)
+    assert judge(waits(big, minutes=30), **reading)["w"].lacks == {PROCESSORS}
+
+
+def test_at_low_an_atc_run_waits_for_memory_even_alone() -> None:
+    work = waits(need(memory=11 * GIB), minutes=300)
+    assert judge(work, available=3 * GIB, low=True)["w"].lacks == {MEMORY}
+    assert judge(work, available=3 * GIB, low=True, first="alpha")["w"].lacks == {MEMORY}
+    assert judge(work, available=3 * GIB)["w"].start
+    assert judge(work, available=14 * GIB, low=True)["w"].start
+
+
+def test_at_low_work_that_lacks_memory_holds_nothing() -> None:
+    big, later = waits(need(memory=30 * GIB, minutes=60), "big", 300), waits(pooled(memory=2 * GIB), "later")
+    reading = {"available": 8 * GIB, "tests": (tokened(reserved=40 * GIB, ago=90),)}
+    found = judge(big, later, low=True, **reading)
+    assert found["big"].lacks == {MEMORY} and found["big"].blocks == found["big"].pauses == set()
+    assert found["later"].start
+    found = judge(big, later, **reading)
+    assert found["big"].blocks == found["big"].pauses == {MEMORY} and found["later"].lacks == {ORDER}
+    # what it lacks besides memory holds nothing either; without a lack of memory its place counts
+    six = waits(heavy(13, memory=30 * GIB, minutes=60), "big", 300)
+    beside = {"running": (runs(heavy(6, memory=0)),), "low": True}
+    found = judge(six, waits(heavy(3), "later"), available=8 * GIB, **beside)
+    assert found["big"].lacks == {MEMORY, PROCESSORS} and found["later"].start
+    found = judge(six, waits(heavy(3), "later"), **beside)
+    assert found["big"].blocks == {PROCESSORS} and found["later"].lacks == {ORDER}
+
+
+# The graphics card others use
+
+def drawing(state: str | None, name: str = "draw", minutes: float = 1, **values) -> Work:
+    return replace(waits(need(**{"gpu_memory": GIB, "minutes": 5, **values}), name, minutes), card=state)
+
+
+def test_a_taken_or_unread_card_holds_graphics_work() -> None:
+    for state in (TAKEN, UNREAD):
+        found = judge(drawing(state), waits(need(), "other"))
+        assert found["draw"].lacks == {CARD} and not found["draw"].start and found["other"].start
+    for state in (CARD_FREE, None):
+        assert judge(drawing(state))["draw"].start
+        assert judge(drawing(state), running=(runs(need(gpu_memory=GIB)),))["draw"].lacks == {GRAPHICS}
+    assert judge(replace(waits(need()), card=TAKEN))["w"].start  # work that draws nothing
+
+
+def test_a_drawing_held_by_a_taken_card_uses_up_no_waiver() -> None:
+    found = judge(drawing(TAKEN, memory=9 * GIB), waits(need(memory=9 * GIB), "next"), available=3 * GIB)
+    assert found["draw"].lacks == {CARD, MEMORY}
+    assert found["next"].start and found["next"].tight
+
+
+def test_a_drawing_held_by_a_taken_card_blocks_and_pauses_nothing() -> None:
+    held = drawing(TAKEN, minutes=60, memory=10 * GIB, processors=16)
+    found = judge(held, waits(heavy(1, gpu_memory=0), "later"), available=8 * GIB, running=(runs(heavy(6, memory=0)),),
+                  tests=(tokened(reserved=10 * GIB, ago=90),))
+    assert found["draw"].lacks == {CARD, MEMORY, PROCESSORS} and not found["draw"].takes
+    assert found["draw"].blocks == found["draw"].pauses == set() and found["later"].start
+
+
+def test_a_drawing_whose_card_is_unread_sets_its_room_aside() -> None:
+    reading = {"available": 12 * GIB, "running": (runs(need(memory=0)),)}
+    found = judge(drawing(UNREAD, memory=5 * GIB), waits(need(memory=5 * GIB), "next"), **reading)
+    assert found["draw"].takes and not found["draw"].start and not found["draw"].tight
+    assert found["next"].lacks == {MEMORY}
+    found = judge(drawing(TAKEN, memory=5 * GIB), waits(need(memory=5 * GIB), "next"), **reading)
+    assert found["next"].start
+    # one that lacks more than the readings keeps its place as ever
+    found = judge(drawing(UNREAD, minutes=30, memory=20 * GIB), waits(need(), "next"), **reading)
+    assert found["draw"].lacks == {MEMORY} == found["draw"].blocks and found["next"].lacks == {ORDER}
+
+
+@dataclass(frozen=True)
+class Before:
+    """A verdict of the rules before the pace and the card."""
+    start: bool
+    lacks: set[str]
+    blocks: set[str]
+    pauses: set[str]
+
+
+def before(seen: Host, now: float) -> dict[str, Before]:
+    """The walk over the waiters as it was before the pace and the card came into it."""
+    room, verdicts, blocked_uses = host._Room(seen, SETTINGS, now), {}, set()
+    alone = not seen.running and not seen.tests
+    for work in host.in_order(seen, SETTINGS, now):
+        claimed, missed = work.need, set()
+        without_processors, only_tokens = room.lacks_processors(claimed)
+        missed |= {PROCESSORS} if without_processors else set()
+        missed |= {GRAPHICS} if room.lacks_graphics(claimed) else set()
+        missing = room.missing(claimed)
+        if alone:
+            alone = False
+        elif missing:
+            missed.add(MEMORY)
+        if host._uses(claimed) & blocked_uses:
+            missed.add(ORDER)
+        blocks, pauses = set(), set()
+        if not missed:
+            room.take(claimed)
+        elif host.is_kept(work, seen, SETTINGS, now):
+            blocks = missed & {MEMORY, PROCESSORS, GRAPHICS}
+            blocked_uses |= {use for use in host._uses(claimed) if use[0] in blocks}
+            pauses |= {TOKENS} if only_tokens else set()
+            pauses |= {MEMORY} if MEMORY in missed and (not room.registered or room.tests >= missing) else set()
+        verdicts[work.id] = Before(not missed, missed, blocks, pauses)
+    return verdicts
+
+
+def made_up(dice: random.Random) -> Host:
+    kinds = (lambda: pooled(memory=dice.choice((2, 10)) * GIB), lambda: need(memory=dice.choice((1, 12)) * GIB),
+             lambda: heavy(dice.choice((3, 12)), memory=dice.choice((1, 12)) * GIB),
+             lambda: need(host.VERIFICATION, project="delta", processors=6, memory=6 * GIB),
+             lambda: need(project="epsilon", gpu_memory=6 * GIB, memory=dice.choice((1, 12)) * GIB))
+    waiting = []
+    for index in range(dice.randint(1, 4)):
+        claimed = replace(dice.choice(kinds)(), minutes=dice.choice((5, 30)))
+        state = dice.choice((TAKEN, UNREAD, CARD_FREE, None)) if claimed.gpu_memory else None
+        waiting.append(replace(waits(claimed, f"w{index}", dice.choice((1, 19, 20, 45))), card=state))
+    running = tuple(runs(dice.choice(kinds)()) for _ in range(dice.randint(0, 1)))
+    tests = tuple(tokened(dice.choice((0, 4)) * GIB, dice.choice((30, 90))) for _ in range(dice.randint(0, 1)))
+    return replace(FREE, available=dice.choice((2, 8, 30)) * GIB, tokens_free=dice.choice((4, 18)),
+                   waiting=tuple(waiting), running=running, tests=tests,
+                   first=dice.choice((None, None, "beta", "epsilon")))
+
+
+def test_the_start_rules_against_todays_in_every_mix() -> None:
+    dice, mixes = random.Random(161), set()
+    for _ in range(4000):
+        seen = made_up(dice)
+        full, low = (host.startable(seen, SETTINGS, NOW, pace) for pace in (False, True))
+        held = {work.id for work in seen.waiting if work.card == TAKEN}
+        unread = {work.id for work in seen.waiting if work.card == UNREAD}
+        old = before(replace(seen, waiting=tuple(work for work in seen.waiting if work.id not in held)), NOW)
+        for name, was in old.items():
+            now = full[name]
+            assert (now.takes, now.blocks, now.pauses) == (was.start, was.blocks, was.pauses), seen
+            assert now.lacks == (was.lacks | {CARD} if name in unread and was.start else was.lacks), seen
+        for name in held:
+            for now in (full[name], low[name]):
+                assert not now.start and not now.takes and now.blocks == now.pauses == set(), seen
+        for work in seen.waiting:
+            now, kept = low[work.id], host.is_kept(work, seen, SETTINGS, NOW)
+            if MEMORY in now.lacks:
+                assert now.blocks == now.pauses == set(), seen
+            if kept and work.need.kind == host.VERIFICATION:
+                assert MEMORY not in now.lacks, seen
+            if now.tight:
+                assert kept and work.need.kind == host.VERIFICATION, seen
+        mixes |= {(bool(held), bool(unread), any(v.tight for v in low.values()), any(v.pauses for v in full.values()))}
+    assert len(mixes) > 8  # the hosts are as different as the rules
+
+
 # Quiet windows
 
 @pytest.mark.parametrize(("windows", "minutes", "now", "expected"), [
@@ -216,7 +385,47 @@ def test_the_end_of_a_window_includes_one_that_follows_at_once() -> None:
     assert host.clock_time(host.quiet_until(windows, at(3, 10))) == "04:00"
     assert host.quiet_until(windows, at(4, 0)) is None
     assert host.clock_time(host.next_quiet(windows, at(4, 0))) == "03:00"
-    assert host.longest_gap(windows) == 1380 and host.longest_gap((Window(0, 720), Window(720, 0))) == 0
+    assert host.longest_gap(windows) == 1380 and host.longest_gap(()) == host.WEEK and host.longest_gap((Window(0, 720), Window(720, 0))) == 0
+
+
+def on(day: int, hour: int, minute: int) -> float:
+    """A moment of the week whose Monday is 2030-05-06; ``day`` counts from 0."""
+    return time.mktime((2030, 5, 6 + day, hour, minute, 0, 0, 0, -1))
+
+
+def test_windows_with_days_and_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 24)
+
+    def windows(text: str) -> tuple[Window, ...]:
+        return configured(tmp_path, f"host_quiet_workers = 3\nhost_quiet = [{text}]").quiet
+
+    mon, tue, wed, thu, fri, sat, sun = range(7)
+    assert [windows(f'"{days} 10:00-12:00"')[0].days for days in (
+        "Mon", "Mon,Wed-Fri", "Sat-Mon", "Sun-Mon", "Tue-Tue", "Mon-Sun", "Sat,Sun")] == [
+        {mon}, {mon, wed, thu, fri}, {sat, sun, mon}, {sun, mon}, {tue}, set(range(7)), {sat, sun}]
+    assert windows('"10:00-12:00", { time = "Mon 08:45-09:30", workers = 0 }, { time = "13:00-14:00" }') == (
+        Window(600, 720, workers=3), Window(525, 570, frozenset({mon}), 0), Window(780, 840, workers=3))
+    # a window belongs to the day it starts on
+    late = windows('"Fri 23:00-01:00", "Sun 23:00-01:00"')
+    for moment, inside in ((on(fri, 0, 30), False), (on(fri, 23, 30), True), (on(sat, 0, 59), True),
+                           (on(sat, 1, 0), False), (on(sat, 23, 30), False), (on(mon, 0, 30), True),
+                           (on(sun, 23, 30), True), (on(mon, 23, 30), False)):
+        assert (host.quiet_until(late, moment) is not None) == inside, time.ctime(moment)
+    assert host.next_quiet(late, on(sat, 2, 0)) == on(sun, 23, 0)
+    assert host.next_quiet(windows('"Mon 10:00-12:00"'), on(mon, 12, 0)) == on(mon + 7, 10, 0)
+    # the least count where they overlap; of two that touch each keeps its own
+    both = windows('{ time = "10:00-12:00", workers = 5 }, { time = "11:00-13:00", workers = 2 }, '
+                   '{ time = "13:00-14:00", workers = 0 }')
+    assert [host.window_workers(both, on(tue, hour, minute)) for hour, minute in (
+        (9, 59), (10, 0), (11, 0), (12, 0), (12, 59), (13, 0), (14, 0))] == [None, 5, 2, 2, 2, 0, None]
+    # the longest gap is one of the week
+    assert host.longest_gap(windows('"Mon 10:00-12:00"')) == host.WEEK - 120
+    assert host.longest_gap(late) == 5 * host.DAY - 120  # Monday 01:00 to Friday 23:00
+    assert host.longest_gap(both) == 20 * 60
+    # a window that ends after the one that starts last
+    assert host.longest_gap(windows('"22:00-06:00", "23:00-23:30"')) == 16 * 60
+    assert host.longest_gap(windows('"08:00-07:00", "10:00-11:00"')) == 60
+    assert host.longest_gap(windows('"Sun 22:00-06:00", "Sun 23:00-23:30"')) == 6 * host.DAY + 16 * 60
 
 
 # Order
@@ -362,7 +571,7 @@ def test_the_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert configured(tmp_path, "") == SETTINGS
     assert configured(tmp_path, "test_worker_pool = 0") == replace(SETTINGS, tokens=False)
     monkeypatch.setattr(os, "cpu_count", lambda: 1)
-    assert configured(tmp_path, "").quiet_workers == 1
+    assert configured(tmp_path, 'host_quiet = ["03:00-03:30"]').quiet == (Window(180, 210, workers=1),)
 
 
 def test_every_setting_is_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -376,9 +585,11 @@ host_run_max_wait_minutes = 1440
 host_quiet = ["03:00-03:30", "23:50-00:10"]
 host_quiet_workers = 24
 host_outside_pool = { beta = 12 }
+host_yield_programs = ["render.exe", "Two words.exe"]
 """
     assert configured(tmp_path, text) == host.Settings(
-        12, True, 24, 0, 16 * GIB, 300.0, 1800.0, 86400.0, (Window(180, 210), Window(1430, 10)), 24, {"beta": 12})
+        12, True, 24, 0, 16 * GIB, 300.0, 1800.0, 86400.0,
+        (Window(180, 210, workers=24), Window(1430, 10, workers=24)), {"beta": 12}, ("render.exe", "Two words.exe"))
 
 
 @pytest.mark.parametrize("text", [
@@ -401,6 +612,36 @@ def test_a_bad_setting_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         configured(tmp_path, text)
     assert refused.value.token == stages.CONFIG_INVALID and refused.value.code == 9
     assert text.split(" = ")[0] in refused.value.detail
+
+
+TIMES = ('a list of local times such as ["03:00-03:30", "Mon-Fri 21:00-21:30"] or '
+         '{ time = "Mon 08:45-09:30", workers = 0 }, workers from 0 to 24')
+
+
+@pytest.mark.parametrize(("key", "value", "text"), [
+    *(("host_quiet", value, f" is not {TIMES}") for value in (
+        '"03:00-03:30"', '["Mo 03:00-03:30"]', '["mon 03:00-03:30"]', '["Mon- 03:00-03:30"]', '["Mon,,Tue 03:00-03:30"]',
+        '["Mon  03:00-03:30"]', '["Mon03:00-03:30"]', '[{ workers = 0 }]', '[{ time = "03:00-03:30", days = "Mon" }]',
+        '[{ time = "03:00-03:30", workers = 25 }]', '[{ time = "03:00-03:30", workers = -1 }]',
+        '[{ time = "03:00-03:30", workers = true }]', '[{ time = 3 }]', '[{ time = "03:00-03:00" }]')),
+    ("host_quiet", '["09:00-08:00", "07:30-09:30", "10:00-11:00"]', " is not a list of windows with time between them"),
+    ("host_quiet", '["Mon-Fri 00:00-00:00"]', f" is not {TIMES}"),
+    ("host_quiet", '["00:00-12:00", "Mon-Sat 12:00-00:00", "Sun 12:00-00:00"]', " is not a list of windows with time between them"),
+    ("host_yield_programs", '"secret.exe"', ' is not a list of program file names such as ["render.exe"]'),
+    *(("host_yield_programs", f'["render.exe", {bad}]',
+       ', entry 2, is not a program file name without a folder such as "render.exe"')
+      for bad in ('""', '" "', "3", '"C:/secret.exe"', "'C:\\secret.exe'")),
+])
+def test_a_bad_window_or_program_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, value: str,
+                                            text: str) -> None:
+    monkeypatch.setattr(os, "cpu_count", lambda: 24)
+    with pytest.raises(locations.Refusal) as refused:
+        configured(tmp_path, f"{key} = {value}")
+    assert (refused.value.token, refused.value.code) == (stages.CONFIG_INVALID, 9)
+    assert refused.value.detail.endswith(text)
+    if key == "host_yield_programs":
+        assert refused.value.detail == f"{tmp_path / 'config.toml'}: {key}{text}"
+        assert "secret" not in refused.value.detail
 
 
 @pytest.mark.parametrize(("windows", "rule"), [

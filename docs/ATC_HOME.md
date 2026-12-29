@@ -61,6 +61,7 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
     workers.lock                the pool's tokens, one locked byte each
     workers/                    one row per process using the pool or registered on the host, locked for its life
     host-first.json             what `atc host --first` named
+    pace-hand.json              what `atc host --pace` set, and until when
     host.jsonl                  one record per piece of registered work (`WORKFLOW.md` § Sharing the host)
     verifications/              memory and length of recent verifications, `<project>.json`
     memory/                     per-project worker memory of recent runs, `<project>.json`
@@ -100,8 +101,9 @@ missing file or key means the default.
 | `host_keep_place_minutes` | the minutes registered work waits before its place is kept, which `atc host --first` does at once, a TOML integer from 1 to 1440; 20 when absent |
 | `host_verification_max_wait_minutes` | the minutes a verification waits for its start at most, a TOML integer from 1 to 1440; 120 when absent |
 | `host_run_max_wait_minutes` | the same for `atc run`, a TOML integer from 1 to 1440; 480 when absent |
-| `host_quiet` | the quiet windows, a TOML array of local times such as `["03:00-03:30"]`; one may cross midnight, and some time must be left between them; none when absent |
-| `host_quiet_workers` | the most workers of a test run that starts inside a quiet window (`TESTKIT.md` § Host worker budget), a TOML integer from 1 to the logical CPU count; 2 when absent |
+| `host_quiet` | the quiet windows, a TOML array. Each is a local time such as `"03:00-03:30"`, with days before it when it is not for every day, `"Mon-Fri 21:00-21:30"` or `"Sat,Sun 10:00-12:00"` (`Mon` to `Sun`; the day is the one it starts on), or a table with a worker count of its own, `{ time = "Mon 08:45-09:30", workers = 0 }`, from 0 to the logical CPU count; 0 starts no test run in it. Where windows overlap the smallest count holds. One may cross midnight, and some time must be left between them; running work gives way inside one (`WORKFLOW.md` § Sharing the host); none when absent |
+| `host_quiet_workers` | the most workers of a test run that starts inside a quiet window without a count of its own (`TESTKIT.md` § Host worker budget), a TOML integer from 1 to the logical CPU count; 2 when absent |
+| `host_yield_programs` | the programs for which running work gives way while they run (`WORKFLOW.md` § Sharing the host), a TOML array of file names as Task Manager's details show them, without a folder, such as `["render.exe"]`, compared without case; a program that `atc` itself starts counts too, so `python.exe` or `git.exe` here would keep every run slow; none when absent |
 | `host_outside_pool` | the projects whose verifier does not use the worker pool, each with the processors it needs, a TOML table such as `{ my-project = 16 }`, each from 1 to the pool's size; empty when absent. A project whose verifier does use the pool does not belong here: its tests would run on one worker |
 
 With `CI` set the file is not read. An entry point reads it in its own

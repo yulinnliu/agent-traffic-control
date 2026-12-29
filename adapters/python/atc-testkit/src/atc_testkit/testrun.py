@@ -16,7 +16,7 @@ import threading
 import time
 
 from . import checkout, config, dependents, desktop, elapsed, evidence, import_edge, inputs, isolation, lines, lint, \
-    locations, python_toolchain, scratch, stages, stall
+    locations, pace, python_toolchain, scratch, stages, stall
 from . import timing
 from . import toolchain as toolchains
 from . import workers as host_workers
@@ -26,6 +26,7 @@ from .locations import Refusal
 from .pytest_options import is_test
 
 TAIL_LINES = 15
+WAIT_STEP, LEAST_WAIT = 1.0, 0.05  # seconds of one wait for a run with a timeout
 GUARD_EXIT = 8
 PRIVATE_DESKTOP_VARIABLE = "ATC_PRIVATE_DESKTOP"
 INTERACTIVE_EXCLUSION = stages.PRIVATE_EXCLUSION
@@ -167,8 +168,7 @@ def capture(command: Sequence[str], cwd: Path, env: Mapping[str, str], private: 
         chunks: list[bytes] = []
         reader = threading.Thread(target=lambda: chunks.extend(process.stdout), daemon=True)
         reader.start()
-        reader.join(timeout)
-        timed_out = reader.is_alive()
+        timed_out = not _ended(reader, timeout)
         if timed_out:
             desktop.kill_tree(process.pid)
             reader.join(10.0)
@@ -177,6 +177,17 @@ def capture(command: Sequence[str], cwd: Path, env: Mapping[str, str], private: 
         job.close()
     lines = b"".join(chunks).decode("utf-8", errors="replace").splitlines()
     return Result(None if timed_out else code, lines)
+
+
+def _ended(reader: threading.Thread, timeout: float | None) -> bool:
+    """Whether ``reader`` ends within ``timeout`` seconds of the paced clock."""
+    if timeout is None:
+        reader.join()
+        return True
+    began = pace.clock()
+    while reader.is_alive() and (left := timeout - (pace.clock() - began)) > 0:
+        reader.join(max(LEAST_WAIT, min(left, WAIT_STEP)))
+    return not reader.is_alive()
 
 
 def isolate(tree: Path, place: Path, python: str, environ: MutableMapping[str, str]) -> bool:
@@ -513,21 +524,26 @@ def failed_tests(result: Result) -> list[str]:
             if line.startswith(("FAILED ", "ERROR ")) and " " in line]
 
 
-def summary(result: Result | None, log: Path) -> tuple[str, int]:
-    """The one console line after a run and the command's exit code; ``None`` is an interrupted wait."""
+def summary(result: Result | None, log: Path, slowed: str = "") -> tuple[str, int]:
+    """The one console line after a run and the command's exit code; ``None`` is an interrupted wait. ``slowed`` is
+    ``pace.slowed_text`` of the run."""
+    if slowed and result is not None and (result.stalled is not None or result.code not in (
+            0, PYTEST_INTERRUPTED, PYTEST_NO_TESTS)):
+        slowed += f", {pace.SHORT_LIMIT}"
+    where = f"{slowed}; log: {log}" if slowed else f"log: {log}"
     if result is None:
-        return f"INTERRUPTED log: {log}", INTERRUPTED_EXIT
+        return f"INTERRUPTED {where}", INTERRUPTED_EXIT
     if result.stalled is not None:
-        return (f"{stall.TOKEN} {result.stalled.name}: no output for {int(result.stalled.silent)}s; log: {log}",
+        return (f"{stall.TOKEN} {result.stalled.name}: no output for {int(result.stalled.silent)}s; {where}",
                 stall.EXIT)
     if result.code is None:
-        return f"TIMEOUT log: {log}", TIMEOUT_EXIT
+        return f"TIMEOUT {where}", TIMEOUT_EXIT
     status = {0: "PASS", 1: "FAIL", PYTEST_INTERRUPTED: "INTERRUPTED", PYTEST_NO_TESTS: "NO_TESTS"}.get(
         result.code, f"ERROR exit {result.code}")
     counts = next((", ".join(COUNTS.findall(line)) for line in reversed(result.lines) if COUNTS.search(line)), "")
     failed = failed_tests(result)
     parts = [status, *([counts] if counts else [])]
-    tail = [*([f"failed: {', '.join(failed)}"] if failed else []), f"log: {log}"]
+    tail = [*([f"failed: {', '.join(failed)}"] if failed else []), where]
     return f"{' '.join(parts)}; {'; '.join(tail)}", result.code
 
 
@@ -573,8 +589,13 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
     args = parser.parse_args(argv)
     if args.lint_only and (not args.lint or pytest_arguments or args.related):
         parser.error("--lint-only takes --lint and no tests")
-    check_task(args.task)
     environ = os.environ if environ is None else environ
+    with pace.following(environ, stall.say_error):
+        return _run(args, pytest_arguments, environ)
+
+
+def _run(args: argparse.Namespace, pytest_arguments: list[str], environ: MutableMapping[str, str]) -> int:
+    check_task(args.task)
     stages.export_stall(environ)
     root, place = locate_scratch(args.scratch, environ)
     row = _registered_row(root, place)
@@ -639,14 +660,14 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
         if source is not None:
             child[inputs.OUTCOMES] = str(outcomes)
         command = pytest_command(python, tree, place, child, private, pytest_arguments, xdist=sizing.xdist)
-        started = time.monotonic()
+        started, slowed = time.monotonic(), pace.slowed()
         try:
             result: Result | None = _logged(command, tree, child, private, args.timeout, log, args.progress, label)
         except KeyboardInterrupt:
             result = None
         except stall.Stalled as stalled:
             result = Result(None, stall.tail(log), stalled)
-        seconds = time.monotonic() - started
+        seconds, slowed = time.monotonic() - started, pace.slowed() - slowed
     finally:
         budget.release(grant)
     stalled_run = result is not None and result.stalled is not None  # its STALL line printed the log's end
@@ -654,7 +675,7 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
         lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         for line in lines[-TAIL_LINES:]:
             print(line, flush=True)
-    line, code = summary(result, log)
+    line, code = summary(result, log, pace.slowed_text(slowed, seconds))
     if source is not None and result is not None and result.code in (0, 1):
         print(record_inputs(source, Path(args.verifier_argv), outcomes, private,
                             {key: value for key, value in child.items() if key != inputs.OUTCOMES}), flush=True)
@@ -662,7 +683,8 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
         clock = elapsed.Clock.create(args.task, tree_commit(tree, row), RUN_COMMAND, stages.pool_directory(environ),
                                      environ, tree)
         clock.select(*selected)
-        clock.stage(label, seconds, run_workers(pytest_arguments), line.split(" ", 1)[0].rstrip(";"), summary=line)
+        clock.stage(label, seconds, run_workers(pytest_arguments), line.split(" ", 1)[0].rstrip(";"), summary=line,
+                    slowed=slowed)
     print(line, flush=True)
     return code
 

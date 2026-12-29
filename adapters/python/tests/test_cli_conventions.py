@@ -414,7 +414,7 @@ PACKAGE = Path(atc_cli.__file__).parent
 SUBCOMMAND_WORDS = {word for leaf in SUBCOMMANDS for word in leaf} | {"validate", "policies", "release", "check"}
 NAMED = re.compile(r"\b(?:atc-maintain|atc)(?= (?:" + "|".join(sorted(SUBCOMMAND_WORDS - {"root"})) + r")\b)"
                    r"((?: [^\s;,:.()`'\"]+)*)")
-FIXED_VALUES = {"none", "root"}  # `--tests none`, `--project root`
+FIXED_VALUES = {"none", "root", "full"}  # `--tests none`, `--project root`, `--pace full`
 OPERAND = re.compile(r"-.*|[A-Z][A-Z0-9_-]*|<.*|\{.*|\N{REPLACEMENT CHARACTER}.*")  # the last is a value filled in
 PARSER_TEXTS = {"form", "add_argument", "ArgumentParser", "add_parser", "add_mutually_exclusive_group"}
 

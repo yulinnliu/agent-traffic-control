@@ -557,6 +557,25 @@ def test_a_stage_job_stops_its_sweeper_before_it_closes_the_job(monkeypatch: pyt
 
 @windows
 @pytest.mark.unit
+def test_a_job_is_removed_from_the_pacer_before_it_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atc_testkit import pace, workers
+    calls = []
+    pacer = SimpleNamespace(add=lambda job: calls.append(("add", job)) or "held",
+                            remove=lambda held: calls.append(("remove", held)))
+    monkeypatch.setattr(pace, "_CURRENT", pacer)
+    monkeypatch.setattr(workers, "_kill_on_close_job", lambda _handle: 1234)
+    monkeypatch.setattr(workers, "_process_handle", lambda _process: 1)
+    monkeypatch.setattr(workers, "_job_peak", lambda _handle: None)
+    monkeypatch.setattr(workers.cores, "Sweeper", lambda _handle: SimpleNamespace(start=lambda: None, stop=lambda: None))
+    monkeypatch.setattr(ctypes.windll.kernel32, "CloseHandle", lambda handle: calls.append(("close", handle)))
+    job = workers.StageJob(object())
+    job.close()
+    job.close()
+    assert calls == [("add", 1234), ("remove", "held"), ("close", 1234)]
+
+
+@windows
+@pytest.mark.unit
 def test_a_childs_opt_out_comes_before_it_resumes(monkeypatch: pytest.MonkeyPatch) -> None:
     from atc_testkit import children
     order = []
@@ -580,3 +599,144 @@ def test_a_child_the_testkit_starts_runs_opted_out(tmp_path: Path) -> None:
                              stdout=subprocess.PIPE, text=True)
     out, _ = process.communicate(timeout=60)
     assert json.loads(out) == OPTED_OUT
+
+
+# The processors of a low pace
+
+def machine(*kinds: tuple[int, int, int], group: int = 0) -> list[cores.Processor]:
+    """Processors in order; each of ``kinds`` is how many cores, of how many processors each, of which class."""
+    found: list[cores.Processor] = []
+    for count, threads, efficiency in kinds:
+        for _ in range(count):
+            core = len(found)
+            found += [cores.Processor(group, core + thread, core, efficiency) for thread in range(threads)]
+    return found
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(("processors", "expected"), [
+    (machine((2, 2, 1), (4, 1, 0)), cores.Masks(0b1111_1111, 0b1111_0000)),
+    (machine((2, 1, 2), (2, 1, 1), (2, 1, 0)), cores.Masks(0b11_1111, 0b11_1100)),  # every slower kind
+    (machine((8, 2, 0)), cores.Masks(0xFFFF, 0xFC00)),  # the last third of equal cores, rounded up, whole cores
+    (machine((4, 1, 0)), cores.Masks(0b1111, 0b1100)),
+    (machine((3, 2, 0)), None),
+    (machine((4, 1, 0)) + machine((4, 1, 0), group=1), None),
+    ([], None),
+], ids=["efficiency cores", "three kinds", "equal cores", "four cores", "three cores", "two groups", "not read"])
+def test_the_low_mask(processors: list[cores.Processor], expected: cores.Masks | None) -> None:
+    assert cores.split(processors) == expected
+
+
+AFFINITY = """
+import ctypes, sys
+from ctypes import wintypes
+from atc_testkit import cores
+kernel = ctypes.WinDLL("kernel32")
+kernel.SetProcessAffinityMask.argtypes = [wintypes.HANDLE, ctypes.c_size_t]
+assert kernel.SetProcessAffinityMask(-1, int(sys.argv[1]))
+print(cores.own_mask(), cores.masks(), cores.movable())
+"""
+
+
+@pytest.fixture
+def masks() -> cores.Masks:
+    found = cores.masks()
+    if found is None or cores.own_mask() != found.full:
+        pytest.skip("this machine or this process has no processors to move work to")
+    return found
+
+
+@windows
+@pytest.mark.integration
+def test_a_confined_process_reads_the_same_masks_and_moves_nothing(masks: cores.Masks) -> None:
+    done = subprocess.run([sys.executable, "-c", AFFINITY, str(masks.low)], capture_output=True, text=True,
+                          stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+    assert done.stdout.strip() == f"{masks.low} {masks} False", done.stderr
+
+
+def affinity(pid: int) -> int:
+    """The processors the process ``pid`` may use; 0 once it has ended."""
+    from ctypes import wintypes
+    kernel = cores._kernel()
+    kernel.GetProcessAffinityMask.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(ctypes.c_size_t)] * 2]
+    handle = kernel.OpenProcess(cores.QUERY_LIMITED, False, pid)
+    own, system = ctypes.c_size_t(), ctypes.c_size_t()
+    try:
+        return own.value if handle and kernel.GetProcessAffinityMask(handle, ctypes.byref(own), ctypes.byref(system)) else 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+NESTING = """
+import subprocess, sys, time
+from atc_testkit import children, workers
+if sys.argv[1:]:
+    print("INNER", flush=True)
+    time.sleep(120)
+process = subprocess.Popen([sys.executable, __file__, "inner"], stdout=sys.stdout, creationflags=0x08000004)
+job = workers.StageJob(process)
+assert job.handle is not None
+children._resume(process)
+time.sleep(120)
+"""
+
+
+@windows
+@pytest.mark.integration
+def test_a_running_and_a_nested_process_move_and_return(tmp_path: Path, masks: cores.Masks) -> None:
+    """The tree holds a Job of its own; every member moves at once, also with the sweeper at work."""
+    from atc_testkit import children, workers
+    script = tmp_path / "nesting.py"
+    script.write_text(NESTING, encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               text=True, creationflags=subprocess.CREATE_NO_WINDOW | 0x4)  # CREATE_SUSPENDED
+    job = workers.StageJob(process)
+    try:
+        children._resume(process)
+        assert process.stdout.readline() == "INNER\n" and job.sweeper is not None
+        members = cores.members(cores._kernel(), job.handle)
+        assert len(members) >= 2 and {affinity(pid) for pid in members} == {masks.full}
+        for mask in (masks.low, masks.full):
+            assert cores.confine(job.handle, mask)
+            assert {affinity(pid) for pid in members} == {mask}
+    finally:
+        job.terminate()
+        job.close()
+        process.wait()
+        process.stdout.close()
+
+
+HOLDING = """
+import subprocess, sys, time
+from atc_testkit import cores, workers
+process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"], creationflags=0x08000000)
+job = workers.StageJob(process)
+assert cores.confine(job.handle, int(sys.argv[1]))
+print(process.pid, flush=True)
+time.sleep(120)
+"""
+
+
+@windows
+@pytest.mark.integration
+def test_a_job_still_ends_its_tree_after_its_affinity_was_set(masks: cores.Masks) -> None:
+    holder = subprocess.Popen([sys.executable, "-c", HOLDING, str(masks.low)], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    held = int(holder.stdout.readline())
+    assert affinity(held) == masks.low
+    holder.kill()
+    holder.wait()
+    holder.stdout.close()
+    deadline = time.monotonic() + 20
+    while affinity(held) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert affinity(held) == 0
+
+
+@windows
+@pytest.mark.unit
+def test_a_priority_flag_is_given_only_by_a_normal_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    for own, expected in ((cores.NORMAL, BELOW_NORMAL), (IDLE, 0), (ABOVE_NORMAL, 0), (BELOW_NORMAL, 0)):
+        monkeypatch.setattr(cores, "_kernel", lambda own=own: SimpleNamespace(
+            GetPriorityClass=type("Call", (), {"__call__": lambda self, process: own})()))
+        assert cores.below_normal() == expected

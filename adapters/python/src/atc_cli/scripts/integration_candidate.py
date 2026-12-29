@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from atc_testkit import elapsed, host, locations, owner, scratch, stages, workers as host_workers
+from atc_testkit import elapsed, host, locations, owner, pace, scratch, stages, workers as host_workers
 import cli_conventions
 import git_preflight as gp
 import task_records
@@ -128,12 +128,14 @@ def _verify_candidate(
     wait_file = Path(name)
     env[host_workers.WAIT_FILE] = str(wait_file)
     env[host_workers.MAX_WAIT] = f"{timeout:g}"
+    began, slowed = time.monotonic(), pace.slowed()
     try:
         live = start_verifier_log(verifier_log(candidate_dir), argv, candidate_dir)
         returncode, stdout, stderr, warning = run_verifier(argv, candidate_dir, env, timeout, captures, wait_file, live,
                                                            echo, program, claim)
         gp.memo_invalidate()  # the verifier is another process and may change the candidate or its refs
         queued = host_workers.wait_total(wait_file)
+        slow = pace.slowed_text(pace.slowed() - slowed, time.monotonic() - began)
     finally:
         wait_file.unlink(missing_ok=True)
     waited_out = bool(returncode) and stderr.lstrip().startswith(host_workers.WAIT_TIMEOUT)
@@ -147,7 +149,7 @@ def _verify_candidate(
         raise stop(
             "VERIFICATION_TIMEOUT", f"candidate verification timed out after {timeout:g}s for {candidate_sha}; "
             f"{BUDGET_EXCEEDED}",
-            after_candidate=True, extra=failure_extra(log, stdout, stderr),
+            after_candidate=True, extra=failure_extra(log, stdout, stderr, slow),
         )
     if waited_out:
         lines = stderr.strip().splitlines()
@@ -155,13 +157,13 @@ def _verify_candidate(
             host_workers.WAIT_TIMEOUT,
             f"candidate verification for {candidate_sha} waited past its limit for host test workers: "
             f"{' '.join(lines[1:3])}; the candidate was not judged, run it again when the host is free",
-            after_candidate=True, extra=failure_extra(log, stdout, stderr),
+            after_candidate=True, extra=failure_extra(log, stdout, stderr, slow),
         )
     if returncode:
         raise stop(
             "VERIFICATION_FAILED",
             f"candidate verification failed for {candidate_sha} (exit {returncode}): {failure_reason(stdout, stderr)}",
-            after_candidate=True, extra=failure_extra(log, stdout, stderr),
+            after_candidate=True, extra=failure_extra(log, stdout, stderr, slow),
         )
     if rev(candidate_dir, "HEAD") != candidate_sha:
         raise stop("CANDIDATE_CHANGED", "verification command changed candidate HEAD; candidate SHA is no longer bound", after_candidate=True)

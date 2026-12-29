@@ -18,7 +18,10 @@ import git_history
 import host_setup
 import git_integrate as gi
 import integration_candidate
-from atc_testkit import elapsed, lint, python_toolchain, selection, stages, verifier
+import pace_setup
+import verifier_run
+from atc_testkit import (cores, elapsed, lint, pace, python_toolchain, selection, stages, stall, verifier,
+                         workers)
 from atc_testkit.project import Project, StaticCheck
 
 PYPROJECT = """[tool.pytest.ini_options]
@@ -1025,8 +1028,75 @@ def test_atc_verify_reports_the_verifiers_refusal_and_moves_nothing(
 def test_a_quiet_window_does_not_cut_the_verifier(candidate: Candidate, tmp_path: Path,
                                                   monkeypatch: pytest.MonkeyPatch,
                                                   capsys: pytest.CaptureFixture[str]) -> None:
+    """A window sets the pace, whose workers it gets; the window's own number of one is for test runs."""
     candidate.advance()
+    monkeypatch.setattr(cores, "masks", lambda: pace_setup.MASKS)
     host_setup.quiet_host(tmp_path, monkeypatch)
     assert verifier.main(root_form(candidate.root), candidate.env(), Recorder()) == 0
     out = capsys.readouterr().out
-    assert "workers: 4 of 4 (default" in out and "quiet window" not in out
+    assert "workers: 3 of 4 (default" in out and "pace low)" in out and "quiet window" not in out
+
+
+BAD_HOST = "host_quiet = 3\n"
+
+
+def host_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    config = tmp_path / "pace.toml"
+    config.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(stages, "host_config", lambda: config)
+
+
+@pytest.mark.integration
+def test_a_bad_host_file_gives_no_pacer_and_no_refusal(candidate: Candidate, tmp_path: Path,
+                                                       monkeypatch: pytest.MonkeyPatch,
+                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    candidate.advance()
+    host_file(tmp_path, monkeypatch, BAD_HOST)
+    assert verifier.main(consumer(candidate.root), candidate.env(), Recorder()) == 0
+    captured = capsys.readouterr()
+    assert captured.out.count("WARNING host settings not used, this run does not give way: ") == 1
+    assert "WARNING host settings" not in captured.err
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bad", [True, False], ids=["a bad host file", "low"])
+@pytest.mark.parametrize("token", ["LINT_FAILED", "STALL", "WORKER_WAIT_TIMEOUT"])
+def test_the_verifiers_token_stays_its_first_stderr_line(candidate: Candidate, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch,
+                                                         capfd: pytest.CaptureFixture[str], bad: bool,
+                                                         token: str) -> None:
+    """The lint stage is a real child, so the outermost process has a tree when it says the pace."""
+    candidate.advance()
+    host_file(tmp_path, monkeypatch, BAD_HOST if bad else f'host_quiet = ["{host_setup.window_now()}"]\n')
+
+    class Real(Recorder):
+        def __call__(self, command, *, cwd, env, log, private=False):
+            code = super().__call__(command, cwd=cwd, env=env, log=log, private=private)
+            if Path(log).stem == "lint":
+                code = stages.run_logged([sys.executable, "-c", f"raise SystemExit({int(token == 'LINT_FAILED')})"],
+                                         cwd=cwd, env=env, log=log)
+            if token == "STALL" and Path(log).stem == "pytest-parallel":
+                raise stall.Stalled("parallel", 601.0, (5,), log)
+            return code
+
+    def waited(*_args: object, **_options: object) -> None:
+        raise workers.WaitTimeout("waited 61s for 2 host workers (parallel)\nbehind: another\nhint: atc doctor")
+    if token == "WORKER_WAIT_TIMEOUT":
+        monkeypatch.setattr(workers.Budget, "acquire", waited)
+    assert verifier.main(consumer(candidate.root), candidate.env(), Real()) != 0
+    out, err = capfd.readouterr()
+    assert err.splitlines()[0] == token and verifier_run.failure_reason(out, err).startswith(token)
+    line = "WARNING host settings not used" if bad else "PACE low: quiet window to "
+    assert sum(said.startswith(line) for said in out.splitlines()) == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("bad", [True, False], ids=["a bad host file", "low"])
+def test_a_mode_that_runs_nothing_has_no_pacer(candidate: Candidate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                               capsys: pytest.CaptureFixture[str], bad: bool) -> None:
+    host_file(tmp_path, monkeypatch, BAD_HOST if bad else f'host_quiet = ["{host_setup.window_now()}"]\n')
+    monkeypatch.setattr(pace, "Pacer", lambda *_args, **_options: pytest.fail("a pacer was made"))
+    assert verifier.main(consumer(candidate.root), {verifier.inputs.CLASSIFY: candidate.main}, Recorder()) == 0
+    captured = capsys.readouterr()
+    [line] = captured.out.splitlines()
+    assert json.loads(line)["commit"] == candidate.main and captured.err == ""

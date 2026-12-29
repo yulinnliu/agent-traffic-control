@@ -141,8 +141,9 @@ What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
   same directory, with `kind` (`run` or `verification`; a row without it is a
   test run), `project`, `task`, `memory` and `used` in bytes, `processors`,
   `pooled` (true for a verification whose own testkit takes the tokens),
-  `gpu_memory`, `server`, `minutes`, `finish_by` and `blocks`, what test runs
-  leave alone for its kept place: `memory`, `tokens`. With `granted_at` set it
+  `gpu_memory`, `server`, `minutes`, `finish_by`, for waiting graphics work
+  `card`, and `blocks`, what test runs leave alone for its kept place: `memory`,
+  `tokens`. With `granted_at` set it
   runs.
 - One byte of `workers.lock` far above the tokens is the decision byte. A
   waiter holds it while it reads the registry, decides and writes its start, so
@@ -163,6 +164,17 @@ What a user sees of the pool is `docs/TESTKIT.md` § Host worker budget.
 - A test run that pauses for a kept place gives the turnstile back. Else a
   verification that runs could not get tokens for its own tests, and the place
   would wait for a verification that waits for the pause.
+- Each process that runs or waits for work looks for itself every 5 seconds at
+  what sets the pace; nothing is shared but the hand file.
+- Setting a Job's limits replaces all its flags, so `cores.confine` reads them
+  first: without `KILL_ON_JOB_CLOSE` the tree would outlive its holder. The way
+  back sets the full mask, since a running process keeps the old one when the
+  limit is removed.
+- The card is read as a whole and not by process, because compute work does not
+  show as an engine of its own. A waiting drawing reads it for itself and puts
+  the state into its row as `card`, by which every waiter judges it. Readings
+  made while registered graphics work runs are dropped: they show that work's
+  own use.
 
 ## Lint stage of an export
 

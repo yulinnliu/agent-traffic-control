@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import elapsed, evidence, isolation, lint, locations, scratch, selection, stages, timing, \
+from . import elapsed, evidence, isolation, lint, locations, pace, scratch, selection, stages, stall, timing, \
     workers as workers_module
 from .evidence import Decision
 from .git import (SelectionError, baseline_deltas, changed_paths, git_env, published_tag_lines, push_ranges,
@@ -104,7 +104,7 @@ def _decisions(project: Project, push_lines: list[str], pytest_paths: list[str],
 def _run_checks(project: Project, checks: Iterable[StaticCheck], isolated: isolation.IsolatedRun, logs: Path,
                 run: stages.Run, clock: elapsed.Clock | None = None) -> int:
     """Run the static checks up to the first that fails; ``clock`` times them as one ``checks`` stage."""
-    started, ran, code = time.monotonic(), 0, 0
+    started, slowed, ran, code = time.monotonic(), pace.slowed(), 0, 0
     for check in checks:
         log = logs / f"prepush-{check.name}.log"
         code = run(list(check.argv), cwd=project.root / check.cwd, env=isolated.environment("static"), log=log)
@@ -112,7 +112,8 @@ def _run_checks(project: Project, checks: Iterable[StaticCheck], isolated: isola
         if code:
             break
     if clock is not None and ran:
-        clock.stage(CHECKS_STAGE, time.monotonic() - started, 1, "FAIL" if code else "PASS", summary="")
+        clock.stage(CHECKS_STAGE, time.monotonic() - started, 1, "FAIL" if code else "PASS", summary="",
+                    slowed=pace.slowed() - slowed)
     if code:
         print(f"pre-push: {check.token}; push aborted (full output: {log})", file=sys.stderr)
         for line in (lint.failures if check.token == lint.TOKEN else stages.failure_lines)(log):
@@ -173,6 +174,13 @@ def main(project: Project, argv: Sequence[str] | None = None, stdin: Iterable[st
     parser.add_argument("--workers", type=_count, help="the parallel stage's worker count for this run; overrides "
                                                        "test_workers in ~/.atc/config.toml")
     args = parser.parse_args(argv)
+    if not args.run:
+        return _gate(project, args, stdin, run)
+    with pace.following(os.environ, stall.say_error):
+        return _gate(project, args, stdin, run)
+
+
+def _gate(project: Project, args: argparse.Namespace, stdin: Iterable[str] | None, run: stages.Run) -> int:
     workers = budget = None
     if args.run:
         try:

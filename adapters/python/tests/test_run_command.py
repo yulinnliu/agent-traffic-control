@@ -232,7 +232,8 @@ def test_a_wait_past_its_limit_stops_it(root: Path, pool: Path, tmp_path: Path, 
     wait, stop, hint = err.splitlines()
     assert wait.startswith("WAIT host: graphics card, in use; running: alpha ALPHA-0012 run, about ")
     assert stop.startswith("STOP HOST_WAIT_TIMEOUT: waited 0s for its start: graphics card, in use; running: alpha ")
-    assert hint == "hint: run it again later; what runs and waits: atc host" and "ran" not in out
+    assert hint == "hint: run it again later; what runs and waits: atc host; to take the whole host: atc host --pace full" \
+        and "ran" not in out
 
 
 def test_inside_atc_run_it_is_refused(root: Path, pool: Path, monkeypatch: pytest.MonkeyPatch,
@@ -280,7 +281,7 @@ def test_what_the_command_leaves_running_ends_with_it(root: Path, pool: Path, tm
 def test_a_command_without_a_job_is_ended_by_itself() -> None:
     process = children.start([sys.executable, "-c", "import time; time.sleep(120)"])
     job = workers.StageJob.__new__(workers.StageJob)
-    job.handle = job.sweeper = None
+    job.handle = job.sweeper = job.held = None
     process.wait = lambda timeout=SETTLE, wait=process.wait: wait(timeout)
     run_command.end_tree(process, job)
     assert process.returncode is not None
@@ -303,8 +304,9 @@ import _thread, sys, threading, time
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import run_command
-from atc_testkit import host, stages, workers
+from atc_testkit import card, host, stages, workers
 workers.POLL_SECONDS = 0.05
+card.present = lambda: False
 if sys.argv[4] != "ends":
     run_command.END_SECONDS = 0.5
 stages.host_config = lambda: Path(sys.argv[3])
@@ -375,3 +377,34 @@ def test_an_interrupted_command_gets_time_to_end_by_itself(root: Path, pool: Pat
 def test_the_types_give_bytes_a_number_and_a_time() -> None:
     assert cli_conventions.gib("4.5") == int(4.5 * GIB) and cli_conventions.whole_number("12") == 12
     assert cli_conventions.clock_time("23:59") == (23, 59)
+
+
+PRIORITY = """
+import ctypes, os, sys
+from ctypes import wintypes
+kernel = ctypes.WinDLL("kernel32")
+kernel.GetCurrentProcess.restype = wintypes.HANDLE
+kernel.GetPriorityClass.argtypes = [wintypes.HANDLE]
+kernel.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+if len(sys.argv) == 1:
+    print(kernel.GetPriorityClass(kernel.GetCurrentProcess()), flush=True)
+    sys.exit()
+kernel.SetPriorityClass(kernel.GetCurrentProcess(), int(sys.argv[1]))
+sys.path.insert(0, sys.argv[2])
+import run_command
+from atc_testkit import host
+claim = host.Claim(host.Need(host.RUN, "alpha", "ALPHA-0012", 0, 1, False, 0, 1))
+sys.exit(run_command.run_command([sys.executable, sys.argv[3]], dict(os.environ), claim))
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows priority classes")
+@pytest.mark.parametrize(("own", "expected"), [(0x20, 0x4000), (0x8000, 0x20)], ids=["normal", "above normal"])
+def test_the_command_of_atc_run_is_below_normal(tmp_path: Path, own: int, expected: int) -> None:
+    """Only from ``Normal``; a child of an ``AboveNormal`` process that is given no priority gets ``Normal``. An
+    ``Idle`` one would get no processor beside busy test workers."""
+    script = tmp_path / "priority.py"
+    script.write_text(PRIORITY, encoding="utf-8")
+    done = children.run([sys.executable, str(script), str(own), SCRIPTS, str(script)], capture_output=True, text=True,
+                        timeout=60)
+    assert (done.returncode, done.stdout.split()) == (0, [str(expected)]), done.stderr

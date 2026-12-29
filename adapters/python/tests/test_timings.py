@@ -88,6 +88,16 @@ def test_a_record_carries_the_runs_fields_and_the_stages_notes(tmp_path: Path, c
     assert (reused["stage"], reused["result"], reused["seconds"], reused["passed"]) == ("reused", "REUSED", 0.0, None)
 
 
+@pytest.mark.unit
+def test_slowed_time_is_named_from_a_minute_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clock = elapsed.Clock.create("ATC-0001", "a" * 40, "verify", tmp_path, {})
+    clock.stage("parallel", 1200.0, 4, "PASS", slowed=59.94)
+    clock.stage("serial", 1200.0, 1, "PASS", slowed=720.0)
+    assert capsys.readouterr().out.splitlines() == ["ELAPSED parallel 1200.0s workers 4 PASS",
+                                                    "ELAPSED serial 1200.0s workers 1 PASS slowed 720s"]
+    assert [entry["slowed_seconds"] for entry in elapsed.records(tmp_path)] == [59.9, 720.0]
+
+
 def record(**fields) -> dict:
     return {"time": "2026-11-17T00:00:00Z", "task": "ATC-0001", "sha": "a", "command": "test", "stage": "related",
             "seconds": 10.0, "workers": 1, "result": "PASS", **fields}

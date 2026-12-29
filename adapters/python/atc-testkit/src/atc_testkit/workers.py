@@ -20,7 +20,7 @@ import time
 from typing import TYPE_CHECKING
 import uuid
 
-from . import cores, locations
+from . import cores, locations, pace
 
 if TYPE_CHECKING:
     from . import host
@@ -493,7 +493,7 @@ class Grant:
     holders: tuple[str, ...] = ()
     quiet: str = ""
     asked: int | None = None
-    """``quiet`` names the quiet window that cut the request, and ``asked`` is what the window left of it."""
+    """``quiet`` names what cut the request, a quiet window or the host's pace, and ``asked`` is what that left."""
 
     def _within(self, wanted: int) -> int:
         return wanted if self.asked is None else min(wanted, self.asked)
@@ -508,9 +508,9 @@ class Grant:
                 f"held by {', '.join(self.holders)}")
 
     def note(self, wanted: int) -> str:
-        """What cut or delayed the grant: ``quiet window to ...`` when a window did, ``memory ceiling: ...`` when
-        memory held fewer than ``wanted``, and ``host budget: ...`` when the pool cut the count, made the run wait, or
-        another run holds tokens."""
+        """What cut or delayed the grant: ``quiet window to ...`` or ``pace low`` when one of them did, ``memory
+        ceiling: ...`` when memory held fewer than ``wanted``, and ``host budget: ...`` when the pool cut the count,
+        made the run wait, or another run holds tokens."""
         if not self.pooled:
             return ""
         left = self._within(wanted)
@@ -532,14 +532,14 @@ class Grant:
 class Budget:
     """One entry point's share of the pool: ``pool`` ``None`` is a run outside it (CI, nested, turned off).
 
-    ``quiet`` is the host's quiet windows and the most workers a run gets inside one; ``None`` for a run no window
+    ``quiet`` is the host's quiet windows, each with the most workers a run gets inside it; ``None`` for a run no window
     cuts. ``inside`` is the registered verification the run is a part of: that one was judged as a whole, so no window
     cuts the run and it pauses for no kept place."""
 
     def __init__(self, pool: Pool | None, *, label: str, max_wait: float = MAX_WAIT_SECONDS,
                  wait_file: Path | None = None, per_worker: int = PER_WORKER_MIB * MIB,
                  per_worker_source: str = "default", memory_key: str | None = None,
-                 quiet: tuple[tuple[host.Window, ...], int] | None = None, inside: str | None = None):
+                 quiet: tuple[host.Window, ...] | None = None, inside: str | None = None):
         self.pool, self.label, self.max_wait = pool, label, max_wait
         self.wait_file, self.per_worker = wait_file, per_worker
         self.per_worker_source, self.memory_key = per_worker_source, memory_key
@@ -572,16 +572,33 @@ class Budget:
         left = reading.available - host.untaken(reading, time.time(), self.inside)
         return memory_cap(left, self.per_worker), left
 
-    def _quiet_cut(self, want: int, floor: int) -> tuple[int, int, str]:
-        """``want`` and ``floor`` as a quiet window leaves them now, and the window's name; unchanged outside one."""
-        if self.quiet is None:
-            return want, floor, ""
+    def _cut(self, want: int, floor: int) -> tuple[int, int, str]:
+        """``want`` and ``floor`` as a quiet window and the host's pace leave them now, and what cut them the most;
+        unchanged where neither does. Both are 0 in a window that starts no test run."""
         from . import host
-        windows, most = self.quiet
-        until = host.quiet_until(windows, time.time())
-        if until is None:
+        cuts, now = [], time.time()
+        if self.quiet is not None and (most := host.window_workers(self.quiet, now)) is not None:
+            cuts.append((most, f"quiet window to {host.clock_time(host.quiet_until(self.quiet, now))}"))
+        if (most := pace.low_workers()) is not None:
+            cuts.append((most, "pace low"))
+        if not cuts:
             return want, floor, ""
-        return min(want, most), min(floor, most), f"quiet window to {host.clock_time(until)}"
+        most, cause = min(cuts, key=lambda cut: cut[0])
+        return min(want, most), min(floor, most), cause
+
+    def _wait_out(self, stage: str) -> float:
+        """Wait for the end of the quiet windows that start no test run; the seconds it took."""
+        from . import host
+        closed = tuple(window for window in self.quiet if not window.workers)
+        started, reported = time.monotonic(), None
+        self.row.update(waiting_since=time.time())
+        while (until := host.quiet_until(closed, time.time())) is not None:
+            if reported is None or time.monotonic() - reported >= REPORT_SECONDS:
+                print(f"WAIT host workers: {stage} waits for the quiet window to end at {host.clock_time(until)}; "
+                      "no test run starts in it", flush=True)
+                reported = time.monotonic()
+            time.sleep(POLL_SECONDS)
+        return time.monotonic() - started
 
     def annotate(self, **values) -> None:
         """Write ``values`` to this run's ledger row, for ``atc doctor -v`` and the other runs."""
@@ -593,7 +610,8 @@ class Budget:
 
         A run holds no token while it waits, and the turnstile it holds while it waits keeps later runs from taking
         the tokens released meanwhile. While registered work whose place is kept lacks what a pause gives it, the run
-        takes nothing and gives the turnstile back too. A total wait over ``max_wait``, pauses included, raises
+        takes nothing and gives the turnstile back too. The same holds in a quiet window that starts no test run, and
+        the wait for its end counts toward no limit. A total wait over ``max_wait``, pauses included, raises
         ``WaitTimeout``.
         """
         if self.pool is None:
@@ -606,7 +624,13 @@ class Budget:
         started, reported, turnstile, kept = time.monotonic(), None, False, None
         try:
             while True:
-                asked, least, quiet = self._quiet_cut(want, floor)
+                asked, least, quiet = self._cut(want, floor)
+                if not asked:
+                    if turnstile:
+                        pool.give([0])
+                        turnstile = False
+                    started += self._wait_out(stage)
+                    continue
                 with host.deciding(pool) as decides:
                     if decides:
                         reading = host.read(pool, turnstile=turnstile)
@@ -733,12 +757,18 @@ def wait_total(path: Path) -> float:
 class StageJob:
     """On Windows, a kill-on-close Job holding a stage's process tree, so the tree ends with the process that runs
     the stage, and its tokens; ``terminate`` ends the tree now, ``close`` ends what is left of it. A sweeper opts
-    every process of the Job out of execution-speed throttling until ``close`` (docs/TESTKIT.md § Processor use).
-    Elsewhere, and when the Job cannot be made, it does nothing."""
+    every process of the Job out of execution-speed throttling until ``close``, and the process's pacer moves the Job
+    by the host's pace (docs/TESTKIT.md § Processor use). Elsewhere, and when the Job cannot be made, it only tells
+    the pacer of the tree."""
 
     def __init__(self, process) -> None:
         self.handle = None
         self.sweeper: cores.Sweeper | None = None
+        self._make(process)
+        self.pacer = pace.current()
+        self.held = None if self.pacer is None else self.pacer.add(self.handle)
+
+    def _make(self, process) -> None:
         if os.name != "nt":
             return
         try:
@@ -756,8 +786,11 @@ class StageJob:
             ctypes.windll.kernel32.TerminateJobObject(ctypes.c_void_p(self.handle), 1)
 
     def close(self) -> None:
-        """Stop the sweeper, then end what is left of the tree, keeping the Job's committed memory peak for
-        ``take_peak``."""
+        """Leave the pacer and stop the sweeper, then end what is left of the tree, keeping the Job's committed memory
+        peak for ``take_peak``."""
+        if self.held is not None:
+            self.pacer.remove(self.held)
+            self.held = None
         if self.sweeper is not None:
             self.sweeper.stop()
             self.sweeper = None
@@ -778,25 +811,6 @@ def _process_handle(process) -> int:
     return int(handle)
 
 
-def _limit_structure():
-    import ctypes
-    from ctypes import wintypes
-
-    class Basic(ctypes.Structure):
-        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
-                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
-                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
-                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
-                    ("SchedulingClass", wintypes.DWORD)]
-
-    class Extended(ctypes.Structure):
-        _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", ctypes.c_uint64 * 6),
-                    ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
-                    ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
-
-    return Extended
-
-
 def _job_peak(job: int) -> int | None:
     """The committed memory peak of every process the Job has held (``PeakJobMemoryUsed``)."""
     import ctypes
@@ -804,7 +818,7 @@ def _job_peak(job: int) -> int | None:
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
                                                  ctypes.c_void_p]
-    limits = _limit_structure()()
+    limits = cores.limit_structure()()
     if not kernel.QueryInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
         return None
     return int(limits.PeakJobMemoryUsed)
@@ -814,7 +828,7 @@ def _kill_on_close_job(process_handle: int) -> int:
     import ctypes
     from ctypes import wintypes
 
-    Extended = _limit_structure()
+    Extended = cores.limit_structure()
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     kernel.CreateJobObjectW.restype = wintypes.HANDLE
