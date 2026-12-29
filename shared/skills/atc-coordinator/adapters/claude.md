@@ -73,6 +73,7 @@
   may end your turn and wake you: a shell `until` loop reading the
   `integrations.jsonl` line count and `main`'s tip every 10 seconds, capped
   at the wait for its start (`host_verification_max_wait_minutes` in
-  `~/.atc/config.toml`, 120 when absent) plus the verifier timeout plus 10
-  minutes; for the push, `git ls-remote` every 15 seconds, capped at 10
-  minutes.
+  `~/.atc/config.toml`, 120 when absent) plus five times the verifier
+  timeout (up to four for the verifier, whose clock runs at a quarter while the
+  host is slowed, and one for its wait for test workers) plus 10 minutes; for
+  the push, `git ls-remote` every 15 seconds, capped at 10 minutes.
