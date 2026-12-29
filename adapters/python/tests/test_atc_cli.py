@@ -171,6 +171,29 @@ def test_a_missing_dependency_names_the_reinstall_command(monkeypatch: pytest.Mo
     assert result["refusal"]["reason"] == "MISSING_DEPENDENCY"
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize("unbuffered", ["", "1"], ids=["buffered", "unbuffered"])
+@pytest.mark.parametrize(("arguments", "closed", "code"), [
+    (["--help"], "stdout", 0),
+    (["no-such-command"], "stderr", 2),
+    (["hook", "--help"], "stdout", 0),
+], ids=["stdout", "stderr", "hook-help"])
+def test_a_reader_that_closes_the_pipe_ends_the_command_quietly_with_its_own_code(
+        arguments: list[str], closed: str, code: int, unbuffered: str) -> None:
+    """Unbuffered, the write fails inside the command; buffered, when the output is flushed."""
+    read, write = os.pipe()
+    os.close(read)
+    other = "stderr" if closed == "stdout" else "stdout"
+    try:
+        done = subprocess.run([sys.executable, "-m", "atc_cli", *arguments], env={**os.environ,
+                              "PYTHONUNBUFFERED": unbuffered}, text=True, timeout=120, check=False,
+                              **{closed: write, other: subprocess.PIPE})
+    finally:
+        os.close(write)
+    assert done.returncode == code
+    assert getattr(done, other) == ""
+
+
 @pytest.fixture(autouse=True)
 def _a_workspace_above_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Commands resolve a workspace directory of the test's own unless a test names or removes one: the suite's

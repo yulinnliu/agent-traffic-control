@@ -32,9 +32,11 @@ Run `atc <command> --help` for one command.
 from __future__ import annotations
 
 import contextlib
+import errno
 import io
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -115,6 +117,41 @@ def escape_unencodable_output() -> None:
             stream.reconfigure(errors="backslashreplace")
 
 
+class _PipeOutput(io.FileIO):
+    """An output pipe of this process whose reader may close it (`atc task list | head`). From the first write that
+    finds it closed, the descriptor is the null device: the command finishes and exits with its own code, and the
+    children that inherit the descriptor write there too."""
+
+    def write(self, data) -> int | None:
+        try:
+            return super().write(data)
+        except OSError as error:
+            # Windows names a closed pipe EINVAL as well as EPIPE; a pipe has no other cause for it.
+            if error.errno not in (errno.EPIPE, errno.EINVAL):
+                raise
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.fileno())
+            os.close(null)
+            return super().write(data)
+
+
+def _end_quietly_when_a_reader_closes() -> None:
+    """Put stdout and stderr, where they are pipes, on `_PipeOutput`, buffered as they were."""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name)
+        try:
+            descriptor = stream.fileno()
+            if not stat.S_ISFIFO(os.fstat(descriptor).st_mode):
+                continue
+        except (AttributeError, OSError, ValueError):
+            continue
+        stream.flush()
+        raw = _PipeOutput(descriptor, "w", closefd=False)
+        buffer = raw if isinstance(stream.buffer, io.RawIOBase) else io.BufferedWriter(raw)
+        setattr(sys, name, io.TextIOWrapper(buffer, encoding=stream.encoding, errors=stream.errors,
+                                            line_buffering=stream.line_buffering, write_through=stream.write_through))
+
+
 def _child_encoding() -> None:
     """Every child `atc` starts writes UTF-8 to its pipes (docs/TESTKIT.md § Isolated environment); tests pass `argv`."""
     from atc_testkit.isolation import CHILD_ENCODING
@@ -181,9 +218,12 @@ def version() -> str:
     return f"atc {package_version()} (atc-testkit {testkit})"
 
 
-def hook(rest: list[str]) -> int:
-    """`atc hook`: the PreToolUse engine alone, importing nothing but its standard-library modules."""
+def hook(rest: list[str], *, own_process: bool = False) -> int:
+    """`atc hook`: the PreToolUse engine alone, importing nothing but its standard-library modules. A decision it
+    cannot write exits 2, so only the help of ``own_process`` ends quietly when its reader closes the pipe."""
     if any(arg in ("-h", "--help") for arg in rest):
+        if own_process:
+            _end_quietly_when_a_reader_closes()
         escape_unencodable_output()
         print(HOOK_USAGE)
         return 0
@@ -236,10 +276,11 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
     """``checkout`` is the checkout the guard reads, by default the resolved root; tests name one."""
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == [HOOK]:
-        return hook(args[1:])
-    escape_unencodable_output()
+        return hook(args[1:], own_process=argv is None)
     if argv is None:
+        _end_quietly_when_a_reader_closes()
         _child_encoding()
+    escape_unencodable_output()
     if args[:1] in (["--version"], ["-V"]):
         print(version())
         return 0
