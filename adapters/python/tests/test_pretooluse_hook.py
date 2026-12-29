@@ -1777,3 +1777,92 @@ def test_a_location_change_through_a_link_is_uncertain(folders):
                    capture_output=True)
     assert folders("Bash", 'cd "<B>/a/link"; ls > ../../n.txt') is not None
     assert folders("PowerShell", "Set-Location '<D>\\a\\link'; npm ci > ..\\..\\n.txt") is not None
+
+
+# What a lone `&` takes to the background, and the test runs beside it that stay in the foreground (docs/ENFORCEMENT.md
+# § PreToolUse hook)
+
+BACKGROUND = {
+    "Bash": [
+        f"R=$({TEST}) &", f"R=`{TEST}` &", f'R="$({TEST})" &', f"echo $({TEST}) &", f"export R=$(cd x && {TEST} | tail) &",
+        f"R=$(echo $({TEST})) &", f"({TEST}) &", f"( {TEST}; echo x ) > o 2>&1 &", f"{{ {TEST}; }} &",
+        f"{{ {TEST}; echo x; }} > o &", f"( R=$({TEST}) ) &", f"{TEST} | tail &", f"{TEST} |\n\n tail &", f"{TEST} && echo x &",
+        f"{TEST} ||\n echo x &", f"if true; then {TEST}; fi &", f"if {TEST}; then echo x; else echo y; fi | tail &",
+        f"for i in 1 2; do {TEST}; done &", f"while true; do {TEST}; done < f &", f"until {TEST}; do echo x; done &",
+        f"case a in a) {TEST};; esac &", f"{{ if true; then {TEST}; fi; echo x; }} &", f"{{ R=$({TEST}) & }}",
+        f"case a in a) echo x ;& b) {TEST} | tail;; esac &", f"{TEST} | f()\n{{ echo x; }} | tail &",
+        f"echo a && {{ {TEST}; }} | tee o && echo b &", f"{{ coproc {{ echo x; }}; {TEST}; }} &",
+        f"{{ function f {{ echo x; }}; {TEST}; }} &", f"bash -c 'R=$({TEST}) &'", f"eval '({TEST}) &'", f"R=$(bash -c '{TEST}') &",
+        f"if (echo a) then {TEST}; fi &", f"[[ ( -n x ) ]] && {TEST} | tail &", f"for ((i=0;i<1;i++)) {{ {TEST}; }} &",
+        f"diff <({TEST}) x &", f"x=($({TEST})) y=1 &", f"{TEST} | tail \\\n&",
+        f"f() {{ ({TEST}) & }}", f"{{ function f {{ echo x; }}; {TEST}; }} > o &"],
+    "PowerShell": [
+        f"({TEST}) &", f"$x = ({TEST}) &", f"$x = $({TEST}) &", f"echo @({TEST}) &", f"& {{ {TEST} }} &", f"$x = & {{ {TEST} }} &",
+        f"{{ {TEST} }} &", f"1 | % {{ {TEST} }} &", f"1 | foreach {{ {TEST} }} | echo &", f"{TEST} | Out-Null &", f"{TEST} |\n Out-Null &",
+        f"{TEST} && echo x &", f"{TEST} ||\n echo x &", f"if (1) {{ echo a }}\n({TEST}) &", f"if (1) {{ ({TEST}) & }}",
+        f"if (1) {{ echo a }} {{ {TEST} }} &", f"if (1) {{ echo a }} & {{ {TEST} }} &", f"do {{ echo a }} while (1)\n& {{ {TEST} }} &",
+        f"pwsh -Command '({TEST}) &'", f"iex '({TEST}) &'", f". Start-Job {{ {TEST} }}", f"$j = . sajb {{ if (1) {{ {TEST} }} }}",
+        f"if (1) {{ echo a }} {TEST} | tail &", f"$x = $(echo a & ({TEST}) &)", f'echo "$(Get-Date -f \'HH\')"; ({TEST}) &',
+        f'echo "a (b $(date)"; ({TEST}) &',
+        f"{TEST} && if (1) {{ echo x }} &", "$py = uv python find; ( & $py -m atc_cli test X-1 ) &",
+        f"class A {{ F() {{ }} }}\n({TEST}) &", f"param()\n({TEST}) &",
+        f"function f() {{ ({TEST}) & }}", f'cd "C:\\hami\\"; ({TEST}) &', f"[IO.Path]::GetTempPath(); ({TEST}) &"],
+}
+# A `"` inside a `$(...)` inside a `"` string, all of it one string to both shells.
+NESTED = [
+    f'{TEST} && git commit -m "$(printf "%s" "a & b")"', f'{TEST} && curl "$(echo "http://h/?a=1&b=2")"',
+    f'{TEST} | grep "$(echo "a & b")"', f'$r = {TEST} | Select-String "$("a & b")"',
+    f'git commit -m "$(printf "%s" "({TEST}) & is refused")"', f'{TEST} | grep "$(echo \')\' "a & b")"',
+    f'{TEST} && git commit -m "it\'s $(foo "a & b")"']
+FOREGROUND = {
+    "Bash": [
+        *NESTED,
+        f"{TEST}; sleep 1 &", f"R=$({TEST})", f"R=$({TEST}); echo x &", f"({TEST})\necho x &", f"{TEST}\necho x &", f"{{ {TEST}; }}; echo x &",
+        f"if true; then {TEST}; fi\necho x &", f"echo x & R=$({TEST}); wait", f"( echo x & {TEST} )", f"( echo x & ); {TEST}",
+        f"R=$(echo x &); {TEST}", f"{{ echo x & {TEST}; }}", f"for i in 1; do {TEST}; echo x & done", f"for i in 1; do echo x & done; {TEST}",
+        f"while true; do echo x; done & {TEST}", f"case a in a) echo x & ;; b) {TEST};; esac", f"echo $(( $({TEST}) & 3 ))",
+        f"f() {{ {TEST}; }} &", f"function f {{ {TEST}; }} &", f"echo '({TEST}) &'", f"f() ( {TEST} ) &", f"f()\n{{ {TEST}; }} &",
+        f"function f\n{{ {TEST}; }} &", f"function f ( {TEST} ) &", f"function f\n( {TEST} ) &", f"f() if true; then {TEST}; fi &",
+        f"echo a | f() {{ ( {TEST} ); }} | tail &", f"cat <<E\n({TEST}) &\nE", f"{TEST} | tail &> o", f"{TEST} && echo ok &>> o",
+        f"{TEST} | grep a\\&b", f'echo "say \\"({TEST}) &\\""', f"echo 'a '\\''({TEST}) & '\\'' b'", f"{TEST} |& tail",
+        f"echo a && function f {{ :; {TEST}\n}} &", f"{{ for i in 1; do f() {{ {TEST}; }}; done; }} &",
+        f"function f\n{{ echo $( (echo a) ); {TEST}; }} &", f"( {TEST}; case a in a) echo x & ;; esac )",
+        f"echo $(( $(case a in a) echo x;; b) {TEST};; esac) & 3 ))",
+        f"for i in 1; do {TEST}; f() {{ echo a; }} & echo b & done",
+        f'for i in 1; do {TEST}; {{ echo "$(date)"; }} && echo b & done', f"{TEST} && {{ & foo\n}}", f'echo "`date`"; echo "({TEST}) &"', f"{TEST} && case a in a) ls & ;; esac",
+        f'{TEST} && echo "${{x:-"a & b"}}"', f"{TEST} && echo $'it\\'s & x'", f"{TEST} | grep a\\&b; echo $'it\\'s'",
+        f"{TEST} && if ls & then ls; fi", f"{TEST} | while ls & do ls; done"],
+    "PowerShell": [
+        *NESTED,
+        f"$x = ({TEST})", f"({TEST}); echo x &", f"({TEST})\necho x &", f"{TEST}; echo x &", f"{TEST}\n\necho x &",
+        f"echo x & {TEST}", f"{{ echo x }} & {TEST}", f"& {{ {TEST} }}\n& echo x &",
+        f"if (1) {{ {TEST} }} & echo x", f"if (1)\n\n{{ {TEST} }} & echo x", f"if (1) {{ echo a }} else {{ {TEST} }} & echo x",
+        f"$x = if (1) {{ {TEST} }} & echo x", f":a foreach ($i in 1) {{ {TEST} }} & echo x", f"foreach($i in 1) {{ {TEST} }} & echo x",
+        f"do {{ {TEST} }} while (1) & echo x", f"try {{ {TEST} }} finally {{ echo a }} & echo x", f"function f {{ {TEST} }} & echo x",
+        f"if (1) {{ {TEST} }} echo x &", f"if (1) {{ {TEST} }} {{ echo x }} &", f"if (1) {{ {TEST}; echo x & }}",
+        f"{TEST}; . sajb {{ echo x }}", f"$a[ if ] = ; {TEST}", f"{TEST} | & foo", f"{TEST} && & foo", f"{TEST} || & foo",
+        f"{TEST} | % {{ & foo $_ }}", f"if ({TEST}) {{ & foo }}", f"if ({TEST}) {{ $x = & foo }}", f"if ({TEST}) {{ foo }} & bar",
+        f"if (1) {{ ({TEST}) }} & bar", f"if (1)\n{{ ({TEST}) }} & bar", f"foreach ($l in ({TEST})) {{ & foo $l }}",
+        f"& {{ function f {{ {TEST} }} }} &", f"& {{ filter f {{ {TEST} | tail }}; f }} &", f"echo a && % {{ filter f\n{{ {TEST} }}\n}} -x &",
+        f"while ({TEST}) {{ & foo }}", f"switch ({TEST}) {{ 1 {{ & foo }} }}", f"try {{ ({TEST}) }} catch {{ foo }} & bar",
+        f"filter f\n{{ % {{ & foo $_ }} || {TEST} | tail; }} & echo x", f"% {{ function f {{ echo a |\n{TEST} }} }} -x && echo b &",
+        f"for ($i = 0; $i -lt 1; $i++) {{ {TEST}; }} & foo", f"$y = {TEST} | & foo", f"{TEST} | foo --% a & b",
+        f"{TEST} | Out-File C:\\hami\\x\\\n& foo", f"<# ({TEST}) & #>", f"<# {TEST} | foo & bar #>", f"@'\nit's\n({TEST}) &\nit's\n'@", f'@"\nsay "\n({TEST}) &\n"\n"@'],
+}
+# Those of FOREGROUND that Codex refuses for the command next to the `&` alone, in the reading of the shell that does not run it.
+CODEX_REFUSES = {
+    f"if (1) {{ {TEST} }} & echo x", f"if (1)\n\n{{ {TEST} }} & echo x", f"$x = if (1) {{ {TEST} }} & echo x",
+    f":a foreach ($i in 1) {{ {TEST} }} & echo x", f"foreach($i in 1) {{ {TEST} }} & echo x",
+    f"if (1) {{ {TEST} }} echo x &", f"if (1) {{ {TEST} }} {{ echo x }} &",
+    f"( {TEST}; case a in a) echo x & ;; esac )", f"echo $(( $(case a in a) echo x;; b) {TEST};; esac) & 3 ))"}
+
+
+@pytest.mark.parametrize("tool, command", [(tool, command) for tool in BOTH for command in BACKGROUND[tool]])
+def test_a_lone_ampersand_takes_every_command_of_its_statement(tool, command):
+    denied_by("atc-test-background", tool, command)
+
+
+@pytest.mark.parametrize("tool, command", [(tool, command) for tool in BOTH for command in FOREGROUND[tool]])
+def test_a_lone_ampersand_leaves_the_statements_beside_it(tool, command):
+    claude, codex = verdicts(tool, command)
+    assert claude is None and (codex is not None) == (command in CODEX_REFUSES)

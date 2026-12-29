@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "if true; then atc test ATC-1 | tail -5; fi &"
+  },
+  "cwd": "C:\\ws\\repo"
+}

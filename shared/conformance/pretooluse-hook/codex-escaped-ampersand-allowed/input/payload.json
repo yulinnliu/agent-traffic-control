@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc test ATC-1 | grep a\\&b"
+  },
+  "cwd": "C:\\ws\\repo"
+}

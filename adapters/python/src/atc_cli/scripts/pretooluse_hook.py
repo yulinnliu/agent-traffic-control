@@ -46,6 +46,7 @@ WRITE_MODES = {"edit", "write"}
 READ_MODES = {"read"}
 # With it Claude Code returns the main session to its own directory after every shell call.
 MAINTAIN = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"
+ESCAPED = re.compile(r"""\\["'&;|()]""")
 GLOB_MAGIC = re.compile(r"[*?\[{]")
 
 GIT_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path", "--super-prefix"}
@@ -255,18 +256,22 @@ def bash_calls(text: str) -> list[tuple[list[str], bool]]:
     return [(words, background) for _, words, background in g.bash_simple_commands(text)]
 
 
-def pwsh_calls(text: str) -> list[tuple[list[str], bool]]:
-    """(words, backgrounded) per command of PowerShell source, an assigned one without what it is assigned to."""
-    commands = [(called, background) for words, background in g.pwsh_simple_commands(text)
-                if (called := g.pwsh_called(words))]
+def pwsh_calls(text: str, adjacent: bool = False) -> list[tuple[list[str], bool]]:
+    """(words, backgrounded) per command of PowerShell source, an assigned one without what it is assigned to;
+    ``adjacent``: a lone `&` takes no more than the command it stands behind."""
+    commands = [(called, command.adjacent if adjacent else command.background)
+                for command in g.pwsh_parse(text).commands if (called := g.pwsh_called(command.words))]
     job = any(g.program(words[0].replace(g.QUOTED, "")) in g.PWSH_JOBS for words, _ in commands)
     return [(words, background or job or g.detached(words)) for words, background in commands]
 
 
 def simple_commands(tool: str, text: str, harness: str) -> list[tuple[list[str], bool]]:
     """(words, backgrounded) per simple command; a Codex shell call is read both as Bash and as PowerShell."""
-    return (bash_calls(text) if tool == "Bash" or harness == "codex" else []) + (
-        pwsh_calls(text) if tool == "PowerShell" or harness == "codex" else [])
+    if harness != "codex":
+        return bash_calls(text) if tool == "Bash" else pwsh_calls(text)
+    # An escape of Bash hides a quote or an operator from Bash alone: `grep a\&b`, `"say \"(x) &\""`.
+    escaped = ESCAPED.search(text) is not None and ("$'" in text or not g.bash_parse(text).foreign)
+    return bash_calls(text) + pwsh_calls(text, adjacent=escaped)
 
 
 def rule_hit(table: dict, words: list[str], cwd: str, background: bool, hit: Callable[..., bool] = command_rule_hit

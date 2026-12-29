@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "atc test ATC-1 && git commit -m \"$(printf \"%s\" \"a & b\")\""
+  },
+  "cwd": "C:\\ws\\repo"
+}

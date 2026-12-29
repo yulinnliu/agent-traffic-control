@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "if ($true) { atc test ATC-1 } & hostname"
+  },
+  "cwd": "C:\\ws\\repo"
+}

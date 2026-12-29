@@ -248,12 +248,26 @@ refspec, without `+` and `refs/heads/`); a glob refspec, `--all`, `--mirror`
 and `--branches` always match, and `HEAD` or no refspec reads the branch from
 the directory's `HEAD` file, counting a directory it cannot resolve as on
 a listed branch. A command runs in the background when the call sets
-`run_in_background`, when a lone `&` ends it (not the `&` of `2>&1`), or when PowerShell starts it
+`run_in_background`, when a lone `&` ends its statement (not the `&` of `2>&1`), or when PowerShell starts it
 with `Start-Job`, `Start-ThreadJob` or `Start-Process` without `-Wait`, in the
-call or in a string it evaluates.
+call or in a string it evaluates. The statement a lone `&` ends is every
+command joined by `|`, `&&` and `||`, with all that its groups, substitutions,
+blocks and compound commands hold: `R=$(atc test ID) &`, `(atc test ID) &`,
+`{ atc test ID; } &`, `if ...; then atc test ID; fi &` and
+`atc test ID | tail &` each run the test in the background. A statement before
+it, ended by `;` or a new line, is none of it, and neither is the body of a
+function defined there (`f() { ...; } &`, `f() ( ... ) &`,
+`function f { ...; } &`). In PowerShell a `&` behind the block of an `if`, a
+loop, a `try` or a definition calls the next command and ends nothing.
 
 A Codex `Bash` call carries no shell name, so it is read both as Bash and as
-PowerShell, and a write target either reading refuses refuses the call. Codex `apply_patch` targets come from its `*** Add File:`,
+PowerShell, and a write target either reading refuses refuses the call. A reading
+whose shell rejects the text (Bash: a `&` with nothing before it, as in
+`atc test ID | & foo`; PowerShell: a `<`, or `f() ...`) lets a lone `&` take no
+more than the command next to it. So does the PowerShell reading of a text that
+Bash accepts and that escapes a quote or an operator with a backslash
+(`atc test ID | grep a\&b`), and `&>` ends no statement there
+(`atc test ID | foo &> o`). Codex `apply_patch` targets come from its `*** Add File:`,
 `*** Update File:`, `*** Delete File:` and `*** Move to:` lines.
 
 **Paths.** A file tool's path, an `apply_patch` target, and each write target
@@ -544,6 +558,14 @@ Known limits, which the hook allows:
   spell the variable out.
   Nor is the quoted script of a `bash -c` that `Start-Process` starts
   (`-ArgumentList '-c','"git push ..."'`).
+- Not read as a start in the background: in a call with a `case` inside a
+  subshell or a substitution, with a bare `{` as an argument or with a `"` inside
+  `${...}`, and in PowerShell with a `"` inside a `$(...)` of a `"` string, any
+  command but the one right before the lone `&`; a `for` without `do`
+  (`for f in a; { atc test ID; } &`); a function whose body holds the command
+  (`f() { atc test ID; }; f &`); `setsid -f`; a Bash process substitution
+  (`<(atc test ID)`) without a `&`; `-AsJob` of a cmdlet; and a job cmdlet
+  whose name a variable or an alias of the call gives.
 - An escaped quote inside Bash `$'...'` (`$'it\'s'`) ends the string for the
   hook, which may then read the lines after it as quoted text.
 - A Bash heredoc ends at the first line equal to its delimiter, also where a

@@ -1,0 +1,7 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc test ATC-1 | & Out-Host"
+  },
+  "cwd": "C:\\ws\\repo"
+}

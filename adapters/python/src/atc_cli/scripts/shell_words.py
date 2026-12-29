@@ -25,6 +25,13 @@ PWSH_VALUE_PARAMS = {
     "-errorvariable", "-ev", "-warningvariable", "-wv", "-informationvariable", "-iv",
     "-outvariable", "-ov", "-outbuffer", "-ob", "-pipelinevariable", "-pv", "-stackname",
 }
+BASH_OPENS = {"{", "if", "while", "until", "for", "select", "case"}
+BASH_CLOSES = {"}", "fi", "done", "esac"}
+BASH_TAKES_GROUP = {"for", "case", "select", "time"}  # behind these a `(` may follow another word
+LIST_OPERATORS = {"&&", "||", "|", "|&"}  # behind one of them a new line ends no statement
+# The words that start a PowerShell statement with a block: a `&` behind that block calls the next command.
+PWSH_STATEMENTS = {"if", "elseif", "else", "foreach", "for", "while", "until", "do", "switch", "try", "catch", "finally",
+                   "function", "filter", "trap", "class", "enum"}
 BASH_DECLARE = {"export", "declare", "typeset", "local", "readonly"}
 
 # Lexer marks: EXPAND stands for a `$` that expands, QUOTED opens a PowerShell quoted string, GROUP
@@ -62,7 +69,8 @@ class Split(str):
 
 
 class Command(NamedTuple):
-    """A simple command: its words, whether a lone `&` runs it in the background, and what stands around it."""
+    """A simple command: its words, whether a lone `&` that ends its statement runs it in the background, and what
+    stands around it."""
 
     words: list[str]
     background: bool
@@ -73,6 +81,46 @@ class Command(NamedTuple):
     scope: tuple[int, ...] = ()  # Bash: the numbers of the subshells and substitutions holding it, outermost first
     group: int | None = None  # PowerShell: the number of the `(...)` group holding it
     blocks: tuple[int, ...] = ()  # PowerShell: the numbers of the `{...}` blocks holding it, outermost first
+    adjacent: bool = False  # the lone `&` stands directly behind it
+
+
+class Level:
+    """The top level of a text, or an open group or block, for what a lone `&` there takes to the background: every
+    command of the statement it ends, those of its groups, substitutions and blocks included."""
+
+    def __init__(self, index: int, job: bool = False) -> None:
+        self.opened = self.start = self.begin = index  # the first command of the level, of its statement, of its open command
+        self.job = job  # PowerShell: the block of a job cmdlet
+        self.keyword = ""  # PowerShell: "head" from the keyword of an `if`, a loop or a definition to its block, then "body"
+        self.members = False  # PowerShell: the block of a class, which holds `Name() {...}`
+        self.plain = False  # a `(...)` that is no array or substitution; in PowerShell it holds one statement
+        self.body = False  # a function's body: of Bash a subshell, of PowerShell a block
+        self.grouped = False  # Bash: a subshell is the last thing read
+        # Bash: per open `{`, `if`, loop or `case` the start of the statement holding it, its own start where it is a
+        # function's body, else -1, and its word.
+        self.compounds: list[tuple[int, int, str]] = []
+
+    def next(self, index: int) -> None:
+        """A new statement starts at ``index``."""
+        self.start, self.keyword = index, ""
+
+
+def backgrounded(commands: list[Command], ranges: list[tuple[int, int, bool]]) -> list[Command]:
+    """``commands`` with those a `&` takes in the background. ``ranges``: each its first index, the one behind its last and
+    whether it is a function's body, which runs nothing where it stands, instead of what a `&` takes; one that holds
+    another comes after it."""
+    order = sorted(range(len(ranges)), key=lambda k: (ranges[k][0], -k))
+    found, opened, at = [], [(len(commands), False)], 0  # per open range its end and whether its commands are in the background
+    for index, command in enumerate(commands):
+        while opened[-1][0] <= index:
+            opened.pop()
+        while at < len(order) and ranges[order[at]][0] == index:
+            _, end, body = ranges[order[at]]
+            at += 1
+            if end > index:
+                opened.append((end, not body))
+        found.append(command._replace(background=True) if opened[-1][1] else command)
+    return found
 
 
 class Parsed(NamedTuple):
@@ -80,6 +128,9 @@ class Parsed(NamedTuple):
     backgrounds: bool  # a lone `&` ends a command, a group or a block somewhere in the text
     substitutions: dict[int, int]  # Bash: the placeholder number of each scope that is a substitution
     functions: tuple[int, ...] = ()  # Bash: the index of the command that starts the body of each `name() ...`
+    # The text shows that this shell rejects it, so another one runs it: a `&` in it then takes no more than the command
+    # it stands behind. A harness that names no shell has a call read by both lexers.
+    foreign: bool = False
 
 
 def cd_reason(tool: str, target: str) -> str:
@@ -112,6 +163,10 @@ REDIRECTION_MARKS = {"&>": "&" + REDIR, "&>>": "&" + REDIR * 2, ">": REDIR, ">>"
                      ">&": REDIR + "&", "<>": REDIR, "<": INPUT, "<&": INPUT + "&", "<<<": INPUT * 3,
                      "<<": INPUT * 2, "<<-": INPUT * 2}
 DESCRIPTOR = re.compile(r"\d*|\{[A-Za-z_]\w*\}")
+QUOTE_IN_BRACES = re.compile(r"""\$\{[^{}"]*\"""")
+PWSH_GROUP_MARKS = re.compile(r"\$\(|[()']")
+PWSH_HERE_STRING = re.compile(r"""@['"][ \t]*[\r\n]""")
+GLUED = {"<", ">", "=", "!", "?", "*", "+"}  # before a `(` of Bash that is no subshell: a process, an array, a pattern
 PWSH_STREAM = re.compile(r"[1-6*]?")
 ASSIGNMENT = re.compile(r"^([A-Za-z_]\w*)(\+?)=")
 VARIABLE = re.compile(r"\0(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
@@ -157,6 +212,14 @@ def closing(text: str, start: int, known: dict[int, int]) -> int:
     return known[start]
 
 
+def groupable(words: list[str], before: str, double: bool) -> bool:
+    """Whether Bash takes a `(`, or ``double`` a `((`, behind the ``words`` of the open command and the character
+    ``before``."""
+    while words and (words[0] in BASH_OPENS | BASH_PREFIX | {"function", "coproc"}) and words[0] not in BASH_TAKES_GROUP:
+        words = words[2 if words[0] == "function" else 1:]
+    return before in GLUED or not words or words[0] in BASH_TAKES_GROUP and (double or words[0] != "for") or "[[" in words
+
+
 def bash_simple_commands(text: str) -> list[tuple[int, list[str], bool]]:
     """Split Bash source into simple commands: subshell depth, words, and whether a single `&` backgrounds it."""
     return [(len(command.scope), command.words, command.background) for command in bash_parse(text).commands]
@@ -173,6 +236,14 @@ def bash_parse(text: str) -> Parsed:
     backgrounds = False
     functions: list[int] = []
     preceding = [""]  # the last operator, at the top level and per entry of `scope`
+    levels = [Level(0)]  # as `preceding`
+    bodies: set[tuple[int, int]] = set()  # as `functions`, also of `function name`, each behind the depth of its scope
+    foreign = False
+    continued = 0  # the end of the last line continuation
+    # A `{` was an argument, as in `% { & foo $_ }`, a block of PowerShell whose `}` Bash does not pair; or a `"` stands
+    # inside `${...}`, as in `"${x:-"a & b"}"`, whose text this lexer then reads as code.
+    braced = QUOTE_IN_BRACES.search(text) is not None
+    ranges: list[tuple[int, int, bool]] = []  # as `backgrounded` takes them
     words: list[str] = []
     word: list[str] = []
     in_word = False
@@ -210,12 +281,53 @@ def bash_parse(text: str) -> Parsed:
         """Whether the open word is the file descriptor of the redirection that follows it."""
         return not quoted and DESCRIPTOR.fullmatch("".join(word)) is not None
 
-    def end_command(operator: str = "", background: bool = False) -> None:
+    def compound() -> None:
+        """Follow the compound commands the first words of the open command start and end."""
+        nonlocal braced
+        level = levels[-1]
+        within = level.compounds[-1][2] if level.compounds else ""
+        defines = False
+        rest = iter(words)
+        for word in rest:
+            if word == "function":
+                defines = next(rest, None) is not None
+            elif word in BASH_OPENS:
+                bare = word == "{" and level.grouped and within == "for"  # `for ((...)) { ...; }`, which no `done` ends
+                body = defines or (len(scope), level.begin) in bodies
+                level.compounds.append((level.start, level.begin if body else -1, "for {" if bare else word))
+                bodies.discard((len(scope), level.begin))
+                defines = level.grouped = False
+                level.start = level.begin
+            elif word in BASH_CLOSES and level.compounds:
+                level.start, body, opening = level.compounds.pop()
+                if body >= 0:
+                    ranges.append((body, len(commands) + 1, True))
+                if opening == "for {":
+                    level.start = level.compounds.pop()[0]
+            elif word not in BASH_PREFIX | BASH_CLOSES and word != "coproc":
+                break
+            if word in ("for", "select", "case"):
+                break
+        braced = braced or "{" in rest
+        if defines:
+            bodies.add((len(scope), len(commands) + 1))
+
+    def end_command(operator: str = "", background: bool = False, whole: bool = True) -> None:
+        """``whole``: a `&` takes the whole statement, not only the open command."""
         end_word()
+        line = operator == "\n"
+        ends = background or operator == ";" or line and (bool(words) or preceding[-1] not in LIST_OPERATORS)
         if words:
-            operator = ";" if operator == "\n" else operator
-            commands.append(Command(words.copy(), background, preceding[-1], operator, tuple(scope)))
+            operator = ";" if line else operator
+            compound()
+            commands.append(Command(words.copy(), background, preceding[-1], operator, tuple(scope), adjacent=background))
             words.clear()
+        levels[-1].grouped = False
+        if background and whole:
+            ranges.append((levels[-1].start, len(commands), False))
+        if ends and not (line and (len(scope), len(commands)) in bodies):  # a function's body may stand on a later line
+            levels[-1].next(len(commands))
+        levels[-1].begin = len(commands)
         if operator != "\n":
             preceding[-1] = operator
 
@@ -230,6 +342,7 @@ def bash_parse(text: str) -> Parsed:
         scope.append(scopes)
         shifts.append(shifts_until)
         preceding.append("")
+        levels.append(Level(len(commands)))
 
     def open_substitution() -> None:
         nonlocal in_word, quoted, dquote, splits, matches, home
@@ -240,12 +353,18 @@ def bash_parse(text: str) -> Parsed:
         open_scope()
 
     def close_group() -> None:
-        nonlocal in_word, dquote, groups, splits, matches, home
+        nonlocal in_word, dquote, groups, splits, matches, home, foreign
         end_command()
         closed = scope.pop() if scope else 0
         if closed:
             shifts.pop()
             preceding.pop()
+            level = levels.pop()
+            foreign = foreign or bool(level.compounds)  # also where the `)` of a `case` pattern closed the group
+            if level.body:
+                ranges.append((level.opened, len(commands), True))
+            if level.plain:
+                levels[-1].grouped = level.opened < len(commands)  # `f()` holds nothing
         saved = stack.pop() if stack else None
         while backticks and backticks[-1] > len(stack):
             backticks.pop()
@@ -273,6 +392,7 @@ def bash_parse(text: str) -> Parsed:
             continue
         if text.startswith("\\\n", i):  # a line continuation is no character at all: it joins what stands around it
             i += 2
+            continued = i
             continue
         if dquote:
             if c == "\\" and i + 1 < n and text[i + 1] in '$`"\\':
@@ -298,12 +418,14 @@ def bash_parse(text: str) -> Parsed:
             continue
         if c == "'":
             end = text.find("'", i + 1)
+            foreign = foreign or end < 0 or PWSH_HERE_STRING.match(text, i - 1) is not None
             end = n if end < 0 else end
             word.append(text[i + 1:end])
             in_word = quoted = True
             i = end + 1
             continue
         if c == '"':
+            foreign = foreign or PWSH_HERE_STRING.match(text, i - 1) is not None
             in_word = quoted = dquote = True
             i += 1
             continue
@@ -343,11 +465,18 @@ def bash_parse(text: str) -> Parsed:
                 end = closing(text, i, brackets)
                 arithmetic = end > 0 and text.startswith(")", end + 1)
             defines = bool(words or in_word) and not "".join(word).endswith("=") and text[i + 1:].lstrip().startswith(")")
+            held = [*words, "".join(word)] if in_word else words
+            body = not held and (len(scope), len(commands)) in bodies or held[:1] == ["function"] and len(held) == 2
+            foreign = foreign or not (defines or body or arithmetic or groupable(held, text[i - 1:i], text.startswith("((", i)))
             end_command()
+            bodies.discard((len(scope), len(commands)))
             if defines:
                 functions.append(len(commands))
+                bodies.add((len(scope), len(commands)))
             stack.append(None)
             open_scope(n if arithmetic else 0)
+            levels[-1].body = body and not defines
+            levels[-1].plain = not held or text[i - 1:i] not in GLUED
             parenthesis = i
             i += 1
             continue
@@ -364,13 +493,21 @@ def bash_parse(text: str) -> Parsed:
             word.append(REDIRECTION_MARKS[redirection.group()])
             in_word = True
             i = redirection.end()
+            foreign = foreign or text[i:i + 1] == "#"  # `<#` opens a comment of PowerShell; Bash lacks a file here
             continue
         if c in ";&|":
             # A lone `&` backgrounds what stands before it; `&&` and `|&` do not.
             operator = next(op for op in ("&&", "||", "|&", c) if text.startswith(op, i))
             lone = operator == "&" and (i == 0 or text[i - 1] not in "&|")
             backgrounds = backgrounds or lone
-            end_command(operator, background=lone)
+            end_word()
+            level = levels[-1]
+            if lone and i >= shifts[-1] and text[i - 1:i] != ";" and level.begin == len(commands) and not words:
+                foreign = True  # nothing stands before it, as before PowerShell's call operator
+            # `foo --% a & b` are words to Bash too, and so is a line that starts with `&` behind a `\`.
+            another = "--%" in words or (
+                not text[continued:i].strip(" \t") and re.compile(r" *[^ \n]").match(text, i + 1) is not None)
+            end_command(operator, lone, i >= shifts[-1] and not another)
             i += len(operator)
             continue
         if c in " \t\r" and not i < shifts[-1] < n:  # a space inside `${...}`, `$[...]` or a subscript ends no word
@@ -383,10 +520,13 @@ def bash_parse(text: str) -> Parsed:
         word.append(EXPAND if c == "$" else c)
         in_word = True
         i += 1
+    foreign = foreign or dquote or bool(stack)
     while stack:  # an unclosed group still ends its command's words
         close_group()
     end_command()
-    return Parsed(commands, backgrounds, substitutions, tuple(functions))
+    foreign = foreign or bool(levels[0].compounds)
+    marked = commands if foreign or braced else backgrounded(commands, ranges)
+    return Parsed(marked, backgrounds, substitutions, tuple(functions), foreign)
 
 
 def whole(word: str, value: str) -> bool:
@@ -501,9 +641,15 @@ def bash_targets(text: str) -> list[tuple[str, bool]]:
     return targets
 
 
-def pwsh_simple_commands(text: str) -> list[tuple[list[str], bool]]:
-    """Split PowerShell source into commands, each with whether a trailing `&` runs it as a background job."""
-    return [(command.words, command.background) for command in pwsh_parse(text).commands]
+def cut_short(string: str) -> bool:
+    """Whether a `$(` inside a PowerShell string is still open where the string seems to end."""
+    depth, quoted = 0, False
+    for mark in PWSH_GROUP_MARKS.findall(string):
+        if mark == "'":
+            quoted = depth > 0 and not quoted
+        elif not quoted and (depth or mark == "$("):
+            depth += -1 if mark == ")" else 1
+    return depth > 0
 
 
 def pwsh_parse(text: str) -> Parsed:
@@ -523,6 +669,9 @@ def pwsh_parse(text: str) -> Parsed:
     groups = 0
     blocks: list[int] = []
     opened = 0
+    levels = [Level(0)]  # the top level and each open group and block
+    foreign = QUOTE_IN_BRACES.search(text) is not None  # no name of a variable holds a `"`
+    ranges: list[tuple[int, int, bool]] = []  # as `backgrounded` takes them
     i, n = 0, len(text)
 
     def end_word() -> None:
@@ -533,20 +682,37 @@ def pwsh_parse(text: str) -> Parsed:
             in_word = False
 
     def end_command(operator: str = "", background: bool = False) -> None:
-        nonlocal preceding
+        nonlocal preceding, foreign
         end_word()
+        level = levels[-1]
+        line = operator == "\n"
+        ends = operator == ";" or line and (bool(words) or preceding not in LIST_OPERATORS)
         if words:
-            operator = ";" if operator == "\n" else operator
+            operator = ";" if line else operator
+            starts = preceding not in LIST_OPERATORS and pwsh_keyword(words)
+            if preceding in LIST_OPERATORS:  # there PowerShell takes these for names of commands; Bash starts a compound
+                foreign = foreign or words[0] == "function" or words[0] in ("if", "while", "until") and not (
+                    PLACEHOLDER.match(words[1] if words[1:] else ""))
+            if starts or level.keyword:  # behind the block of an `if` the next statement needs no separator
+                level.next(level.begin)
+                level.keyword = "head" if starts else ""
             commands.append(Command(words.copy(), background, preceding, operator, (), stack[-1][3] if stack else None,
-                                    tuple(blocks)))
+                                    tuple(blocks), background))
             words.clear()
+        if ends and not (line and level.keyword == "head"):  # the block may stand on a later line
+            level.next(len(commands))
+        level.begin = len(commands)
         if operator != "\n":
             preceding = operator
+
+    def close_level() -> Level:
+        return levels.pop() if len(levels) > 1 else levels[0]
 
     def close_group() -> None:
         nonlocal in_word, preceding
         end_command()
         saved_words, saved_word, preceding, number = stack.pop()
+        close_level()
         words[:], word[:] = saved_words, saved_word
         word.append(placeholder(number))
         in_word = True
@@ -585,6 +751,7 @@ def pwsh_parse(text: str) -> Parsed:
         if c == '"':
             word.append(QUOTED)
             i += 1
+            opening = i
             while i < n and text[i] != '"':
                 if text[i] == "`" and i + 1 < n:
                     i += 1
@@ -592,6 +759,8 @@ def pwsh_parse(text: str) -> Parsed:
                 else:
                     word.append(EXPAND if text[i] == "$" else text[i])
                 i += 1
+            # The string of `"$(foo "a & b")"` goes on behind the quote that ends it here, so what follows is misread.
+            foreign = foreign or i >= n or cut_short(text[opening:i])
             in_word = True
             i += 1
             continue
@@ -609,11 +778,21 @@ def pwsh_parse(text: str) -> Parsed:
             i += 1
             continue
         if c == "(":
+            single = True
             if word and word[-1] in (EXPAND, "@") and text[i - 1] in "$@":
                 word.pop()
                 in_word = bool(word)
+                single = False
+            held = [*words, "".join(word)] if in_word else words
+            if (in_word or len(words) == 1) and re.fullmatch(r"[\w-]+", held[-1]) and not levels[-1].members and (
+                    held[0].lower() not in ("function", "filter", "param")):
+                foreign = foreign or re.compile(r"\s*\)").match(text, i + 1) is not None  # `name() ...`, a function of Bash
+            if not held and levels[-1].keyword == "head" and commands[-1].words[0].lower() == "function":
+                foreign = True  # `function name (...)`, its body in parentheses, is Bash too
             groups += 1
             stack.append((words.copy(), word.copy(), preceding, groups))
+            levels.append(Level(len(commands)))
+            levels[-1].plain = single
             words.clear()
             word.clear()
             in_word = False
@@ -624,6 +803,8 @@ def pwsh_parse(text: str) -> Parsed:
             close_group()
             i += 1
             continue
+        if c == "<" and not in_word:  # PowerShell reads no input from a file
+            foreign = True
         if c == ">":
             if text[i - 1:i] != ">" and not PWSH_STREAM.fullmatch("".join(word)):
                 end_word()
@@ -637,16 +818,46 @@ def pwsh_parse(text: str) -> Parsed:
             end_word()
             operator = next(op for op in ("&&", "||", c) if text.startswith(op, i))
             job = operator == "&" and bool(words)
-            backgrounds = backgrounds or operator == "&" and after_block or (
+            ends = operator == "&" and after_block or (
                 job and (pwsh_assignment(words) or ([], False, words))[2] != [])
+            backgrounds = backgrounds or ends
             calls = operator == "&" and not job and not after_block
+            named = bool(words)
+            foreign = foreign or c == ")"  # the pattern of a Bash `case`
+            # A `(...)` holds one statement; `&>` is a redirection of Bash; behind `--%` a `&` is text.
+            if ends and levels[-1].plain and re.compile(r"\s*\)").match(text, i + 1) is None:
+                foreign = True
+            called_off = text[i + 1:i + 2] == ">" or "--%" in words
+            called = pwsh_called(words) if c == "{" else []
+            detaches = called[:1] == ["."] and program("".join(called[1:2]).replace(QUOTED, "")) in PWSH_JOBS
             end_command("\n" if calls else "" if c in "(){}" else operator, background=job)
+            level = levels[-1]
+            if ends:
+                if not level.keyword and not called_off:
+                    ranges.append((level.start, len(commands), False))
+                level.next(len(commands))
+            elif calls:
+                level.keyword = ""
             if c == "{":
+                if level.keyword == "body" and not named:
+                    level.next(level.begin)
                 opened += 1
                 blocks.append(opened)
+                head = commands[-1].words[0].lower() if level.keyword == "head" else ""
+                levels.append(Level(len(commands), detaches))
+                levels[-1].members = head == "class"
+                levels[-1].body = head in ("function", "filter")
             elif c == "}":
                 blocks = blocks[:-1]
                 ended = True
+                closed = close_level()
+                if closed.job:
+                    ranges.append((closed.opened, len(commands), False))
+                if closed.body:
+                    ranges.append((closed.opened, len(commands), True))
+                level = levels[-1]
+                level.keyword = level.keyword and "body"
+                level.begin = len(commands)
             i += len(operator)
             continue
         if c in " \t\r":
@@ -659,7 +870,7 @@ def pwsh_parse(text: str) -> Parsed:
     while stack:  # an unclosed group still ends its command's words
         close_group()
     end_command()
-    return Parsed(commands, backgrounds, {})
+    return Parsed(commands if foreign else backgrounded(commands, ranges), backgrounds, {}, foreign=foreign)
 
 
 def pwsh_masked(word: str) -> str:
@@ -691,6 +902,15 @@ def pwsh_assignment(words: list[str]) -> tuple[list[str], bool, list[str]] | Non
         if start > 0:
             words = [words[0][start:], *words[1:]]
     return (names, plainly, words) if found else None
+
+
+def pwsh_keyword(words: list[str]) -> bool:
+    """Whether a command starts a statement of PWSH_STATEMENTS, also behind a label or as an assignment's value."""
+    if not any(PLACEHOLDER.sub("", word).lower() in PWSH_STATEMENTS for word in words):
+        return False
+    value = (pwsh_assignment(words) or ([], False, words))[2]
+    first = "".join(value[1:2] if value and value[0].startswith(":") else value[:1])
+    return PLACEHOLDER.sub("", first).lower() in PWSH_STATEMENTS
 
 
 def pwsh_called(words: list[str]) -> list[str]:
