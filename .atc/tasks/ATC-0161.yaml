@@ -1,0 +1,30 @@
+task_id: ATC-0161
+title: Yield the host to the user's other programs
+repository: yulinnliu/agent-traffic-control
+base_sha: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+scope: 'Work that atc starts (`atc test`, mutant runs, verifications, `atc run`) gives way, while it runs, to the programs and at the times the user names, and takes the host back afterwards. Work slows down and is never stopped for it. - The user names programs and times (a window can name weekdays) for which atc gives way, and can switch it by hand. These are each user''s own host settings; atc ships none. - What other programs use of the processors is not measured and does not decide: two runs beside a real program showed no need. - Running work is moved without a restart, and its time limits allow for the slower pace. New work that does not fit waits. - Work on the graphics card that atc did not start is seen when registered work asks for the card. - Out of scope: changing the priority, placement or settings of any process atc did not start, and power, driver or system settings. The first step is a design with measurements and the Owner''s choices. The change ships in the next release,
+  together with the change that takes test processes off the efficiency cores.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+branch: claude+ATC-0161
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-29: 「然後是否考慮過會開其他(如遊戲)耗資源的情況下，資源如何動態配置? 進度可以慢但不能停不浪費效能，又不影響遊戲」'
+- 'Owner 2026-12-29, on the proposed name "game mode": 「應該不是只限定叫做遊戲模式」'
+- 'Owner 2026-12-29, on the scope above (measured use decides, named programs and times as exceptions, a switch by hand): 「開 task，排進下一版」'
+- 'Owner 2026-12-29, how it decides (design § 9.1): 「自動量測，分兩段（建議）」; the option said that the middle step is dropped if the stand-in measurement shows no benefit from it.'
+- 'Owner 2026-12-29, a test already running when a window without tests begins (design § 9.2): 「用省電核心跑完（建議）」.'
+- 'Owner 2026-12-29, a new drawing while another program draws (design § 9.3): 「等待，最多 8 小時（建議）」; the switch by hand lets it start at once.'
+- 'Owner 2026-12-29, work that needs more memory than the other programs leave (design § 9.4): 「驗證等 20 分鐘，其他等到夠（建議）」.'
+- 'Owner 2026-12-29, asked whether the governance gets one sentence, that while a verification is slowed its time limit runs slower in the same proportion (a hung one then ends after at most 4 times its limit, about 2 hours): 「同意」.'
+- 'Owner 2026-12-29, a verification that lacks memory at the low pace where its start is not small (its test runner does not use the shared pool, or other atc work holds the memory): 「20 分鐘後照樣開始」.'
+- 'Scope before this update: Work that atc starts (`atc test`, mutant runs, verifications, `atc run`) gives way, while it runs, to the programs atc did not start, and takes the host back when they need less. Games are one case; video editing, calls, streaming, a local model or a trading program are others. Work slows down and is never stopped for it, and no processor time is left unused that nobody wants. - What the other programs use (processors, memory, graphics card) is measured as the host''s use less atc''s own, and decides by itself; no list of programs is needed. - The user can name programs and times for which atc always gives way, and can switch it by hand. These are each user''s own host settings; atc ships none. - Running work is moved or thinned out without a restart, and its time limits allow for the slower pace. New work that does not fit waits. - Two gaps of the host-sharing rules belong here: a quiet window cannot name a weekday, and work on the graphics card that atc did
+  not start is not seen when registered work asks for the card. - Out of scope: changing the priority, placement or settings of any process atc did not start, and power, driver or system settings. The first step is a design with measurements and the Owner''s choices. The change ships in the next release, together with the change that takes test processes off the efficiency cores.'
+- 'Owner 2026-12-29, after two runs beside a real program that felt smooth with the tests at full speed, asked whether atc gives way only to named programs and times or keeps deciding by measured use: 「只對指定的讓」. This replaces the ruling on design § 9.1.'
