@@ -201,7 +201,10 @@ worker count. A verifier run that exceeds it is a signal to optimise the tests
 or for the Owner to decide; a retry does not help, and nothing raises the
 budget automatically. Time a verifier spends queued for host test workers
 does not count toward the budget; the wait has its own limit
-(`docs/TESTKIT.md` § Host worker budget).
+(`docs/TESTKIT.md` § Host worker budget). While the host runs a verifier at a
+reduced pace, whatever the cause (`docs/WORKFLOW.md` § Sharing the host), time
+counts toward the budget at that pace, never at less than a quarter. The declared
+budget itself does not change.
 
 A project needing a larger budget declares it in its `AGENTS.md` as its
 `Verifier timeout`, with this line beside it:
