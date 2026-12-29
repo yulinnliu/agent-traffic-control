@@ -17,6 +17,21 @@ GIB = 1024 ** 3
 WAITS = "host_run_max_wait_minutes = 1\nhost_verification_max_wait_minutes = 1\n"
 
 
+def stopped_clock() -> float:
+    """The ``clock`` of a claim that asserts the time it waited or ran: a slow host then adds none."""
+    return 0.0
+
+
+def clock_the_waits_move() -> dict:
+    """``clock`` and ``sleep`` of a claim that asserts how long it waited for its limit: only its sleeps pass time,
+    0.3 s each."""
+    seconds = [0.0]
+
+    def sleep(_seconds: float) -> None:
+        seconds[0] += 0.3
+    return {"clock": lambda: seconds[0], "sleep": sleep}
+
+
 def window_now() -> str:
     """A quiet window as the settings file writes it, from ten minutes ago to an hour from now."""
     return f"{host.clock_time(time.time() - 600)}-{host.clock_time(time.time() + 3600)}"

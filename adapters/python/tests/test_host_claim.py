@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from atc_testkit import card, cores, host, locations, pace, servers, stages, workers
-from host_setup import GIB, WAITS, Claimant, end_registered, inside, need, pooled, registered, serving, window_now
+from host_setup import GIB, WAITS, Claimant, end_registered, inside, need, pooled, registered, serving, stopped_clock, window_now
 import pace_setup
 
 pytestmark = pytest.mark.integration
@@ -448,7 +448,7 @@ def sampled(pool: Path, config: Path, said: list[str], monkeypatch: pytest.Monke
     monkeypatch.setattr(servers, "Server", server)
     monkeypatch.setattr(host, "used_memory", used)
     monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.0)
-    with claimed(pool, config, said, NAMED, **options) as held:
+    with claimed(pool, config, said, NAMED, clock=stopped_clock, **options) as held:
         held.watch(host.Tree(None, 0))
         assert sampled_all.wait(SETTLE)
         held.unwatch()
@@ -480,7 +480,7 @@ def test_without_one_of_the_two_nothing_is_measured(pool: Path, config: Path, sa
 def test_the_start_says_that_a_server_cannot_be_measured(pool: Path, config: Path, said: list[str], environ: dict,
                                                          monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(servers, "Server", FakeServer([False, False]))
-    with claimed(pool, config, said, NAMED, environ=environ):
+    with claimed(pool, config, said, NAMED, environ=environ, clock=stopped_clock):
         pass
     assert said == ["START host: waited 0s; the server on port 8500 cannot be measured"]
 
@@ -666,19 +666,26 @@ def test_the_wait_line_comes_again_when_the_reason_changes_or_after_ten_minutes(
     assert record["stopped"] == "INTERRUPTED" and record["waited_for"] == {"memory": 598, "graphics": 1495}
 
 
-def test_work_that_can_no_longer_end_in_time_stops(pool: Path, config: Path, said: list[str]) -> None:
-    now = time.time()
+def test_work_that_can_no_longer_end_in_time_stops(pool: Path, config: Path, said: list[str],
+                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    wall = [time.time()]
+    monkeypatch.setattr(time, "time", lambda: wall[0])  # what `finish_by` is compared with; only `sleep` moves it
+    now = wall[0]
+
+    def sleep(_seconds: float) -> None:
+        wall[0] += 3
     with pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, need(finish_by=now + 599)):
         pass
     assert refused.value.token == "HOST_TOO_LATE" and refused.value.code == 1
     assert refused.value.detail.startswith(f"it needs 10 minutes and must end by {host.clock_time(now + 599)}; now it is ")
     assert records(pool) == [] and said == []
     wanted = replace(CARD, finish_by=now + 602)
-    with registered(pool, CARD), pytest.raises(locations.Refusal) as refused, claimed(pool, config, said, wanted):
+    with registered(pool, CARD), pytest.raises(locations.Refusal) as refused, claimed(
+            pool, config, said, wanted, clock=stopped_clock, sleep=sleep):
         pass
     assert refused.value.token == "HOST_TOO_LATE" and said[0].startswith("WAIT host: ")
     assert records(pool)[0]["stopped"] == "HOST_TOO_LATE"
-    with claimed(pool, config, said, need(finish_by=time.time() + 660)):
+    with claimed(pool, config, said, need(finish_by=wall[0] + 660), clock=stopped_clock):
         assert said[-1] == "START host: waited 0s"
 
 
@@ -686,7 +693,7 @@ def test_tokens_lost_between_the_reading_and_the_start_are_no_reason_to_print(
         pool: Path, config: Path, said: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     answers, slept = iter([False, True]), []
     monkeypatch.setattr(host._Wait, "_take_tokens", lambda wait: next(answers))
-    with claimed(pool, config, said, need(processors=3), sleep=slept.append):
+    with claimed(pool, config, said, need(processors=3), sleep=slept.append, clock=stopped_clock):
         pass
     assert len(slept) == 1 and said == ["START host: waited 0s"]
 
@@ -813,7 +820,7 @@ def test_slowed_time_is_named_from_a_minute_on(pool: Path, config: Path, said: l
                                                monkeypatch: pytest.MonkeyPatch) -> None:
     pacer = pace_setup.following(monkeypatch, pool)
     for slowed, shown in ((59.0, ""), (720.0, "; slowed for 12m")):
-        with claimed(pool, config, said, need()) as held:
+        with claimed(pool, config, said, need(), clock=stopped_clock) as held:
             pacer._slowed += slowed
             pacer._paced += 180.0
             held.finish(0)
@@ -832,9 +839,9 @@ def test_slowed_time_is_named_from_a_minute_on(pool: Path, config: Path, said: l
 def test_the_start_line_says_that_memory_is_tight(pool: Path, config: Path, said: list[str],
                                                   monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workers, "available_memory", lambda: int(8.2 * GIB))
-    with claimed(pool, config, said, need(memory=11 * GIB)):
+    with claimed(pool, config, said, need(memory=11 * GIB), clock=stopped_clock):
         pass
-    with claimed(pool, config, said, need(memory=8 * GIB)):
+    with claimed(pool, config, said, need(memory=8 * GIB), clock=stopped_clock):
         pass
     assert said == ["START host: waited 0s; memory tight: claims 11.0 GiB, 8.2 free", "START host: waited 0s"]
 
@@ -844,7 +851,7 @@ def test_the_start_line_names_the_window_long_work_runs_into(pool: Path, config:
     config.write_text(f'test_worker_pool = 3\nhost_quiet = ["{start}-{end}"]\n{WAITS}', encoding="utf-8")
     for wanted in (need(gpu_memory=GIB, minutes=1400), need(gpu_memory=GIB, minutes=30), need(minutes=1400),
                    need(processors=3, minutes=1400)):
-        with claimed(pool, config, said, wanted):
+        with claimed(pool, config, said, wanted, clock=stopped_clock):
             pass
     plain = "START host: waited 0s"
     assert said == [f"{plain}; graphics card not read; runs into the quiet window at {start}",

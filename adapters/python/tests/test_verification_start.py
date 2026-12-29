@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -24,7 +25,7 @@ import integration_stop
 import sync_project
 import verification_start
 import verifier_run
-from host_setup import GIB, WAITS, Claimant, inside, need, pooled, registered
+from host_setup import GIB, WAITS, Claimant, clock_the_waits_move, inside, need, pooled, registered
 from integration_slot import IntegrationSlot
 from test_git_integrate import (  # noqa: F401  (repo and unreviewed are fixtures)
     commit, declare_verifier, integrate_task, main_tip, publish, refusal, repo, run_git, task_id, topic, unreviewed,
@@ -150,6 +151,7 @@ def test_past_its_limit_the_wait_stops_with_exit_3_and_judges_nothing(
     settings = host.settings
     monkeypatch.setattr(host, "settings", lambda *given: replace(settings(*given), verification_wait=0.2))
     first = holder(pool, config)
+    monkeypatch.setattr(host, "claim", partial(host.claim, **clock_the_waits_move()))
     assert command(repo, tip, "--json") == 3
     first.end()
     captured = capsys.readouterr()

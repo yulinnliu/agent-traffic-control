@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 import json
 import re
 import shutil
@@ -12,12 +13,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from atc_testkit import locations
+from atc_testkit import host, locations
 import atc_cli
 import cli_conventions
 import git_history
 import git_integrate as gi
 import git_preflight as gp
+from host_setup import stopped_clock
 import integration_candidate
 import integration_evidence
 import integration_stop
@@ -1738,8 +1740,9 @@ def test_a_default_check_stop_is_the_stop_and_next_lines(repo: Path, capsys: pyt
 
 @pytest.mark.integration
 def test_the_default_integration_output_is_one_line_naming_the_log(
-    repo: Path, atc_tmp: Path, capsys: pytest.CaptureFixture[str],
+    repo: Path, atc_tmp: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(host, "claim", partial(host.claim, clock=stopped_clock))
     before = main_tip(repo)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert integrate(repo, "topic", tip) == 0

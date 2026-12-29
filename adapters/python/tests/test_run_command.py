@@ -1,6 +1,7 @@
 """`atc run` (docs/WORKFLOW.md § Sharing the host): its refusals, its lines, its exit code and the end of its tree."""
 from __future__ import annotations
 
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 from atc_testkit import children, host, stages, workers
 import cli_conventions
 import run_command
-from host_setup import GIB, WAITS, need, registered, serving
+from host_setup import GIB, WAITS, clock_the_waits_move, need, registered, serving, stopped_clock
 from test_tooling import make_workspace, run_git
 
 pytestmark = pytest.mark.integration
@@ -57,7 +58,8 @@ def record(pool: Path) -> dict:
 
 @pytest.mark.parametrize("code", [0, 1, 3, 124])
 def test_the_commands_code_and_output_pass_through(root: Path, pool: Path, capfd: pytest.CaptureFixture[str],
-                                                   code: int) -> None:
+                                                   code: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "claim", partial(host.claim, clock=stopped_clock))
     assert run(root, command=("-c", f"import sys; print('its output'); sys.exit({code})")) == code
     out, err = capfd.readouterr()
     assert out.strip() == "its output"
@@ -201,7 +203,9 @@ def test_a_port_on_which_nothing_listens_stops_it(root: Path, pool: Path, capfd:
 
 
 @pytest.mark.skipif(sys.platform not in ("win32", "linux"), reason="the systems whose memory is read")
-def test_a_named_server_is_in_the_lines_and_the_record(root: Path, pool: Path, capfd: pytest.CaptureFixture[str]) -> None:
+def test_a_named_server_is_in_the_lines_and_the_record(root: Path, pool: Path, capfd: pytest.CaptureFixture[str],
+                                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host, "claim", partial(host.claim, clock=stopped_clock))
     with serving() as (port, _ask):
         assert run(root, "--server", str(port), command=("-c", "import time; time.sleep(1)")) == 0
     start, end = capfd.readouterr().err.splitlines()
@@ -226,6 +230,7 @@ def test_a_wait_past_its_limit_stops_it(root: Path, pool: Path, tmp_path: Path, 
                                         capsys: pytest.CaptureFixture[str]) -> None:
     defaults = host.settings
     monkeypatch.setattr(host, "settings", lambda *args: host.replace(defaults(*args), run_wait=0.2))
+    monkeypatch.setattr(host, "claim", partial(host.claim, **clock_the_waits_move()))
     with registered(pool, need(gpu_memory=GIB)):
         assert run(root, "--gpu-memory", "1", command=("-c", "print('ran')")) == 1
     out, err = capsys.readouterr()
