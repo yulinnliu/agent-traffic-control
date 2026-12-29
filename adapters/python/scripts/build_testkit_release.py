@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import zipfile
 
 from atc_testkit import locations
@@ -20,7 +21,10 @@ PACKAGE = WORKSPACE / "adapters/python/atc-testkit"
 
 
 def source_record(package: Path) -> dict:
-    files = [package / "pyproject.toml", *sorted((package / "src/atc_testkit").rglob("*.py"))]
+    project = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    # The readme goes into the wheel's metadata, so it is a build input like the sources.
+    readme = [package / project["readme"]] if "readme" in project else []
+    files = [package / "pyproject.toml", *readme, *sorted((package / "src/atc_testkit").rglob("*.py"))]
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.relative_to(package).as_posix().encode() + b"\0" + path.read_bytes())

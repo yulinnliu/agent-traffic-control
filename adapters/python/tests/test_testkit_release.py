@@ -1,4 +1,5 @@
 """Release identities change with canonical source and preserve immutable artifacts."""
+import email
 import os
 from pathlib import Path
 import sys
@@ -21,6 +22,16 @@ def test_source_identity_tracks_metadata_and_python_sources(tmp_path):
     module.write_text('VALUE = 2\n')
     assert source_record(tmp_path)["source_sha256"] != before["source_sha256"]
     assert before["source_files"] == ["pyproject.toml", "src/atc_testkit/__init__.py"]
+
+
+@pytest.mark.unit
+def test_the_readme_the_metadata_names_is_a_build_input(tmp_path):
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion="1"\nreadme="PYPI.md"\n')
+    (tmp_path / "PYPI.md").write_text('page')
+    before = source_record(tmp_path)
+    (tmp_path / "PYPI.md").write_text('another page')
+    assert before["source_files"] == ["pyproject.toml", "PYPI.md"]
+    assert source_record(tmp_path)["source_sha256"] != before["source_sha256"]
 
 
 def test_local_release_is_repeatable_and_rejects_changed_content(tmp_path):
@@ -63,6 +74,7 @@ def test_release_build_uses_clean_source_and_excludes_removed_modules(tmp_path, 
     package = tmp_path / 'package'
     package.mkdir()
     (package / 'pyproject.toml').write_bytes((builder.PACKAGE / 'pyproject.toml').read_bytes())
+    (package / 'PYPI.md').write_bytes((builder.PACKAGE / 'PYPI.md').read_bytes())
     source = package / 'src/atc_testkit'
     source.mkdir(parents=True)
     (source / '__init__.py').write_text('__version__ = "7.8.9"\n', encoding='utf-8')
@@ -81,6 +93,10 @@ def test_release_build_uses_clean_source_and_excludes_removed_modules(tmp_path, 
     release = json.loads((output / 'atc-testkit.json').read_text(encoding='utf-8'))
     assert (release['name'], release['version']) == ('atc-testkit', '7.8.9')
     with zipfile.ZipFile(output / release['wheel']) as archive:
+        name, = (name for name in archive.namelist() if name.endswith('.dist-info/METADATA'))
+        metadata = email.message_from_bytes(archive.read(name))
+        assert metadata['Description-Content-Type'] == 'text/markdown'
+        assert metadata.get_payload().startswith('# atc-testkit')
         payload = {name for name in archive.namelist() if name.endswith('.py')}
         assert payload == {'atc_testkit/__init__.py', 'atc_testkit/nested/__init__.py'}
     assert stale.exists() and stale_metadata.exists()

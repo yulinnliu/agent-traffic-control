@@ -41,7 +41,7 @@ def installed(tmp_path_factory: pytest.TempPathFactory) -> Path:
     dist = base / "dist"
     # setuptools builds inside its source tree; a copy keeps parallel workers' builds of the testkit apart.
     testkit = base / "atc-testkit"
-    shutil.copytree(TESTKIT, testkit, ignore=shutil.ignore_patterns("build", "*.egg-info", "__pycache__", "*.md"))
+    shutil.copytree(TESTKIT, testkit, ignore=shutil.ignore_patterns("build", "*.egg-info", "__pycache__", "README.md"))
     for source in (ADAPTER, testkit):
         offline("build", "--wheel", "--no-build-isolation", "--python", sys.executable, "--out-dir", dist, source)
     venv = base / "venv"

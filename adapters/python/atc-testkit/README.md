@@ -151,11 +151,12 @@ diagnostics. A project supplies data.
 
 Build a universal wheel and release record with
 `uv run --locked python scripts/build_testkit_release.py` from the workspace.
-The builder copies canonical metadata and Python sources into a clean temporary
-source tree, fixes archive timestamps, and checks the complete wheel payload
-against that snapshot. It refuses to replace changed release content. Use a fresh
-`--output-dir` for each subsequent version. `__version__` in
-`src/atc_testkit/__init__.py` is the one place that sets the version.
+The builder copies canonical metadata, the PyPI page (`PYPI.md`) and Python
+sources into a clean temporary source tree, fixes archive timestamps, and checks
+the complete wheel payload against that snapshot. It refuses to replace changed
+release content. Use a fresh `--output-dir` for each subsequent version.
+`__version__` in `src/atc_testkit/__init__.py` is the one place that sets the
+version.
 
 Each consumer commits the exact wheel under `vendor/`, pins
 `atc-testkit==0.25.0` in its development dependencies and records the local

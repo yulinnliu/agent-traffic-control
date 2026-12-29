@@ -76,7 +76,10 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 # path undeclared.
 [tool.atc-testkit.dependents]
 "tests/test_testkit_tmp.py" = ["adapters/python/atc-testkit/src/atc_testkit"]
-"tests/test_testkit_release.py" = ["adapters/python/atc-testkit/src/atc_testkit", "adapters/python/atc-testkit/README.md"]
+"tests/test_testkit_release.py" = [
+    "adapters/python/atc-testkit/src/atc_testkit", "adapters/python/atc-testkit/README.md",
+    "adapters/python/atc-testkit/PYPI.md",
+]
 "tests/test_testkit_evidence.py" = ["adapters/python/atc-testkit/README.md"]
 "tests/test_select_tests.py" = [
     "adapters/python/scripts", "adapters/python/src/atc_cli", "adapters/python/atc-testkit/src/atc_testkit",
@@ -113,7 +116,7 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 # Builds and installs the wheels in a subprocess: any packaged module, the policy it composes or the page it carries.
 "tests/test_wheel_install.py" = [
     "adapters/python/src/atc_cli", "adapters/python/atc-testkit/src/atc_testkit", "policies/hard-deny.yaml",
-    "adapters/python/PYPI.md",
+    "adapters/python/PYPI.md", "adapters/python/atc-testkit/PYPI.md",
 ]
 
 [tool.pytest.ini_options]
