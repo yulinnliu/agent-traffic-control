@@ -88,13 +88,24 @@ each pytest process makes it. A virtual environment's `python.exe` starts
 the interpreter as its child, so a declaration set on the launcher's handle
 would not reach it.
 
-`cores.Sweeper` declares the other processes of a run: a daemon thread lists
-a Job's members every half second (`JobObjectBasicProcessIdList`) and calls
-`cores.opt_out` on each member not yet seen, keyed by process ID and creation
-time. Its owner holds the Job handle and stops the sweeper before closing it:
+`cores.Sweeper` declares the other processes of a run, in one daemon thread;
+its `start` first declares the process that holds the Job, whose priority
+stays.
+The Job reports each new process to a completion port
+(`JobObjectAssociateCompletionPortInformation`), and the thread declares it
+at once. Every half second the thread also lists the Job's members
+(`JobObjectBasicProcessIdList`) and declares those not yet seen, keyed by
+process ID and creation time, because Windows does not guarantee the
+delivery of a report. Without a port only the listing remains. A process is
+declared only while it is in the Job, since its ID may have been reused. In
+nested Jobs every Job of the chain gets the report.
+
+Its owner holds the Job handle and stops the sweeper before closing it:
 `workers.StageJob.close` and `verifier_run._ProcessTree.close`, whose
-sweeper starts only once the verifier's process is in the Job.
-`children.start` calls `opt_out` on the suspended child before resuming it.
+sweeper starts only once the verifier's process is in the Job. The first
+listing follows the association with the port, so it covers what joined
+before. `children.start` calls `opt_out` on the suspended child before
+resuming it.
 
 ## Host worker pool
 

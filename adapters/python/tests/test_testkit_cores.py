@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -138,9 +139,9 @@ class FakeKernel:
     """The calls a sweep makes, with process handles equal to their process IDs."""
 
     def __init__(self, listed: list[int], created: dict[int, int], closed: set[int] = frozenset(),
-                 refused: set[int] = frozenset(), untimed: set[int] = frozenset()):
+                 refused: set[int] = frozenset(), untimed: set[int] = frozenset(), outside: set[int] = frozenset()):
         self.listed, self.created, self.closed, self.refused = listed, created, set(closed), set(refused)
-        self.untimed = set(untimed)
+        self.untimed, self.outside = set(untimed), set(outside)
         self.opted: list[int] = []
         self.handles: list[int] = []
 
@@ -158,6 +159,10 @@ class FakeKernel:
         if handle in self.untimed:
             return 0
         created._obj.value = self.created[handle]
+        return 1
+
+    def IsProcessInJob(self, handle, _job, inside):
+        inside._obj.value = handle not in self.outside
         return 1
 
     def SetProcessInformation(self, handle, information, state, size):
@@ -186,6 +191,247 @@ def test_a_sweep_opts_out_each_member_once_and_retries_what_failed() -> None:
     kernel.created[10] = 2  # the ID now names a new process
     sweeper.sweep(kernel)
     assert kernel.opted == [10, 11, 12, 10]
+
+
+PORT, JOB, OWNER = 500, 99, ctypes.c_void_p(-1).value
+
+
+class FakePort(FakeKernel):
+    """A kernel whose Job reports to a port: each wait takes the next of ``answers``, a ``(message, pid)`` or an
+    error number, and once they are used up blocks until a message is posted. The port's calls are functions in
+    attributes, since the sweeper sets ``argtypes`` on them, which a bound method refuses."""
+
+    def __init__(self, answers: list = (), *, made: bool = True, associated: bool = True, **options):
+        super().__init__(options.pop("listed", []), options.pop("created", {}), **options)
+        self.log: list = []
+        self.opened: list[int] = []
+        self.waits, self.error, answers = 0, 0, list(answers)
+        self.reached, self.posted = threading.Condition(), threading.Event()
+
+        def create(_file, _port, _key, _threads):
+            return PORT if made else None
+
+        def associate(job, information, association, size):
+            assert (job, information, size) == (JOB, cores.COMPLETION_PORT, ctypes.sizeof(association._obj))
+            assert association._obj.CompletionPort == PORT
+            self.log.append("associate")
+            return associated
+
+        def wait(port, message, _key, pid, _milliseconds):
+            assert port == PORT
+            with self.reached:
+                self.waits += 1
+                self.reached.notify_all()
+            if not answers:
+                assert self.posted.wait(60)
+                return 1
+            answer = answers.pop(0)
+            if isinstance(answer, int):
+                self.error = answer
+                return 0
+            message._obj.value, pid._obj.value = answer
+            return 1
+
+        def post(port, _message, _key, _overlapped):
+            assert port == PORT
+            self.posted.set()
+            return 1
+
+        self.CreateIoCompletionPort, self.SetInformationJobObject = create, associate
+        self.GetQueuedCompletionStatus, self.PostQueuedCompletionStatus = wait, post
+
+    def QueryInformationJobObject(self, *call):
+        with self.reached:
+            self.log.append("list")
+            self.reached.notify_all()
+        return super().QueryInformationJobObject(*call)
+
+    def OpenProcess(self, access, inherit, pid):
+        self.opened.append(pid)
+        return super().OpenProcess(access, inherit, pid)
+
+    def CloseHandle(self, handle):
+        super().CloseHandle(handle)
+        self.log.append(("close", handle))
+
+    def until(self, reached) -> None:
+        with self.reached:
+            assert self.reached.wait_for(reached, 30), (self.waits, self.log)
+
+
+def swept(monkeypatch: pytest.MonkeyPatch, kernel: FakePort, reached) -> None:
+    """Run a sweeper on ``kernel`` until ``reached()`` holds, then stop it."""
+    monkeypatch.setattr(cores, "_kernel", lambda: kernel)
+    monkeypatch.setattr(cores.ctypes, "get_last_error", lambda: kernel.error)
+    sweeper = cores.Sweeper(JOB)
+    sweeper.start()
+    thread = sweeper._thread
+    try:
+        kernel.until(reached)
+    finally:
+        sweeper.stop()
+    assert not thread.is_alive()
+
+
+@windows
+@pytest.mark.unit
+def test_a_timed_out_wait_keeps_the_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    kernel = FakePort([cores.WAIT_TIMEOUT], listed=[10], created={10: 1})
+    swept(monkeypatch, kernel, lambda: kernel.waits == 2)
+    assert kernel.log[:2] == ["associate", "list"]
+    assert kernel.opted == [OWNER, 10]
+    assert kernel.log.count(("close", PORT)) == 1 and kernel.log[-1] == ("close", PORT)
+
+
+@windows
+@pytest.mark.unit
+def test_a_failed_wait_leaves_the_sweep(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cores, "SWEEP_SECONDS", 0.05)
+    kernel = FakePort([6])
+    swept(monkeypatch, kernel, lambda: kernel.waits == 1 and kernel.log.count("list") >= 3)
+    assert kernel.waits == 1 and kernel.log[-1] == ("close", PORT)
+
+
+@windows
+@pytest.mark.unit
+def test_a_notice_for_an_ended_or_foreign_process_is_skipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    notices = [(cores.NEW_PROCESS, pid) for pid in (10, 11, 12)]
+    kernel = FakePort(notices, created={11: 1, 12: 1}, closed={10}, outside={11})
+    swept(monkeypatch, kernel, lambda: kernel.waits == 4)
+    assert kernel.opened == [10, 11, 12] and kernel.opted == [OWNER, 12]
+
+
+@windows
+@pytest.mark.unit
+def test_other_messages_declare_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    kernel = FakePort([(7, 10)], created={10: 1})
+    swept(monkeypatch, kernel, lambda: kernel.waits == 2)
+    assert kernel.opened == []
+
+
+@windows
+@pytest.mark.unit
+def test_start_declares_the_calling_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``FakePort`` has no priority call: one would raise."""
+    kernel = FakePort()
+    swept(monkeypatch, kernel, lambda: kernel.waits == 1)
+    assert kernel.opted == [OWNER]
+
+
+@windows
+@pytest.mark.unit
+@pytest.mark.parametrize("kernel", [
+    pytest.param(lambda: FakePort(made=False), id="not made"),
+    pytest.param(lambda: FakePort(associated=False), id="not associated"),
+    pytest.param(lambda: FakeKernel([], {}), id="call missing"),
+])
+def test_a_job_without_a_port_is_still_swept(monkeypatch: pytest.MonkeyPatch, kernel) -> None:
+    kernel = kernel()
+    kernel.listed, kernel.created = [10], {10: 1, 11: 1}
+    monkeypatch.setattr(cores, "SWEEP_SECONDS", 0.05)
+    monkeypatch.setattr(cores, "_kernel", lambda: kernel)
+
+    def declared(pid: int) -> bool:
+        deadline = time.monotonic() + 30
+        while pid not in kernel.opted and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return pid in kernel.opted
+
+    sweeper = cores.Sweeper(JOB)
+    sweeper.start()
+    try:
+        assert sweeper._port is None
+        assert declared(10)
+        kernel.listed = [10, 11]
+        assert declared(11)
+    finally:
+        sweeper.stop()
+    assert kernel.opted == [OWNER, 10, 11]
+    assert getattr(kernel, "waits", 0) == 0
+
+
+WAITING_TREE = """
+import os, pathlib, subprocess, sys, time
+own, go = pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+if sys.argv[1] == "parent":
+    subprocess.Popen([sys.executable, __file__, "grandchild", *sys.argv[2:]], creationflags=0x08000000).wait()
+else:
+    own.with_suffix(".new").write_text(str(os.getpid()), encoding="ascii")
+    own.with_suffix(".new").replace(own)
+    deadline = time.monotonic() + 60
+    while not go.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+"""
+"""A grandchild that writes its process ID and stays until told to go."""
+
+
+@windows
+@pytest.mark.integration
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_notice_declares_a_process_before_the_next_sweep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           nested: bool) -> None:
+    """Only a notice can put the grandchild among the seen: the sole sweep ends before its parent runs. With
+    ``nested`` it sits in a second Job inside, and the outer Job's sweeper is asked."""
+    from atc_testkit import children, workers
+    monkeypatch.setattr(cores, "SWEEP_SECONDS", 60)
+    first, sweep = threading.Event(), cores.Sweeper.sweep
+
+    def counted(self, kernel) -> None:
+        sweep(self, kernel)
+        first.set()
+
+    monkeypatch.setattr(cores.Sweeper, "sweep", counted)
+    script, own, go = tmp_path / "tree.py", tmp_path / "pid", tmp_path / "go"
+    script.write_text(WAITING_TREE, encoding="utf-8")
+    process = subprocess.Popen([sys.executable, str(script), "parent", str(own), str(go)], stdin=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW | 0x4)  # CREATE_SUSPENDED
+    jobs = [workers.StageJob(process)]
+    try:
+        sweeper = jobs[0].sweeper
+        assert first.wait(30)
+        if nested:
+            jobs.append(workers.StageJob(process))
+        children._resume(process)
+        deadline = time.monotonic() + 20
+        while not own.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        grandchild = int(own.read_text(encoding="ascii"))
+        while grandchild not in {pid for pid, _ in sweeper._seen.copy()} and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert grandchild in {pid for pid, _ in sweeper._seen.copy()}
+        go.touch()
+        assert process.wait(timeout=60) == 0
+    finally:
+        for job in reversed(jobs):
+            job.terminate()
+            job.close()
+
+
+@windows
+@pytest.mark.integration
+def test_stop_ends_the_wait_for_notices(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atc_testkit import children, workers
+    monkeypatch.setattr(cores, "SWEEP_SECONDS", 60)
+    waiting, notice = threading.Event(), cores.Sweeper._notice
+
+    def announced(self, *call) -> bool:
+        waiting.set()
+        return notice(self, *call)
+
+    monkeypatch.setattr(cores.Sweeper, "_notice", announced)
+    process = subprocess.Popen([sys.executable, "-c", "pass"], stdin=subprocess.DEVNULL,
+                               creationflags=subprocess.CREATE_NO_WINDOW | 0x4)
+    job = workers.StageJob(process)
+    try:
+        thread = job.sweeper._thread
+        assert waiting.wait(30)
+        started = time.monotonic()
+        job.sweeper.stop()
+        assert time.monotonic() - started < 10 and not thread.is_alive()
+        children._resume(process)
+    finally:
+        job.terminate()
+        job.close()
 
 
 @windows

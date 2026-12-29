@@ -1078,9 +1078,15 @@ The processes a run starts are declared too, since the declaration is not
 inherited:
 
 - Every process the stage Job holds (`atc test ID`, its `--mutants` runs,
-  the gate's and the verifier's stages), and every process of a verifier
-  run that `atc integrate` starts, is declared within half a second of
-  joining the Job, and keeps the priority it inherited.
+  `atc run`, the gate's and the verifier's stages), and every process of a
+  verifier run that `atc integrate` starts, is declared as soon as Windows
+  reports to the Job that it started. The report comes after the start, so
+  its first moments may pass undeclared. Windows does not guarantee each
+  report; the Job's processes are therefore also listed every half second,
+  and one that was missed is declared then. Each keeps the priority it
+  inherited.
+- The process that holds the Job (`atc`, the gate) declares itself, and
+  keeps its priority.
 - A process a test starts through `atc_testkit.children.start` is declared
   before it runs.
 - A process that cannot be opened or refuses the call runs as it would
