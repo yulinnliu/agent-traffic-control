@@ -93,6 +93,7 @@ from atc_testkit import host, locations, workers
 directory, config, go, claimed = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), json.loads(sys.argv[4])
 said = lambda line: print(line, flush=True)
 workers.POLL_SECONDS = 0.05
+workers.available_memory = lambda: None  # as conftest.py sets it in the test's own process
 try:
     with host.claim(host.Need(**claimed), {workers.POOL_DIRECTORY: directory}, say=said, config=config) as held:
         print("HELD", time.time(), os.getpid(), flush=True)
