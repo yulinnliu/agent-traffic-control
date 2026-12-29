@@ -980,10 +980,23 @@ def pwsh_targets(text: str) -> list[tuple[str, bool]]:
 PWSH_JOBS = {"start-job", "sajb", "start-threadjob"}
 
 
+PWSH_START_ALIASES = {"saps", "start"}
+PWSH_WAITS = {name + value for name in ("-wai", "-wait") for value in ("", f":{EXPAND}true")}
+
+
+def full_start(words: list[str]) -> list[str]:
+    """A PowerShell `Start-Process`, also by an alias and behind `&` or `.`, with its full name first; any other command
+    as it is."""
+    called = words
+    while len(called) > 1 and called[0] in ("&", "."):
+        called = called[1:]
+    name = called[0].replace(QUOTED, "")
+    return ["start-process", *called[1:]] if name.lower() in PWSH_START_ALIASES or program(name) == "start-process" else words
+
+
 def detached(words: list[str]) -> bool:
-    """Whether a PowerShell command starts a program without waiting for it."""
-    words = [word.replace(QUOTED, "") for word in words]
-    return program(words[0]) == "start-process" and not any(word.lower() == "-wait" for word in words)
+    """Whether a PowerShell command, as `full_start` gives it, starts a program without waiting for it."""
+    return program(words[0].replace(QUOTED, "")) == "start-process" and not any(word.lower() in PWSH_WAITS for word in words)
 
 
 def held_open(word: str) -> bool:

@@ -259,7 +259,7 @@ def bash_calls(text: str) -> list[tuple[list[str], bool]]:
 def pwsh_calls(text: str, adjacent: bool = False) -> list[tuple[list[str], bool]]:
     """(words, backgrounded) per command of PowerShell source, an assigned one without what it is assigned to;
     ``adjacent``: a lone `&` takes no more than the command it stands behind."""
-    commands = [(called, command.adjacent if adjacent else command.background)
+    commands = [(g.full_start(called), command.adjacent if adjacent else command.background)
                 for command in g.pwsh_parse(text).commands if (called := g.pwsh_called(command.words))]
     job = any(g.program(words[0].replace(g.QUOTED, "")) in g.PWSH_JOBS for words, _ in commands)
     return [(words, background or job or g.detached(words)) for words, background in commands]

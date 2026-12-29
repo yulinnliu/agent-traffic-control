@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "start git -ArgumentList 'push','origin','main' -Wait"
+  },
+  "cwd": "C:\\ws\\repo"
+}

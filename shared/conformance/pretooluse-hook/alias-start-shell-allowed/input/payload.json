@@ -1,0 +1,7 @@
+{
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "start pwsh"
+  },
+  "cwd": "C:\\ws\\repo"
+}

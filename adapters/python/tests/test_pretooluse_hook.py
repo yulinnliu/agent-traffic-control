@@ -1866,3 +1866,33 @@ def test_a_lone_ampersand_takes_every_command_of_its_statement(tool, command):
 def test_a_lone_ampersand_leaves_the_statements_beside_it(tool, command):
     claude, codex = verdicts(tool, command)
     assert claude is None and (codex is not None) == (command in CODEX_REFUSES)
+
+
+# The aliases of `Start-Process`
+
+STARTS = ["Start-Process", "saps", "start", "START", "& saps", "& 'start'", ". start", "$p = saps", "$p = . start", "$c = 'saps'; & $c"]
+
+
+@pytest.mark.parametrize("start", STARTS)
+def test_an_alias_of_start_process_is_read_as_the_full_name(start):
+    for arguments in ("atc -ArgumentList 'test','X-1'", "-FilePath atc -ArgumentList 'test X-1' -PassThru", "atc 'test X-1'",
+                      "-NoNewWindow atc test,X-1", "uv 'run atc test X-1'", "cmd '/c atc test X-1'", "atc 'test X-1' -Wait:$false",
+                      "atc -ArgumentList 'test', 'X-1', '-Wait'"):
+        denied_by("atc-test-background", "PowerShell", f"{start} {arguments}")
+    denied_by("git-push-main", "PowerShell", f"{start} git 'push origin main' -Wait")
+    denied_by("atc-integrate", "PowerShell", f"{start} atc -ArgumentList 'integrate','X-1'")
+    for arguments in ("atc 'test X-1' -Wait", "atc 'test X-1' -Wai", "-Wait:$true atc 'test X-1'", "git 'push origin topic'",
+                      "atc 'integrate X-1 --check'", "notepad C:/hami/x", "https://example.invalid", ". "):
+        assert decide("PowerShell", command=f"{start} {arguments}") is None, arguments
+
+
+@pytest.mark.parametrize("command", [
+    "pwsh -Command \"saps atc 'test X-1'\"", "iex \"start atc 'test X-1'\"", "if (1) { start atc 'test X-1' }"])
+def test_an_alias_in_a_string_or_a_block_is_read(command):
+    denied_by("atc-test-background", "PowerShell", command)
+
+
+@pytest.mark.parametrize("command", ["start pwsh", "saps cmd", "start powershell -Verb RunAs", "start", "./start.exe atc 'test X-1'",
+                                     "start-service x; atc test X-1"])
+def test_what_opens_with_an_alias_today_still_opens(command):
+    assert decide("PowerShell", command=command) is None

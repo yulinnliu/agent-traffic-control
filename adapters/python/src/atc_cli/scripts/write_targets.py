@@ -1825,8 +1825,9 @@ def pwsh_writes(text: str, home: str, cwd: str = "", shell: Shell | None = None,
         elif shell.unknown_alias and verb not in PWSH_ALL | PWSH_FIRST | PWSH_DEST:
             targets.append(unresolved(f"command {verb} after an alias the call does not spell out"))
         if called_by_name:
-            shell.named.append(Named([expanded(word) for word in words], item.background or jobs or shell.background
-                                     or g.detached(words), list(shell.cwds(top))))
+            called = g.full_start([expanded(word) for word in words])
+            shell.named.append(Named(called, item.background or jobs or shell.background or g.detached(called),
+                                     list(shell.cwds(top))))
             # A list, such as the arguments of a method, is no call.
             if given and g.COMMA not in "".join([*spelled, *(word[0] for word in rest[:1])]) and any(map(several, words[1:])):
                 targets.append(unresolved("arguments of a computed command name"))

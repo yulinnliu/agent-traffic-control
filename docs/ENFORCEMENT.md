@@ -212,8 +212,8 @@ by token, with a rule's `argv_prefix`:
   `$env:` variable, a list of them, a member, quoted or not, an index or a static
   property, with any assignment operator) is the command whose output it takes;
 - `uv run [options]`, `uvx`, `python -m <module>` (`atc_cli` reads as
-  `atc`) and `Start-Process -FilePath ... -ArgumentList ...` resolve
-  to the command they launch;
+  `atc`) and `Start-Process -FilePath ... -ArgumentList ...`, also as PowerShell's
+  aliases `saps` and `start`, resolve to the command they launch;
 - `cmd [switches] /c` (`/k`, `/r`) resolves to each command of its line, given as
   words or quoted as one string, split at `&`, `&&`, `|` and `||`;
 - `atc test --private -- <command>` and `atc run ID ... -- <command>` are
@@ -249,7 +249,7 @@ and `--branches` always match, and `HEAD` or no refspec reads the branch from
 the directory's `HEAD` file, counting a directory it cannot resolve as on
 a listed branch. A command runs in the background when the call sets
 `run_in_background`, when a lone `&` ends its statement (not the `&` of `2>&1`), or when PowerShell starts it
-with `Start-Job`, `Start-ThreadJob` or `Start-Process` without `-Wait`, in the
+with `Start-Job`, `Start-ThreadJob` or `Start-Process` without `-Wait`, by name or alias, in the
 call or in a string it evaluates. The statement a lone `&` ends is every
 command joined by `|`, `&&` and `||`, with all that its groups, substitutions,
 blocks and compound commands hold: `R=$(atc test ID) &`, `(atc test ID) &`,
@@ -558,7 +558,13 @@ Known limits, which the hook allows:
   spell the variable out.
   Nor is the quoted script of a `bash -c` that `Start-Process` starts
   (`-ArgumentList '-c','"git push ..."'`).
-- Not read as a start in the background: in a call with a `case` inside a
+- What a shell or `cmd` writes when `saps` or `start` starts it
+  (`start pwsh -ArgumentList '-c','rm ...'`): the write targets read
+  `Start-Process` by its full name alone, so `start pwsh` and `start cmd` pass.
+- A program behind a parameter of `Start-Process` cut short with its value apart
+  (`-Wi Hidden atc ...`) or glued to its own (`-FilePath:atc`), and the arguments of
+  one given as `@(...)` or, without `-ArgumentList`, as a list that starts with a dash.
+- Not read as a start in the background: Bash `start`; in a call with a `case` inside a
   subshell or a substitution, with a bare `{` as an argument or with a `"` inside
   `${...}`, and in PowerShell with a `"` inside a `$(...)` of a `"` string, any
   command but the one right before the lone `&`; a `for` without `do`
@@ -690,7 +696,8 @@ on its own PATH, so the entry checks a call only where `atc` is on that PATH.
 When the harness cannot run `atc`, because it is not on PATH or because
 `uv tool install` is replacing the environment, the Claude Code entry asks to
 block the call (`onFailure: block`), while Codex blocks only on exit 2 and
-runs the call unchecked. So the Owner installs when no session runs and checks
+runs the call unchecked. A deny the hook cannot write to stdout goes to stderr
+and exits 2, whether or not stderr can be written. So the Owner installs when no session runs and checks
 that `atc` resolves in the shell each harness starts from. Codex then
 asks the Owner to trust the entry once in `/hooks`. `atc hook --table FILE`
 reads a static table instead; `--workspace` with `--table`, or neither of
