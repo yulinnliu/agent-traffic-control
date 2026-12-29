@@ -1,0 +1,19 @@
+task_id: ATC-0163
+title: Tidy four small things before the next release
+repository: yulinnliu/agent-traffic-control
+base_sha: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+scope: '(1) The workflows under .github/workflows use actions that run on Node 20, and each run warns: move each to a release that runs on a supported Node version, pinned by commit SHA with its version beside it as now, after reading the breaking changes between the two versions for the inputs used here. (2) atc-testkit has no description on PyPI: give the package a readme that its page shows, with links that work outside the repository. (3) `atc task list --all | head` ends in a BrokenPipeError traceback: every command of `atc` whose reader closes the pipe ends quietly. (4) shared/skills/atc-coordinator/adapters/claude.md: the cap of the coordinator''s wait for an integration leaves out the wait for test workers; add it and render the copies. Out of scope: Python 3.13 and 3.14, a newer PyYAML, version pins, release notes.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+branch: claude+ATC-0163
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-29: 「兩個都開」, to the proposal of two tasks beside ATC-0161; this one holds the four small things named in the scope.'
+- 'Coordinator guidance 2026-12-29, under the Owner''s standing rule that small findings fold into the task in progress: the same Node 20 pins in shared/templates/project/.github/workflows/ci.yml are updated with item 1.'
