@@ -1896,3 +1896,27 @@ def test_an_alias_in_a_string_or_a_block_is_read(command):
                                      "start-service x; atc test X-1"])
 def test_what_opens_with_an_alias_today_still_opens(command):
     assert decide("PowerShell", command=command) is None
+
+
+# A deny nobody can read
+
+
+@pytest.mark.parametrize("unbuffered", ["", "1"])
+@pytest.mark.parametrize("stderr_open", [True, False])
+def test_a_deny_that_cannot_be_written_ends_with_exit_2(tmp_path, stderr_open, unbuffered):
+    """The interpreter's own flush at exit is part of it, so the hook runs as a process."""
+    def unread() -> int:
+        reader, writer = os.pipe()
+        os.close(reader)
+        return writer
+    pipes = [unread(), unread()]
+    try:
+        run = subprocess.run([sys.executable, hook.__file__, "--table", str(tmp_path / "none.json")], input=b"{}",
+                             stdout=pipes[0], stderr=subprocess.PIPE if stderr_open else pipes[1], timeout=60,
+                             env={**os.environ, "PYTHONUNBUFFERED": unbuffered})
+    finally:
+        for pipe in pipes:
+            os.close(pipe)
+    assert run.returncode == 2
+    if stderr_open:
+        assert run.stderr.startswith(b"Refused: ") and b"Exception ignored" not in run.stderr

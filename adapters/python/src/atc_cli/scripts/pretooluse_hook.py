@@ -22,6 +22,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import TextIO
 
 STARTED = time.monotonic()
 
@@ -550,6 +551,15 @@ def read_payload(source: str) -> dict:
     return payload
 
 
+def discard(stream: TextIO | None) -> None:
+    """Point `stream`, whose reader is gone, at the null device: the interpreter flushes what it still holds at exit,
+    and a flush that fails there replaces the exit code with 120."""
+    try:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), stream.fileno())
+    except Exception:  # a stream that is closed or no file holds nothing to flush
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         if IMPORT_ERROR is not None:
@@ -574,8 +584,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         sys.stdout.write(deny(reason))
         sys.stdout.flush()
-    except Exception:
-        sys.stderr.write(reason)
+    except Exception:  # Codex runs the call unless the exit code is 2
+        discard(sys.stdout)
+        try:
+            sys.stderr.write(reason)
+            sys.stderr.flush()
+        except Exception:
+            discard(sys.stderr)
         return 2
     return 0
 
