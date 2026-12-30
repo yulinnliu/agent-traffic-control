@@ -112,8 +112,10 @@ def test_a_helper_module_that_does_not_parse_reaches_every_changed_module(tmp_pa
     edge = import_edge.direct(tree, ["src/pkg/other.py"])
     assert edge.tests == ["tests/test_bad.py", "tests/test_other.py"]
     assert edge.notes == (import_edge.DEFAULT_NOTE, "UNPARSED scripts/bad.py")
-    edge = import_edge.direct(tree, ["tests/test_none.py", "README.md"])
-    assert (edge.tests, edge.notes) == (["tests/test_none.py"], (import_edge.DEFAULT_NOTE,))
+    edge = import_edge.direct(tree, ["tests/test_none.py"])
+    assert edge.tests == ["tests/test_bad.py", "tests/test_none.py"], "a changed test file is a changed module too"
+    edge = import_edge.direct(tree, ["README.md"])
+    assert (edge.tests, edge.notes) == ([], (import_edge.DEFAULT_NOTE,))
 
 
 def test_a_pythonpath_at_the_tree_root_stops_the_walk_at_src(tmp_path: Path) -> None:
@@ -133,6 +135,57 @@ def test_a_test_file_that_does_not_parse_is_selected_with_a_line(tmp_path: Path)
     edge = import_edge.direct(tree, ["src/pkg/other.py"])
     assert edge.tests == ["tests/test_broken.py", "tests/test_inner.py"]
     assert edge.notes == (import_edge.DEFAULT_NOTE, "UNPARSED tests/test_broken.py")
+    edge = import_edge.direct(tree, ["tests/test_broken.py"])
+    assert edge.tests == ["tests/test_broken.py"]
+    assert edge.notes == (import_edge.DEFAULT_NOTE, "UNPARSED tests/test_broken.py")
+
+
+BORROWED = {
+    "src/pkg/__init__.py": "", "src/pkg/ledger.py": "", "src/pkg/other.py": "",
+    "tests/test_a.py": "from pkg import ledger\n", "tests/test_far.py": "import json\n",
+}
+STEMS = {"tests/test_b.py": "from test_a import make\nimport test_c\n",
+         "tests/test_c.py": "def test_c():\n    from test_b import make\n"}
+PACKAGES = {"tests/__init__.py": "", "tests/test_b.py": "from .test_a import make\nfrom tests import test_c\n",
+            "tests/test_c.py": "def test_c():\n    from tests.test_b import make\n"}
+FROM_THE_TREE = {name: text.replace("from test_", "from tests.test_").replace("import test_c\n", "import tests.test_c\n")
+                 for name, text in STEMS.items()}
+LAYOUTS = [pytest.param(STEMS, id="stems"), pytest.param(PACKAGES, id="package"),
+           pytest.param(FROM_THE_TREE, id="from-the-tree"),
+           pytest.param({**STEMS, "pyproject.toml": '[tool.pytest.ini_options]\npythonpath = ["tests"]\n'},
+                        id="pythonpath")]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_changed_test_file_selects_the_test_files_that_import_it(tmp_path: Path, layout: dict[str, str]) -> None:
+    """``test_b`` imports ``test_a``, and ``test_b`` and ``test_c`` each other."""
+    tree = make(tmp_path / "tree", {**BORROWED, **layout})
+    edge = import_edge.direct(tree, ["tests/test_a.py"])
+    assert (edge.tests, edge.full, edge.notes) == (
+        ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"], False, (import_edge.DEFAULT_NOTE,))
+    assert import_edge.direct(tree, ["tests/test_far.py"]).tests == ["tests/test_far.py"]
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_a_changed_module_selects_the_test_files_that_borrow_from_its_test_file(tmp_path: Path,
+                                                                                layout: dict[str, str]) -> None:
+    tree = make(tmp_path / "tree", {**BORROWED, **layout})
+    assert import_edge.direct(tree, ["src/pkg/ledger.py"]).tests == [
+        "tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
+    assert import_edge.direct(tree, ["src/pkg/other.py"]).tests == []
+
+
+@pytest.mark.parametrize("package", [True, False])
+def test_a_test_file_below_src_is_a_helper_module_and_a_conftest_is_none(tmp_path: Path, package: bool) -> None:
+    """With and without ``__init__.py`` beside the test file, which goes by its module name; ``test_c`` imports a
+    ``conftest.py`` by its path from the tree."""
+    files = {
+        "src/pkg/__init__.py": "", "src/pkg/ledger.py": "", "src/pkg/tests/test_a.py": "from pkg.ledger import L\n",
+        "tests/test_b.py": "from pkg.tests.test_a import make\n", "tests/sub/conftest.py": "from pkg import ledger\n",
+        "tests/sub/test_d.py": "", "tests/test_c.py": "from tests.sub.conftest import ledger\n"}
+    tree = make(tmp_path / "tree", {**files, **({"src/pkg/tests/__init__.py": ""} if package else {})})
+    assert import_edge.direct(tree, ["src/pkg/ledger.py"]).tests == [
+        "src/pkg/tests/test_a.py", "tests/test_b.py", "tests/sub"]
 
 
 CONFTESTS = {

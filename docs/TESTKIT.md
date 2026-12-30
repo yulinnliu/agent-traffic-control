@@ -778,16 +778,19 @@ mutant selection of `atc test ID --mutants` (§ Commands). It reads files with
 `ast` and imports no project code. Paths are those of `atc test ID` step 2
 less the test directory's prefix; a path outside it adds nothing.
 
-- **Modules.** A changed `.py` path names a module under the deepest root
-  that holds it: the test directory's `packages/*/src` and `src`, and the
+- **Modules.** A changed `.py` path names a module under the deepest root that
+  holds it: the test directory's `packages/*/src` and `src`, and the
   directories its `[tool.pytest.ini_options]` `pythonpath` lists inside it.
   `__init__.py` names its package. A removed file names its module too. A
-  changed `.py` file beside a `test_*.py` in a directory with no
-  `__init__.py` is also a helper module, named by its stem, for the test
-  files of that directory alone. Other files name none; declared
-  dependents cover them (§ Declared dependents). A helper module is a
-  module whose deepest root is neither a `packages/*/src` nor `src`, other
-  than a `test_*.py` or `conftest.py` file, or a directory's helper module.
+  changed `.py` file in a directory that holds a `test_*.py`, a test file
+  included, is also a helper module: in a directory with no `__init__.py` it
+  is named by its stem, for the test files of that directory alone, else by
+  its package name; and in both by its path from the test directory, where
+  pytest runs, as in `tests.test_a`. Other files name none; declared
+  dependents cover them (§ Declared dependents). A helper module is a module
+  whose deepest root is neither a `packages/*/src` nor `src`, a file of a test
+  directory, or a `test_*.py` wherever it lies, which other test files may
+  import; a `conftest.py` is none.
 - **Test files.** Every `test_*.py` of the test directory, outside
   directories whose names start with `.` or `_` and `node_modules`, at any
   depth. Every import counts, inside functions too: `import a.b.c` and
@@ -800,7 +803,7 @@ less the test directory's prefix; a path outside it adds nothing.
 - **Selection.** The changed test files, and the test files that import a
   changed module directly or through a chain of helper modules: the walk
   follows each helper module's imports, read as a test file's are, and stops
-  at a module of `packages/*/src` or `src`. When the paths name a changed
+  at a module of `packages/*/src` or `src` that is no test file. When the paths name a changed
   module, every helper module that does not parse is taken to reach it, with
   the line `UNPARSED <path>` once per such module. A changed `conftest.py`
   below the test directory selects its directory, and a selected path below
@@ -810,9 +813,13 @@ less the test directory's prefix; a path outside it adds nothing.
   the test directory itself runs the full suite: pytest gets no path, as
   under `--all`, with the line `FULL conftest.py at the tree root`, and the
   `RELATED` line reads `all test paths`.
+- **Limits.** Two importers of a test file or helper module are missed: a file
+  of another directory that imports it by its stem alone, where `pythonpath`
+  does not list that directory, and, in a tree with a `selector`, the
+  importers of a deleted test file. The verifier's full run catches both.
 - The run prints `SELECTOR default import edge` before these lines. A
   declared `selector` takes precedence; one that fails gives the changed test
-  files. The mutant selection takes the test paths alone: a mutant whose
+  files and their importers (§ Commands). The mutant selection takes the test paths alone: a mutant whose
   edits select the full suite gets no test from the edge.
 
 ## Lint stage
@@ -1251,8 +1258,11 @@ scratch entries. In order:
    the tree as its working directory. The changed paths are
    `git diff --name-only <base_sha>` and the untracked files of the tree's
    working tree, relative to its top; for an export, the diff from
-   `<base_sha>` to the exported commit. A selector that fails with `--direct`
-   gives the changed test files of the tree; a tree with no `selector` key
+   `<base_sha>` to the exported commit. The
+   test files that import a test file it printed, directly or through helper
+   modules, are added to its answer; a printed directory stands for the test
+   files below it. A selector that fails with `--direct` gives the changed
+   test files of the tree and the test files that import them; a tree with no `selector` key
    gets the testkit's default import edge and its lines
    (§ Default import edge). The declared dependents the
    changed paths select join them (§ Declared dependents), each one the

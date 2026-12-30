@@ -120,10 +120,10 @@ branch 能不能整合。每條規則都是 `policies/hard-deny.yaml` 裡的一�
 atc-testkit（`atc test` 背後的測試工具組）時，流程是機械式的：
 
 - **writer 跑相關的測試。** `atc test <ID>` 跑這次變更動到的測試檔、直接
-  import 被改模組的測試檔，以及專案宣告為相依的測試。每次執行都是隔離的：
-  拿掉主機的 workspace 設定，把資料目錄和暫存目錄指到一個 scratch 目錄，
-  受測的程式碼如果不是來自受測的那份 tree 就停下。它不是 sandbox：測試仍然
-  有你帳號的檔案和網路存取權。
+  或透過測試輔助模組 import 被改模組或被選中測試檔的測試檔，以及專案
+  宣告為相依的測試。每次執行都是隔離的：拿掉主機的 workspace 設定，把資料
+  目錄和暫存目錄指到一個 scratch 目錄，受測的程式碼如果不是來自受測的那份
+  tree 就停下。它不是 sandbox：測試仍然有你帳號的檔案和網路存取權。
 - **reviewer 測確切的那個 commit。**
   `atc test <ID> --candidate --sha <sha>` 在那個 commit 會讓 `main` 得到的
   結果上跑專案的整合檢查，`atc integrate` 也只在通過時才移動 `main`。

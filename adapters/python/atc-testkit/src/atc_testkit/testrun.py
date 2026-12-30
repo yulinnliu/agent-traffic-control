@@ -454,8 +454,9 @@ def size_workers(arguments: Sequence[str], python: str, tree: Path, place: Path,
 
 def touched(tree: Path, python: str, paths: Sequence[str], environ: Mapping[str, str]) -> import_edge.Edge:
     """The test paths the declared selector prints for ``--direct`` (changed test files and the test files that
-    import a changed module directly); a selector that fails gives the changed test files of the tree, and a tree
-    with no ``selector`` key the default import edge (docs/TESTKIT.md § Default import edge)."""
+    import a changed module directly), or the changed test files of the tree when it fails, each with the test files
+    that import them; for a tree with no ``selector`` key the default import edge (docs/TESTKIT.md § Default import
+    edge)."""
     table = config.tool_table(tree)
     selector = table.get(SELECTOR_KEY)
     if isinstance(selector, list) and selector and all(isinstance(item, str) for item in selector) and paths:
@@ -465,12 +466,12 @@ def touched(tree: Path, python: str, paths: Sequence[str], environ: Mapping[str,
         except ValueError:
             chosen = None
         if isinstance(chosen, list) and all(isinstance(item, str) for item in chosen):
-            return import_edge.Edge(chosen)
+            return import_edge.with_importers(tree, chosen)
     prefix = (git_lines(tree, "rev-parse", "--show-prefix") or [""])[0]
     relative = [path[len(prefix):] for path in paths if path.startswith(prefix) and path[len(prefix):]]
     if SELECTOR_KEY not in table:
         return import_edge.direct(tree, relative)
-    return import_edge.Edge(import_edge.changed_tests(tree, relative))
+    return import_edge.with_importers(tree, import_edge.changed_tests(tree, relative))
 
 
 def declared_dependents(tree: Path, top: Path) -> dependents.Dependents:
@@ -564,8 +565,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the task the scratch belongs to, for example ATC-0008; a scratch registered to another "
                              "task is refused")
     parser.add_argument("--related", metavar="SHA",
-                        help="run only the changed test files, the test files that import a changed module "
-                             "directly and the declared dependents, for the paths changed since SHA")
+                        help="run only the related tests of the paths changed since SHA (docs/TESTKIT.md § Default "
+                             "import edge) and the declared dependents")
     parser.add_argument("--lint", action="store_true",
                         help="first run the lint stage over the whole tree; a failure ends the run")
     parser.add_argument("--lint-only", action="store_true", help="run the lint stage of --lint and no test")

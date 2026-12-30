@@ -235,6 +235,44 @@ def test_without_a_selector_a_changed_root_conftest_runs_the_full_suite(tree: Pa
     assert summary_line(run).startswith("FAIL 1 failed, 1 passed; failed: tests/test_other.py::test_other; ")
 
 
+@pytest.mark.integration
+@pytest.mark.parametrize(("printed", "changed", "chosen"), [
+    pytest.param("['tests/test_value.py']", "tests/test_value.py", 2, id="changed-test-file"),
+    pytest.param("['tests/test_value.py']", "src/flagged_pkg/__init__.py", 2, id="module-under-the-borrowed-setup"),
+    pytest.param("['tests/sub']", "tests/sub/test_value.py", 2, id="directory"),
+    pytest.param("['tests/test_far.py']", "tests/test_value.py", 1, id="left-out-on-purpose"),
+    pytest.param("[]", "src/flagged_pkg/__init__.py", 0, id="none"),
+    pytest.param("sys.exit(2)", "tests/test_value.py", 2, id="failed"),
+])
+def test_the_importers_of_a_test_file_the_selector_printed_run_with_it(tree: Path, atc_tmp: Path, printed: str,
+                                                                       changed: str, chosen: int) -> None:
+    """docs/TESTKIT.md § Commands: ``test_borrower.py`` imports ``test_value.py``."""
+    home = "tests/sub" if "sub" in printed else "tests"
+    (tree / "tests/test_other.py").unlink()
+    (tree / "tests/test_far.py").write_text("def test_far():\n    assert True\n", encoding="utf-8")
+    (tree / home).mkdir(exist_ok=True)
+    (tree / home / "test_value.py").write_text(PASSING, encoding="utf-8")
+    borrower = "from test_value import test_value as borrowed\n\n\ndef test_borrower():\n    borrowed()\n"
+    (tree / "tests/test_borrower.py").write_text(borrower, encoding="utf-8")
+    if home != "tests":
+        (tree / "tests/test_value.py").unlink()
+        (tree / "pyproject.toml").write_text((tree / "pyproject.toml").read_text(encoding="utf-8")
+                                             + '[tool.pytest.ini_options]\npythonpath = ["tests/sub"]\n',
+                                             encoding="utf-8")
+    if not chosen:
+        (tree / "tests/test_broken.py").write_text("def (\n", encoding="utf-8")
+    (tree / "sel.py").write_text(f"import json, sys\nprint(json.dumps({printed}))\n", encoding="utf-8")
+    git(tree, "init", "-q", "-b", "main")
+    git(tree, "add", ".")
+    git(tree, "commit", "-q", "-m", "x")
+    with (tree / changed).open("a", encoding="utf-8") as stream:
+        stream.write("\n")
+    run = run_command("--scratch", "f17", "--tree", str(tree), "--python", sys.executable, "--related", "HEAD")
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout.splitlines()[0] == f"RELATED HEAD: 1 changed paths, {chosen} test paths"
+    assert summary_line(run).startswith(f"PASS {chosen} passed; log: " if chosen else "NO_TESTS no test selected")
+
+
 def declaring(tree: Path, table: str, *, selector: bool = True) -> None:
     """The tree with a test that reads ``data/`` and ``table`` as its ``[tool.atc-testkit.dependents]``."""
     (tree / "data").mkdir()

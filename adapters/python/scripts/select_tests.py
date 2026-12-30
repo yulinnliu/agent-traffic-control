@@ -403,7 +403,8 @@ def describe(selection: TestSelection, explain: bool = False) -> str:
 
 def direct(paths: Iterable[str], graph: Graph | None = None) -> list[str]:
     """The changed test files and the test files that import or name a changed module directly or through ``tests/``
-    helper modules (not the closure), relative to the adapter: ``atc test ID``'s related subset."""
+    helper modules (not the closure), relative to the adapter: ``atc test ID``'s related subset, to which it adds
+    the test files that import one of them."""
     graph = graph or Graph()
     helpers = {name for name, module in graph.modules.items()
                if module.path.startswith(f"{TESTS}/") and not PurePosixPath(module.path).name.startswith("test_")}

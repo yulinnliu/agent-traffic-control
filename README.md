@@ -141,12 +141,13 @@ to guards such as refusals, deletions and authority
 atc-testkit, the test kit behind `atc test`, the steps are mechanical:
 
 - **The writer runs the related tests.** `atc test <ID>` runs the test files
-  the change touches, the ones that import a changed module directly, and the
-  ones the project declares as dependents. Each run is isolated: it drops the
-  host's workspace settings, points the data and temporary directories into
-  a scratch directory, and stops if the code under test comes from anywhere
-  but the tree being tested. It is not a sandbox: the tests keep your
-  account's file and network access.
+  the change touches, the ones that import a changed module or a selected test
+  file, directly or through test helper modules, and the ones the project
+  declares as dependents. Each run is isolated: it drops the host's workspace
+  settings, points the data and temporary directories into a scratch
+  directory, and stops if the code under test comes from anywhere but the tree
+  being tested. It is not a sandbox: the tests keep your account's file and
+  network access.
 - **The reviewer tests the exact commit.**
   `atc test <ID> --candidate --sha <sha>` runs the project's integration
   check on the result `main` would get from that commit, and `atc integrate`
