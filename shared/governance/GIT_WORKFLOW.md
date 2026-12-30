@@ -193,7 +193,10 @@ by `DELIVERY.md`.
   only when that tip is based on the current `main`, neither range holds a
   merge commit, the commit count and order are unchanged, every
   `git patch-id --stable` matches, and replaying the reviewed commits onto
-  `main` is conflict-free and yields the rebased tree. `atc integrate` checks
+  `main` is conflict-free and yields the rebased tree. A patch-id also counts
+  as matching when all the rebased commit lacks is removals of
+  `.atc/tasks/<ID>.yaml` or `docs/design/<ID>.md`, files the current `main` no
+  longer holds. `atc integrate` checks
   this when the branch tip no longer descends from the reviewed SHA, and still
   runs the full verification on the rebased tip. Otherwise the rebased tip needs a fresh review.
 - After a rebase the writer reports only the new tip. The coordinator runs
