@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -491,6 +492,17 @@ def discard(repo: Path, worktree: Path, branch: str) -> None:
     git(repo, "branch", "-D", branch, check=False)
 
 
+def task_files(task_id: str) -> tuple[str, str]:
+    """The paths of a task's record and design, which leave the tree together (docs/TASKS.md § Closed records)."""
+    return f"{TASKS_DIR}/{task_id}.yaml", f"{DESIGN_DIR}/{task_id}.md"
+
+
+def task_of_file(path: str) -> str | None:
+    """The ID of the task whose record or design ``path`` is by its name, or None."""
+    task_id = posixpath.splitext(posixpath.basename(path))[0]
+    return task_id if RECORD_ID.fullmatch(task_id) and path in task_files(task_id) else None
+
+
 def closed_paths(repo: Path, task_ids: list[str]) -> list[str]:
     """The record and, where main tracks it, the design of each of ``task_ids``."""
     if not task_ids:
@@ -498,9 +510,10 @@ def closed_paths(repo: Path, task_ids: list[str]) -> list[str]:
     designs = set(git(repo, "ls-tree", "--name-only", f"refs/heads/{MAIN}", f"{DESIGN_DIR}/").stdout.splitlines())
     paths = []
     for task_id in task_ids:
-        paths.append(f"{TASKS_DIR}/{task_id}.yaml")
-        if f"{DESIGN_DIR}/{task_id}.md" in designs:
-            paths.append(f"{DESIGN_DIR}/{task_id}.md")
+        record, design = task_files(task_id)
+        paths.append(record)
+        if design in designs:
+            paths.append(design)
     return paths
 
 

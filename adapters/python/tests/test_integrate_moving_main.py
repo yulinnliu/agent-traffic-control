@@ -12,9 +12,11 @@ from pathlib import Path
 import pytest
 
 import atc_cli
+import git_history
 import git_integrate as gi
 import json_fields
 import git_preflight as gp
+import task_records
 from test_git_integrate import (  # noqa: F401  (repo is a fixture)
     OWNER, REPORT, add_origin, assert_settled, commit, declare_verifier, evidence_dir, integrate, kill_after_ff, main_tip,
     publish, refusal, repo, report_command, run_git, task_at, task_id, task_record, topic,
@@ -279,6 +281,104 @@ def test_a_rebase_that_is_not_equivalent_is_refused(
     assert after == "hint: the rebased tip needs a fresh review; integrate the SHA that review names"
     assert not marker.exists()
     assert main_tip(repo) == before
+
+
+# Closed records and designs that main removed first
+
+RECORDS = (".atc/tasks/ATC-0801.yaml", ".atc/tasks/ATC-0802.yaml")
+DESIGNS = "docs/design"
+DESIGN = f"{DESIGNS}/ATC-0801.md"
+CLOSED = (*RECORDS, DESIGN)
+# Paths near the two shapes `atc task create` removes.
+NEAR = (f"{DESIGNS}/notes.md", f"{DESIGNS}/old/ATC-0801.md", f"{DESIGNS}/ATC-0801.yaml", ".atc/tasks/ATC-0801.md",
+        "ATC-0801.yaml")
+
+
+def without(*paths: str) -> dict[str, None]:
+    return dict.fromkeys(paths)
+
+
+def on_main(repo: Path, files: dict[str, str | None]) -> str:
+    sha, = git_history.import_commits(repo, "main", [git_history.Commit(files, "edit main")], start="main")
+    run_git(repo, "reset", "-q", "--hard")
+    return sha
+
+
+def opened(repo: Path, *commits: dict[str, str | None], branch: str = "topic") -> str:
+    """``branch`` from main with ``commits``, the first of which also adds its record, as `atc task create` does."""
+    first, *rest = commits
+    record = {f".atc/tasks/{task_id(branch)}.yaml": task_record(branch)}
+    return git_history.import_commits(repo, branch, [
+        git_history.Commit(files, "edit") for files in ({**record, **first}, *rest)], start="main")[-1]
+
+
+def rewritten(repo: Path, *commits: dict[str, str | None]) -> str:
+    """`topic` made anew from main with ``commits``, in place of a rebase."""
+    run_git(repo, "branch", "-q", "-D", "topic")
+    return opened(repo, *commits)
+
+
+@pytest.fixture
+def closed(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:  # noqa: F811
+    """``repo`` with the files of two closed tasks on main, each of its own text, so none reads as a renamed copy."""
+    monkeypatch.setattr(task_records, "is_finished", lambda _repo, task: task in ("ATC-0801", "ATC-0802"))
+    on_main(repo, {path: "".join(f"{path} {line}\n" for line in range(9)) for path in (*CLOSED, *NEAR)})
+    return repo
+
+
+def test_two_topics_that_remove_the_same_closed_records_need_one_review_each(
+        closed: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    first = opened(closed, without(*CLOSED), {"a.txt": "a2\n"}, branch="first")
+    reviewed = opened(closed, without(*CLOSED), {"b.txt": "b2\n"})
+    assert integrate(closed, "first", first) == 0
+    rebased = rebase(closed, "topic")
+    assert run_git(closed, "diff", "--name-only", "--diff-filter=D", "main", rebased) == ""
+    capsys.readouterr()
+    assert run(closed, reviewed, "--check") == 0
+    assert f" carried_from={short(reviewed)} " in capsys.readouterr().out
+    assert run(closed, reviewed) == 0
+    assert main_tip(closed) == rebased
+    assert (records(closed)[-1]["reviewed"], records(closed)[-1]["carried_over_from"]) == (rebased, reviewed)
+
+
+@pytest.mark.parametrize("gone", [RECORDS, RECORDS[:1], (DESIGN,), CLOSED])
+def test_a_review_carries_over_whichever_closed_files_main_removed(closed: Path, gone: tuple[str, ...]) -> None:
+    reviewed = opened(closed, {**without(*CLOSED), "a.txt": "a2\n"}, {"b.txt": "b2\n"})
+    main = on_main(closed, without(*gone))
+    rebased = rebase(closed, "topic")
+    assert set(run_git(closed, "diff", "--name-only", "--diff-filter=D", main, rebased).split()) == {*CLOSED} - {*gone}
+    assert gi.carry_over(closed, "main", reviewed, rebased, main)["carried_over_from"] == reviewed
+
+
+@pytest.mark.parametrize(("reviewed_makes", "main_makes", "rebased_makes"), [
+    *(pytest.param([without(*CLOSED, path)], without(*CLOSED, path), [{}], id=f"lost removal of {path}")
+      for path in ("b.txt", *NEAR)),
+    pytest.param([{RECORDS[0]: "changed\n"}], without(RECORDS[0]), [{}], id="lost change of a record"),
+    pytest.param([without(*RECORDS)], without(RECORDS[0]), [{}], id="lost removal of a record main holds"),
+    pytest.param([without(RECORDS[0])], without(RECORDS[0]), [without(RECORDS[1])], id="added removal"),
+    pytest.param([{**without(*CLOSED), "a.txt": "a2\n"}], without(*CLOSED), [{"a.txt": "a3\n"}],
+                 id="lost removal and another change"),
+    pytest.param([{**without(*CLOSED), "a.txt": "a2\n"}], without(*CLOSED), [{}],
+                 id="lost removal and a lost change"),
+])
+def test_a_commit_that_lacks_or_adds_anything_else_is_refused(
+        closed: Path, reviewed_makes: list[dict], main_makes: dict, rebased_makes: list[dict]) -> None:
+    reviewed = opened(closed, *reviewed_makes)
+    main = on_main(closed, main_makes)
+    rebased = rewritten(closed, *rebased_makes)
+    with pytest.raises(gi.Refused) as refused:
+        gi.carry_over(closed, "main", reviewed, rebased, main)
+    assert refused.value.token == "CARRY_OVER_REFUSED"
+    assert f"commit 1: patch-id of {rebased} " in refused.value.detail
+
+
+def test_a_commit_left_with_no_change_is_refused(closed: Path) -> None:
+    reviewed = opened(closed, {"a.txt": "a2\n"}, without(*CLOSED))
+    main = on_main(closed, without(*CLOSED))
+    rebased = rewritten(closed, {"a.txt": "a2\n"}, {})
+    with pytest.raises(gi.Refused) as refused:
+        gi.carry_over(closed, "main", reviewed, rebased, main)
+    assert f"commit 2: patch-id of {rebased} (empty) differs from {reviewed} " in refused.value.detail
 
 
 def test_a_refused_carry_over_prints_the_refusals_verdict(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

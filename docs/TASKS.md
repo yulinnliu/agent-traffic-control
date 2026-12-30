@@ -164,7 +164,10 @@ of the new topic, the record `.atc/tasks/<ID>.yaml` and the design
 `docs/design/<ID>.md` of every task whose record is on `main` and whose
 status is `closed` or `abandoned`; the commit's body names them. A task
 `integrated` between steps, `bound` or `unknown` keeps its files. Git
-history keeps every removed file.
+history keeps every removed file. Two topics opened from the same `main`
+remove the same files; once one is integrated, rebasing the other drops those
+removals from its opening commit, and its review still carries over
+(governance `GIT_WORKFLOW.md` § After formal review).
 
 A specification, code, a test or a skill cites the spec section that states
 a behaviour, never a design or a task record: the design leaves the tree

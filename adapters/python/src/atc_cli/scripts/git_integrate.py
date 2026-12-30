@@ -240,16 +240,34 @@ def _recovered(binding: Binding, main_tip: str, candidate_sha: str, ref: str | N
     return STOP_AFTER_CANDIDATE, result, binding
 
 
-def _patch_ids(repo: Path, commits: list[str]) -> list[str]:
-    """`git patch-id --stable` of each commit, in order; an empty change has the empty ID."""
+def _patch_ids(repo: Path, commits: list[str], without: tuple[str, ...] = ()) -> list[str]:
+    """`git patch-id --stable` of each commit, in order, with the paths ``without`` left out; an empty change has
+    the empty ID."""
     if not commits:
         return []
-    patches = git(repo, "diff-tree", "--stdin", "-p", "--no-color", input="\n".join(commits) + "\n").stdout
+    patches = git(repo, "diff-tree", "--stdin", "-p", "--no-color", "--", *(f":(exclude){path}" for path in without),
+                  input="\n".join(commits) + "\n").stdout
     ids = {}
     for line in git(repo, "patch-id", "--stable", input=patches).stdout.splitlines():
         patch_id, _, sha = line.partition(" ")
         ids[sha] = patch_id
     return [ids.get(sha, "") for sha in commits]
+
+
+def _removals_main_made(repo: Path, sha: str, main_tip: str) -> tuple[str, ...]:
+    """The task records and designs that commit ``sha`` removes and ``main_tip`` does not hold."""
+    removed = git(repo, "diff", "--name-only", "--diff-filter=D", "--no-renames", f"{sha}^", sha).stdout
+    paths = [path for path in removed.splitlines() if task_records.task_of_file(path)]
+    held = git(repo, "ls-tree", "--name-only", main_tip, "--", *paths).stdout.splitlines()
+    return tuple(path for path in paths if path not in held)
+
+
+def _same_change(repo: Path, old: str, new: str, id_old: str, id_new: str, main_tip: str) -> bool:
+    """Whether the rebased commit ``new`` makes the change of ``old``: their patch-ids are equal, or are once the
+    removals of task records and designs that ``main_tip`` already made are left out of ``old``."""
+    if not id_new:
+        return False
+    return id_old == id_new or _patch_ids(repo, [old], _removals_main_made(repo, old, main_tip)) == [id_new]
 
 
 def _commits(repo: Path, range_spec: str) -> tuple[list[str], int]:
@@ -262,9 +280,9 @@ def _commits(repo: Path, range_spec: str) -> tuple[list[str], int]:
 def carry_over(repo: Path, main: str, approved: str, rebased: str, main_tip: str) -> dict:
     """Prove ``rebased`` is a clean rebase of the unpublished ``approved`` onto ``main_tip``.
 
-    Same commit count and order, every `git patch-id --stable` equal, and a
-    conflict-free replay of the approved commits onto ``main_tip`` that yields
-    the rebased tree. Writes only unreferenced objects; any failure is
+    Same commit count and order, every commit the same change (`_same_change`),
+    and a conflict-free replay of the approved commits onto ``main_tip`` that
+    yields the rebased tree. Writes only unreferenced objects; any failure is
     `CARRY_OVER_REFUSED`.
     """
     def refuse(detail: str) -> Refused:
@@ -283,7 +301,7 @@ def carry_over(repo: Path, main: str, approved: str, rebased: str, main_tip: str
     if len(old) != len(new):
         raise refuse(f"the reviewed range {old_base}..{approved} has {len(old)} commits, the rebased range {main_tip}..{rebased} {len(new)}")
     for index, (a, b, id_a, id_b) in enumerate(zip(old, new, _patch_ids(repo, old), _patch_ids(repo, new)), 1):
-        if not id_a or id_a != id_b:
+        if not _same_change(repo, a, b, id_a, id_b, main_tip):
             raise refuse(f"commit {index}: patch-id of {b} ({id_b or 'empty'}) differs from {a} ({id_a or 'empty'})")
     replay = main_tip
     for sha in old:

@@ -136,7 +136,8 @@ with none the run stops with `NO_PASS_REVIEW`, and `--check` checks the
 branch's tip with a `WARNING`.
 
 A branch rebased onto `main` after the review carries the approval over
-when every patch-id matches; the command still names the reviewed SHA, and
+when every patch-id matches (governance `GIT_WORKFLOW.md` § After formal
+review); the command still names the reviewed SHA, and
 `atc integrate` takes the rebased tip from the record's branch and records it
 as `reviewed`, with the reviewed SHA as `carried_over_from`. A command naming
 the rebased tip integrates it as a direct approval without

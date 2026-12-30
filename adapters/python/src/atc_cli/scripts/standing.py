@@ -144,11 +144,8 @@ def _changes(repo: Path, base: str, tip: str) -> tuple[list[str], list[str]]:
 def _finished_task(repo: Path, path: str) -> bool:
     """Whether ``path`` is the record or the design of a closed task, which `atc task create` removes (docs/TASKS.md
     § Closed records)."""
-    directory, name = posixpath.split(path)
-    task_id, suffix = posixpath.splitext(name)
-    if (directory, suffix) not in ((task_records.TASKS_DIR, ".yaml"), (task_records.DESIGN_DIR, ".md")):
-        return False
-    return ta.RECORD_ID.fullmatch(task_id) is not None and task_records.is_finished(repo, task_id)
+    task_id = task_records.task_of_file(path)
+    return task_id is not None and task_records.is_finished(repo, task_id)
 
 
 def _check_level(t: Target, task: str) -> None:
