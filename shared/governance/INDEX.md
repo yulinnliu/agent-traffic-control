@@ -1,6 +1,6 @@
-# Hami Agent Git Governance — Index
+# Agent Traffic Control Governance — Index
 
-Canonical router for Hami governance. It does not duplicate module policy.
+Canonical router for Agent Traffic Control governance. It does not duplicate module policy.
 
 Always read `CORE.md` first from this same exact governance revision.
 

@@ -4,9 +4,9 @@ description: Create, resume, list or close a task's git worktree for a project r
 contract: 2
 ---
 
-# Hami Managed Worktree
+# ATC Managed Worktree
 
-Hami Managed Worktree, machine contract 2. Each task gets one worktree, one
+ATC Managed Worktree, machine contract 2. Each task gets one worktree, one
 branch and one task record, named after the task ID, at a path the workspace
 map decides. `atc task` creates, resumes, lists and closes them the same way
 in every registered project.

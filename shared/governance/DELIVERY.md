@@ -301,7 +301,7 @@ publishing on that branch. The receiving writer explicitly accepts, verifies
 remote HEAD against the recorded SHA **immediately before its first
 mutation**, and independently confirms its own effective authority. Transfer
 grants no `push_topic`, force-push, `integrate_main`, `push_main` or
-deployment permission. Hami Managed Worktree contract 2 keeps its local
+deployment permission. ATC Managed Worktree contract 2 keeps its local
 `<harness>:<task-id>` lock identity; a local worktree lock is not a shared
 cross-environment branch lock.
 

@@ -1,6 +1,6 @@
 # CORE.md
 
-Universal Hami governance invariants. Project/repository policy may be stricter; generic governance never silently loosens it.
+Universal Agent Traffic Control governance invariants. Project/repository policy may be stricter; generic governance never silently loosens it.
 
 ```text
 capability != authority
@@ -91,10 +91,10 @@ repository identity and belongs only to execution metadata.
 
 `governance_source` identifies the authoritative governance repository and
 `governance_revision` identifies the exact revision within that source. For
-Hami governance the expected source is the `governance_source` recorded in the
-workspace map (`workspace.yaml`) unless an authoritative task or project policy
-explicitly names a different approved source. Source and revision are bound
-together before the first mutation.
+Agent Traffic Control governance the expected source is the `governance_source`
+recorded in the workspace map (`workspace.yaml`) unless an authoritative task
+or project policy explicitly names a different approved source. Source and
+revision are bound together before the first mutation.
 
 The revision is resolved by authority, not by whichever revision is most
 convenient to the working agent.

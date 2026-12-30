@@ -77,7 +77,7 @@ without rewriting the existing topic history does not retroactively redefine
 the original `base_sha`; the merge commit itself records that additional
 ancestry and must be included in the delivered/reviewed history.
 
-For **Hami Managed Worktree**, the current adapter creates a new worktree from
+For **ATC Managed Worktree**, the current adapter creates a new worktree from
 the authoritative integration checkout's current `main`. Therefore it is
 compatible with a new task only when that creation base equals the task's bound
 `base_sha`. If they differ, do not silently start from a different commit and
@@ -88,7 +88,7 @@ compatible execution context.
 
 A topic branch is the unit of implementation ownership.
 
-Hami Managed Worktree contract `2` names a task's worktree and its branch
+ATC Managed Worktree contract `2` names a task's worktree and its branch
 `<harness>+<task-id>`, a form of that tool. Governance does not require a
 branch name to carry the identity of its executor or model: writer ownership
 is governance metadata, not branch identity.
@@ -682,7 +682,7 @@ remote branch/ref, verify all of the following for the specific target:
 Local worktree cleanup, remote ref deletion, and evidence retention are
 separate operations with separate capability and authority boundaries.
 Integrating a different topic never by itself makes an older WIP branch
-cleanup-ready. For Hami Managed Worktree contract 2, use
+cleanup-ready. For ATC Managed Worktree contract 2, use
 `atc task close <task>` for local cleanup; do not bypass its identity,
 lock, clean-tree or merged-state checks. Nothing here automatically
 authorizes force push, remote deletion, or cleanup of another writer's work.
