@@ -1,0 +1,21 @@
+task_id: ATC-0168
+title: Name an exact Python patch in every install command
+repository: yulinnliu/agent-traffic-control
+base_sha: 59b0d1f5db36190b0d6d9163b9d578df3b5c5553
+scope: "Every command that installs or reinstalls `atc` names an exact Python 3.12\npatch in place of `--python 3.12`: the install documents (`README.md`,\n`README.zh-TW.md`, `adapters/python/PYPI.md`, `adapters/python/README.md`,\n`docs/OVERVIEW.md`, `docs/WORKFLOW.md`, and any other current document or\nprogram text that gives such a command) and\n`release_pin.reinstall_command`. `release_pin.PYTHON` stays the one source,\nand the test that compares the documents with it stays.\n\nReason: with `--python 3.12`, uv builds the tool's environment on the\ndirectory link it keeps for the minor version\n(`cpython-3.12-windows-x86_64-none`). On Windows, each start of a Python\nthrough that link from a desktop agent's hook or shell tool leaves kernel file\nrecords (nonpaged pool tag `NtFC`) that only a reboot frees. Measured on one\nhost: 40 starts through the link added about 8,000 records, 40 starts of an\n`atc` installed with `--python 3.12.14` added none. An exact\
+  \ patch makes uv\nuse the real folder.\n\nThe sentences beside the commands that explain `--python 3.12` say why the\npatch is exact, in one short sentence for a user. The documents state the uv\nversion the chosen patch needs, if an older uv that the documents allow does\nnot know that patch. `docs/development/RELEASING.md` says, in one line, where\nthe patch is raised and when.\n\nThe install line in `docs/releases/v1.0.0.md` changes too, because the same test\nreads it; nothing else in those notes does.\n\nOut of scope: `requires-python`, the `.python-version` files, the badge, a new `atc doctor` check, the skills and the\ngovernance text."
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 59b0d1f5db36190b0d6d9163b9d578df3b5c5553
+branch: claude+ATC-0168
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- Owner 2026-12-30, 「開 task」, to the question whether to open a task that corrects the install documents and the reinstall command.
+- 'Scope before this update: Every command that installs or reinstalls `atc` names an exact Python 3.12 patch in place of `--python 3.12`: the install documents (`README.md`, `README.zh-TW.md`, `adapters/python/PYPI.md`, `adapters/python/README.md`, `docs/OVERVIEW.md`, `docs/WORKFLOW.md`, and any other current document or program text that gives such a command) and `release_pin.reinstall_command`. `release_pin.PYTHON` stays the one source, and the test that compares the documents with it stays. Reason: with `--python 3.12`, uv builds the tool''s environment on the directory link it keeps for the minor version (`cpython-3.12-windows-x86_64-none`). On Windows, each start of a Python through that link from a desktop agent''s hook or shell tool leaves kernel file records (nonpaged pool tag `NtFC`) that only a reboot frees. Measured on one host: 40 starts through the link added about 8,000 records, 40 starts of an `atc` installed with `--python 3.12.14` added none. An exact patch makes uv use
+  the real folder. The sentences beside the commands that explain `--python 3.12` say why the patch is exact, in one short sentence for a user. The documents state the uv version the chosen patch needs, if an older uv that the documents allow does not know that patch. `docs/development/RELEASING.md` says, in one line, where the patch is raised and when. Out of scope: `requires-python`, the `.python-version` files, the badge, the published notes of 1.0.0, a new `atc doctor` check, the skills and the governance text.'
