@@ -289,6 +289,17 @@ def test_g29_a_policy_with_an_alias_fails_closed(workspace, home):
     assert failure["token"] == "POLICY_INVALID" and "alias" in failure["detail"]
 
 
+@pytest.mark.parametrize("where", ["on main", "in the workspace's directory"])
+def test_an_invalid_standing_integration_file_leaves_the_table_as_it_was(workspace, home, where):
+    """A mistake in that file closes the standing authorization; it never blocks a session."""
+    before = compose(workspace, home)
+    if where == "on main":
+        commit(workspace.parent / "projects" / "p", {"policies/standing-integration.yaml": "kinds: [\n" + "#" * (300 * 1024)})
+    else:
+        (workspace.parent / "policies" / "standing-integration.yaml").write_text("kinds: [\n", encoding="utf-8")
+    assert compose(workspace, home) == before
+
+
 def test_g8_policies_are_read_at_the_sha_the_key_names(workspace, home, monkeypatch):
     p = workspace.parent / "projects" / "p"
     real = hook_state.make_key
@@ -465,6 +476,8 @@ RULE = {"argv_prefix": ["git", "push"]}
     ({}, {"unless_args": ["a"]}, True), ({"unless_args": ["a"]}, {"unless_args": ["a", "b"]}, True),
     ({"unless_args": ["a", "b"]}, {"unless_args": ["a"]}, False), ({"unless_args": ["a"]}, {}, False),
     ({}, {"background": True}, True), ({"background": True}, {"background": True}, True), ({"background": True}, {}, False),
+    ({}, {"lead_session": True}, True), ({"lead_session": True}, {"lead_session": True}, True),
+    ({"lead_session": True}, {}, False),
 ], ids=str)
 def test_a_rule_is_covered_when_the_new_one_denies_every_call_it_denies(new: dict, old: dict, covered: bool):
     fresh, base = {"id": "new", **RULE, **new}, {"id": "old", **RULE, **old}
@@ -486,6 +499,25 @@ def test_a_rule_without_a_limit_stays_beside_a_new_one_that_has_it(workspace, ho
     commit(p, {"policies/hard-deny.yaml": old.replace(f"argv_prefix: {prefix}", f"argv_prefix: {prefix}\n      {limit}")})
     assert "gh-secret" in (verdict(workspace, home, denied) or "")
     assert len(guard.report(workspace, home, atc_home(home))["retained"]["rules"]) == 1
+
+
+def test_the_opening_for_a_coordinator_waits_for_the_owners_reset(workspace, home):
+    """docs/WORKFLOW.md § 5: the rule on `atc integrate` before the opening stays in effect until `atc guard --reset`."""
+    policy = workspace.parent / "policies" / "hard-deny.yaml"
+    old = ROOT_POLICY
+    assert old.count("unless_args: [--check]") == 1
+    assert install(workspace, home) == 0
+    policy.write_text(old.replace("[--check]", "[--check, --standing]")
+                      + "    - id: atc-integrate-standing\n      argv_prefix: [atc, integrate]\n"
+                        "      with_args: [--standing]\n      unless_args: [--check]\n      lead_session: true\n",
+                      encoding="utf-8", newline="\n")
+    [rule] = guard.report(workspace, home, atc_home(home))["retained"]["rules"]
+    assert rule.startswith("atc-integrate (")
+    assert "atc-integrate" in (verdict(workspace, home, "atc integrate DEMO-0001 --standing") or "")
+    assert guard.main(["--reset", "--yes"], root=workspace.parent, home=home) == 0
+    assert guard.report(workspace, home, atc_home(home))["retained"]["rules"] == []
+    table = compose(workspace, home)
+    assert [rule["id"] for rule in table["commands"] if rule.get("lead_session")] == ["atc-integrate-standing"]
 
 
 def test_an_upgrade_that_widens_a_rule_leaves_one_warning_and_one_reset_clears_it(workspace, home):

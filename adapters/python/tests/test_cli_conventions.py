@@ -186,6 +186,7 @@ SHAPES = {
     ("sync",): (["demo", "--check"], 1),
     ("doctor",): ([], 1),
     ("host",): (["--first", "absent"], 2),
+    ("standing",): ([], 0),
     ("guard",): ([], 1),
     ("checkout",): (["demo", "0" * 40], 1),
     ("scratch", "list"): ([], 0),
@@ -651,7 +652,7 @@ RUN = "run TASK --memory 1 --minutes 1 -- git --help"  # a help flag behind `--`
 CALLS = {
     **forms("workspace", "task list", "task list --all", "task list --project root", "task create t --project root",
             "task cost", "test --timings", "push root --check", "push", "push --check", "push --all", "sync", "sync --check", "doctor", "guard",
-            "scratch list", "host", "host --clear"),
+            "scratch list", "host", "host --clear", "standing"),
     **forms("project", "task create t --project demo", "task list --project demo", "task cost --project demo",
             "test --timings --project demo", "push demo", "push demo --check", "sync demo", "sync demo --check",
             "add demo", "remove demo --check", "host --first demo"),
@@ -893,7 +894,7 @@ NO_RECORD: dict[str, Answer] = {**SCRATCHES, "host --first TASK": WORKS, RUN: WO
 # A call over every project goes on past one it cannot read, and these read no project's folder.
 OVER_ALL: dict[str, Answer] = {
     **INIT, **HOST, "task list": WORKS, "task list --all": WARNS, "task cost": WORKS, "test --timings": WORKS,
-    "scratch list": WORKS, **SCRATCHES, "task list --project root": WORKS, "push root --check": WORKS,
+    "scratch list": WORKS, "standing": WORKS, **SCRATCHES, "task list --project root": WORKS, "push root --check": WORKS,
     "task create t --project root": ("NO_DECLARATION", 1),
     "remove demo --check": ("WORKTREES_PRESENT", 1)}
 MISSING: dict[str, Answer] = {**OVER_ALL, "push": WARNS, "push --check": WARNS, "push --all": WARNS, "sync": WORKS,

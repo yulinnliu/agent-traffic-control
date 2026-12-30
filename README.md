@@ -16,9 +16,10 @@ the same repositories, and each change passes a quality gate on its way: a
 reviewer session's verdict on one exact commit, then your project's check on
 the result `main` would get. The guardrails hold because tools enforce them,
 not because an agent read them: the agent's own tool refuses a forbidden
-command before it runs, only you run `atc integrate` and `atc push`, and
-`atc push` publishes only what an integration or `atc sync` recorded. It
-does not launch or route agents.
+command before it runs, only you run `atc integrate` and `atc push`, unless you
+[pre-authorize kinds of work](docs/WORKFLOW.md#5-the-owner-integrates) for a
+coordinator to integrate; the push stays yours. `atc push` publishes only what
+an integration or `atc sync` recorded. It does not launch or route agents.
 
 ## Who it is for
 
@@ -99,7 +100,10 @@ Know before you use it:
   file edit, and Claude Code also before each file read, an agent's
   `atc integrate`, `atc push` or `git push` to `main` is refused before it
   runs, with the reason; `atc integrate --check` and `atc push --check` still
-  run ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)).
+  run ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)). You can
+  open one exception: a coordinator session may integrate kinds of work you
+  listed in advance, never a push
+  ([`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)).
 - **`atc integrate` lands only the commit you name, after it passes.** It
   builds the result `main` would get from that exact SHA and moves `main`
   only when that result passes the integration check: your project's

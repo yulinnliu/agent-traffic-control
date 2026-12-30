@@ -170,22 +170,41 @@ def review_verdict(report: Path) -> str | None:
     return verdict_of(first)
 
 
-def latest_pass_review(task: str, environ: dict[str, str]) -> tuple[str, Path] | None:
-    """The SHA named by the newest `<ID>-<sha>-review.md` whose verdict is PASS, with its file."""
+def _reviews(task: str, environ: dict[str, str]) -> list[tuple[float, str, Path, str | None]]:
+    """The time, SHA, file and verdict of each `<ID>-<sha>-review.md`; the verdict of an unreadable file is None."""
     found = []
     for report in (locations.atc_home(environ) / REPORTS).glob(f"{task}-*-review.md"):
         match = REPORT_NAME.fullmatch(report.name)
         if match is None or match["task"] != task:
             continue
         try:
-            if review_verdict(report) == "PASS":
-                found.append((report.stat().st_mtime, match["sha"], report))
-        except (OSError, UnicodeError):
+            written = report.stat().st_mtime
+        except OSError:
             continue
-    if not found:
+        try:
+            verdict = review_verdict(report)
+        except (OSError, UnicodeError):
+            verdict = None
+        found.append((written, match["sha"], report, verdict))
+    return found
+
+
+def latest_pass_review(task: str, environ: dict[str, str]) -> tuple[str, Path] | None:
+    """The SHA named by the newest `<ID>-<sha>-review.md` whose verdict is PASS, with its file."""
+    passed = [review[:3] for review in _reviews(task, environ) if review[3] == "PASS"]
+    if not passed:
         return None
-    _, sha, report = max(found)
+    _, sha, report = max(passed)
     return sha, report
+
+
+def latest_review(task: str, environ: dict[str, str]) -> tuple[str, str | None, Path] | None:
+    """The SHA, verdict and file of the newest `<ID>-<sha>-review.md`, whatever its verdict."""
+    reviews = _reviews(task, environ)
+    if not reviews:
+        return None
+    _, sha, report, verdict = max(reviews, key=lambda review: review[:3])
+    return sha, verdict, report
 
 
 def report_summary(task: str, report: Path) -> dict:

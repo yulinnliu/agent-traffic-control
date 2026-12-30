@@ -37,13 +37,14 @@ CODEX_END = "# END atc hard-deny"
 CLAUDE_TOOLS = (("Read", {"read"}), ("Edit", {"edit", "write"}))
 DRIVE = re.compile(r"^([A-Za-z]):/(.*)$")
 # A command entry carrying one of these is enforced by the PreToolUse hook only; a prefix rule would deny more.
-HOOK_ONLY = ("with_args", "unless_args", "push_targets", "background")
+HOOK_ONLY = ("with_args", "unless_args", "push_targets", "background", "lead_session")
 HOOK_TABLE = "pretooluse.json"
 HOOK_TABLE_VERSION = 1
 ENGINE = "pretooluse_hook.py"
 # The distribution `uv tool install` names its tool environment after.
 TOOL = "agent-traffic-control"
-ENGINE_FILES = (ENGINE, "shell_words.py", "write_targets.py", "globs.py", "hook_state.py", "compose_child.py")
+ENGINE_FILES = (ENGINE, "shell_words.py", "write_targets.py", "globs.py", "hook_state.py", "compose_child.py",
+                "session_brief.py")
 # The engine `atc hook` runs: the one beside this module, inside the installed `atc`.
 HOOK_COMMAND = "atc hook"
 # A hook entry ATC manages: `atc hook`, or an engine named by path, as a release copy's entry wrote it.
@@ -209,7 +210,7 @@ def _sources(workspace: Path, base: Path, doc: dict) -> list[dict]:
                                  "governance_checkout: . to it.")
     else:
         sources = [{"label": ROOT_LABEL, "kind": "file", "path": str(base / "policies"),
-                    "files": [f"{kind}.yaml" for kind in policies.KINDS], "scopes": root_scopes}]
+                    "files": [f"{kind}.yaml" for kind in policies.HOOK_KINDS], "scopes": root_scopes}]
     for name, entry in (doc.get("projects") or {}).items():
         if not isinstance(entry, dict) or not isinstance(entry.get("repo"), str):
             continue
@@ -244,7 +245,7 @@ def _git_texts(source: dict, sha: str, home: Path) -> dict[str, str]:
     name is `missing`, which would read as a project without policies."""
     import hook_state
     repo, where = Path(source["path"]), f"{source['label']} {source['path']}@{sha}"
-    names = [f"{sha}:policies/{kind}.yaml" for kind in policies.KINDS]
+    names = [f"{sha}:policies/{kind}.yaml" for kind in policies.HOOK_KINDS]
     try:
         check = hook_state.git(repo, ["cat-file", "--batch-check"], home,
                                data=("\n".join([sha, *names]) + "\n").encode())
@@ -257,7 +258,7 @@ def _git_texts(source: dict, sha: str, home: Path) -> dict[str, str]:
     if commit.endswith(" missing"):
         raise _unreadable(source, f"{where}: Git has no such commit there.", cached=False)
     wanted: list[tuple[str, str]] = []
-    for kind, line in zip(policies.KINDS, blobs):
+    for kind, line in zip(policies.HOOK_KINDS, blobs):
         parts = line.split()
         if len(parts) != 3 or parts[1] != "blob":
             continue
@@ -281,7 +282,7 @@ def _git_texts(source: dict, sha: str, home: Path) -> dict[str, str]:
 def _file_texts(source: dict) -> dict[str, str]:
     import hook_state
     texts = {}
-    for kind in policies.KINDS:
+    for kind in policies.HOOK_KINDS:
         path = Path(source["path"]) / f"{kind}.yaml"
         if not path.is_file():
             continue

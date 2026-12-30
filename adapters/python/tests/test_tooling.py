@@ -595,6 +595,19 @@ def test_project_enforcement_must_match_its_policy(tmp_path: Path, tmp_path_fact
     assert any("unresolved-token" in f for f in check_registered_projects(root, monkeypatch))
 
 
+@pytest.mark.integration
+def test_a_project_without_a_hard_deny_policy_keeps_its_other_policies_valid(
+        tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, project = make_workspace(tmp_path, tmp_path_factory)
+    assert sync_project.run("sync", [("demo", project)], root) == 0
+    policy = "version: 1\nkinds:\n  - name: documents\n    paths: [\"docs/**\"]\n"
+    write(project / "policies/standing-integration.yaml", policy)
+    assert check_registered_projects(root, monkeypatch) == []
+    write(project / "policies/standing-integration.yaml", policy + "later: true\n")
+    [problem] = check_registered_projects(root, monkeypatch)
+    assert problem.startswith("projects.demo.enforcement: schema-violation: standing-integration.yaml: ")
+
+
 def test_registered_project_must_name_an_existing_integration_verifier(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     root, project = make_workspace(tmp_path, tmp_path_factory)
     assert sync_project.run("sync", [("demo", project)], root) == 0

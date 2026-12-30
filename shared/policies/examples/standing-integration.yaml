@@ -1,0 +1,10 @@
+# The kinds of work a project's Owner pre-authorized (docs/WORKFLOW.md § 5, Pre-authorized work).
+version: 1
+kinds:
+  - name: documents
+    paths: ["docs/**/*.md"]
+  - name: application code
+    paths: ["src/**", "tests/**"]
+owner:
+  - path: "src/billing/**"
+    reason: Critical for this project.

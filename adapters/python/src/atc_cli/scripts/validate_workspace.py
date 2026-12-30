@@ -621,8 +621,14 @@ def canonical_frontmatter(source: Path) -> dict[str, dict]:
 
 def check_project_enforcement(project_path: Path, label: str, name: str) -> None:
     """A project with policies/hard-deny.yaml commits generated/enforcement/ and its copies rendered from it
-    (`atc policy render`)."""
+    (`atc policy render`); without one, the policy files it has are valid."""
     if not (project_path / "policies" / "hard-deny.yaml").is_file():
+        import policies
+        try:
+            policies.load(project_path / "policies")
+        except policies.PolicyError as exc:
+            for problem in exc.problems:
+                fail(f"{label}: {problem}")
         return
     import policy_render
     from cli_conventions import Refusal

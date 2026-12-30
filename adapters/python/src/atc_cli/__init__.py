@@ -18,6 +18,7 @@ Workspace:
   sync        write and commit the files ATC owns in projects, or --check them
   doctor      diagnose runtime readiness; changes nothing
   host        show what runs and waits on this host, or change the order
+  standing    show, --stop or --resume the integrations a coordinator runs by itself
   guard       check, --install, --reset or --uninstall the PreToolUse hook
   checkout    make a clean tree of a project at a commit on its main, for a build
   scratch     list the registered scratches, or delete a task's
@@ -54,6 +55,7 @@ COMMANDS = {
     "sync": "sync_project",
     "doctor": "doctor",
     "host": "host_command",
+    "standing": "standing",
     "guard": "guard",
     "checkout": "build_checkout",
     "scratch": "scratch_command",

@@ -15,6 +15,7 @@ _CORRECT = (
 )
 _GIT_MESSAGE = "fix what Git's message names, then run again"
 _NO_CANDIDATE = "docs/WORKFLOW.md § 5 says how when no candidate can pass"
+_OWNERS = "the Owner integrates this one, without --standing"
 # Refusals outside the preflight table (`GIT_WORKFLOW.md` § Command results).
 NEXT = {
     **gp.NEXT,
@@ -55,6 +56,10 @@ NEXT = {
     "VERIFIER_ARGV_INVALID": f"make the file on main a JSON array of strings, the program first; {_NO_CANDIDATE}",
     "VERIFY_TIMEOUT_INVALID": "give Verifier timeout: a number of seconds above 0 in AGENTS.md on main",
     "NO_PASS_REVIEW": "the reviewer's PASS comes first; --check checks the branch before it",
+    "STANDING_STOPPED": _OWNERS,
+    "NOT_PREAUTHORIZED": _OWNERS,
+    "NOT_VERIFIED": "verify the candidate first: atc test ID --candidate --sha SHA",
+    "POLICY_INVALID": "correct policies/standing-integration.yaml on main; until then the Owner integrates",
 }
 
 

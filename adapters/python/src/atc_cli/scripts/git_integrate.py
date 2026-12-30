@@ -21,6 +21,7 @@ from atc_testkit import host, locations
 import git_preflight as gp
 import cli_conventions
 import managed_worktree as hw
+import standing
 import task_records
 import verification_start
 from git_preflight import GitError, git, git_ok, is_ancestor, merge_preflight, rev
@@ -345,6 +346,9 @@ def _fast_forward(t: Target, candidate_sha: str, source_before: str, main_before
     if git(repo, "status", "--porcelain", "--untracked-files=no", fresh=True).stdout.strip():
         raise stop("REF_DRIFT", "integration checkout became dirty; main unchanged", after_candidate=True)
 
+    if t.standing:
+        standing.check_stop(t.root, dict(os.environ), t.binding.tasks[0], t.carried_from or reviewed,
+                            after_candidate=True)
     lines = _ledger_lines(t, candidate_sha, main_before, reuse)
     candidate_ref = result["candidate_ref"] = _retain(repo, candidate_sha, main_before, lines)
 
@@ -488,6 +492,12 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None,
         if not t.binding.records_only:
             reuse, reuse_reason, _path = reuse_check(t, report.verdict, main_before)
             result["verification_reuse"] = reuse_reason
+        if t.standing:
+            try:
+                t.binding.authority = result["authority"] = standing.authority(t, reuse_reason)
+            except Refused as exc:
+                cli_conventions.step_done(steps, "preflight", exc.token)
+                return exc.code, {**result, "refusal": exc}
         cli_conventions.step_done(steps, "preflight", report.verdict + (f" reuse {reuse_reason}" if reuse_reason else ""))
         if claim is None and reuse is None and not t.binding.records_only:
             raise ClaimNeeded
@@ -518,6 +528,8 @@ def integrate(t: Target, steps: cli_conventions.Steps | None = None,
             elif built.candidate_sha and reuse is None and exc.token in VERIFIER_FAILURES \
                     and not t.binding.records_only:
                 record_candidate(t, report.verdict, main_before, built, FAIL)
+            if t.standing and not moved.updated:
+                result["authority"] = None  # nothing was integrated on it
             code = exc.code
         finally:
             if built.cleanup_warning:
@@ -571,7 +583,8 @@ class _Human:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = cli_conventions.Parser(prog="atc integrate", allow_abbrev=False, **cli_conventions.form(
-        "Fast-forward main to a task's reviewed branch through a verified candidate. The Owner runs it.",
+        "Fast-forward main to a task's reviewed branch through a verified candidate. The Owner runs it,\n"
+        "or a coordinator with --standing.",
         "The reviewed SHA is the one the newest PASS review report of the task names\n"
         "(~/.atc/reports/ID-SHA-review.md), or --sha. The branch is the one the task record names; commits after\n"
         "the reviewed SHA stop it, and a branch rebased onto main carries the approval over when every patch-id\n"
@@ -592,6 +605,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--check", action="store_true",
                         help="write nothing: resolve, preflight and warn without a slot or candidate; exit 0 when "
                              "the integration would proceed")
+    parser.add_argument("--standing", action="store_true",
+                        help="integrate on the project's standing authorization, for a coordinator (GIT_WORKFLOW.md "
+                             "§ Standing authorization)")
     cli_conventions.add_json(parser)
     return parser
 
@@ -639,6 +655,17 @@ def check(t: Target, as_json: bool) -> int:
     if t.binding.records_only and (refusal := check_records_tree(t, report.verdict, report.evidence["main_tip"])):
         return cli_conventions.refuse(refusal, as_json, **payload, preflight=report.as_dict())
     reuse = check_reuse(t, report.verdict, report.evidence["main_tip"])
+    if t.standing:
+        known, refused = len(t.warnings), None
+        try:
+            t.binding.authority = payload["authority"] = standing.authority(t, reuse, check=True)
+        except Refused as refusal:
+            refused = refusal
+        for warning in t.warnings[known:]:
+            print(f"WARNING {warning}", file=sys.stderr)
+        payload["warnings"] = list(t.warnings)
+        if refused is not None:
+            return cli_conventions.refuse(refused, as_json, **payload, preflight=report.as_dict())
     if as_json:
         print(json.dumps({**payload, "verdict": "CHECK", "preflight": report.as_dict(), **({"carried_over": carried} if carried else {}),
                           "verification_reuse": reuse, "hint": None}, indent=2))
@@ -733,7 +760,9 @@ def _main(args: argparse.Namespace, root: Path) -> int:
     try:
         locations.enter()
         steps = None if args.check else cli_conventions.Steps("")
-        request = target_args(args.task, args.sha, root, check=args.check)
+        if args.standing:  # before `settle`, so that a stopped run writes nothing
+            standing.check_stop(root, dict(os.environ), args.task, args.sha)
+        request = target_args(args.task, args.sha, root, check=args.check, standing=args.standing)
         project, repo = resolve_repo(request, root)
         settled = settle(repo, "main", request.task, request.reviewed, check=args.check)
         if not args.check:
@@ -750,7 +779,7 @@ def _main(args: argparse.Namespace, root: Path) -> int:
         with ExitStack() as held:
             start = partial(_claim, held, target, f"atc integrate {request.task}", request, root, steps, payload)
             claim = None
-            if needs_verifier(target):
+            if not args.standing and needs_verifier(target):  # a standing run starts no verifier
                 claim, target = start()
             try:
                 code, result = integrate(target, steps, claim)

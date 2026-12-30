@@ -51,7 +51,7 @@ class Binding:
     """The tasks an integration names, its authority, and whether its range changes only task records."""
 
     tasks: list[str]
-    authority: dict
+    authority: dict | None  # None: a standing run whose authorization is not judged yet (`standing.authority`)
     records_only: bool = False
 
     def keys(self) -> dict:
@@ -97,6 +97,8 @@ class Target:
     project: str = ""
     verifier: dict | None = None
     program: str = ""  # what is started for verify_argv[0] (`check_executable`)
+    standing: bool = False  # integrate on the project's standing authorization
+    root: Path = hw.ROOT
 
     def request(self) -> dict:
         """What the run integrates, as the top fields of `--json` (shared/conformance/CLI.md § JSON fields)."""
@@ -210,8 +212,8 @@ def check_executable(argv0: str) -> str:
 def resolve_binding(
     args: argparse.Namespace, repo: Path, main: str, main_tip: str, branch: str, reviewed: str,
 ) -> Binding:
-    """The tasks of the run and its authority, the Owner's run (governance `GIT_WORKFLOW.md` § Task and authority),
-    or the stop that refuses them."""
+    """The tasks of the run and its authority, the Owner's run (governance `GIT_WORKFLOW.md` § Task and authority) or
+    under ``standing`` none yet, or the stop that refuses them."""
     words = {"kind": "owner_words", "quote": args.owner_words}
     match = ta.RECORD_ID.fullmatch(args.task or "")
     record_task = args.task if match and task_records.main_prefix(repo, main) == match["prefix"] else None
@@ -229,12 +231,13 @@ def resolve_binding(
                    finished=lambda task_id: task_records.is_finished(repo, task_id))
     if args.task is None or getattr(args, "verify_only", False):  # `atc test --candidate` checks no authority
         return Binding(tasks, dict(NOT_CHECKED), rng.records_only)
-    return Binding(tasks, words, rng.records_only)
+    return Binding(tasks, None if getattr(args, "standing", False) else words, rng.records_only)
 
 
 def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps | None = None) -> Target:
     """The target of ``args`` (`target_args`); ``steps`` reports the `fetch` step and takes the project's name."""
     reviewed, rebased = args.reviewed, args.rebased
+    standing = getattr(args, "standing", False)
     project, repo = resolve_repo(args, root)
     if steps is not None:
         steps.name = project
@@ -264,7 +267,7 @@ def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps |
     if binding.records_only:
         return Target(
             repo, main, main_tip, branch, branch_source, reviewed, binding, [], RECORD_CHECK, 0, RECORD_CHECK,
-            warnings, carried_from, fetched, project,
+            warnings, carried_from, fetched, project, standing=standing, root=root,
         )
 
     declared, argv = declared_verifier(repo, main, main_tip)
@@ -282,11 +285,12 @@ def resolve(args: argparse.Namespace, root: Path, steps: cli_conventions.Steps |
     return Target(
         repo, main, main_tip, branch, branch_source, reviewed, binding,
         argv, argv_source, timeout, timeout_source, warnings, carried_from, fetched, project, verifier, program,
+        standing, root,
     )
 
 
 def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_only: bool = False,
-                environ: dict[str, str] | None = None) -> argparse.Namespace:
+                standing: bool = False, environ: dict[str, str] | None = None) -> argparse.Namespace:
     """The resolved request for ``task``: the reviewed SHA from ``sha`` or the newest PASS review, under ``check``
     without one the branch's tip with a warning, and the record's branch tip as the rebased SHA when the tip no
     longer descends from it."""
@@ -310,7 +314,8 @@ def target_args(task: str, sha: str | None, root: Path, *, check: bool, verify_o
     sha = cli_conventions.commit_sha(sha, where, MIN_PREFIX, gp.NEXT["SHA_INVALID"])
     reviewed = resolve_commit(repo, sha, "--sha")
     args = argparse.Namespace(project=project.name, task=task, reviewed=reviewed, rebased=None,
-                              owner_words=OWNER_RUN_QUOTE, check=check, verify_only=verify_only, warnings=warnings)
+                              owner_words=OWNER_RUN_QUOTE, check=check, verify_only=verify_only, standing=standing,
+                              warnings=warnings)
     # The branch is the one the record in the reviewed tree names, as `resolve` takes it; another copy of the
     # record on some other branch must not decide the rebase.
     in_reviewed = ta.parse(ta.show(repo, reviewed, ta.record_path(task)))

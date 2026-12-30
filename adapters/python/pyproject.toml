@@ -86,6 +86,7 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
     "adapters/python/tests",
 ]
 "tests/test_tooling.py" = ["shared/skills", ".dsh/skills"]
+"tests/test_standing.py" = ["docs/development/OWNER_PATHS.md"]
 "tests/test_json_fields.py" = ["adapters/python/tests"]
 "tests/test_manifest_content.py" = ["atc-manifest.yaml"]
 "tests/test_atc_cli.py" = ["adapters/python/README.md"]

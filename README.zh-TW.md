@@ -15,7 +15,9 @@ Agent Traffic Control（`atc`）是 human-in-the-loop 的 multi-agent coding
 上工作，每個變更一路上都要過 quality gate：reviewer session 對一個確切的
 commit 下 verdict，再由專案的檢查驗過 `main` 將會得到的結果。這些 guardrail
 能成立，是因為工具在執行，不是因為 agent 讀了規則：被禁止的指令在執行前就被
-agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行，而
+agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行，除非你
+[預先授權某幾類工作](docs/WORKFLOW.md#5-the-owner-integrates)給 coordinator 整合；
+push 一律由你執行，而
 `atc push` 只發布整合或 `atc sync` 記錄過的內容。它不負責啟動或分派 agent。
 
 ## 適合誰
@@ -84,7 +86,9 @@ agent 自己的工具擋下，`atc integrate` 和 `atc push` 只有你能執行�
   之後，agent 執行 `atc integrate`、`atc push` 或往 `main` 的 `git push`，
   都會在執行前被拒絕並附上理由；`atc integrate --check` 和
   `atc push --check` 照常可以跑
-  （[`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)）。
+  （[`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)）。你可以開一個
+  例外：coordinator session 可以整合你事先列出的幾類工作，但永遠不能 push
+  （[`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)）。
 - **`atc integrate` 只收你指定的 commit，而且要先通過檢查。** 它從那個確切的
   SHA 建出 `main` 將會得到的結果，這個結果通過整合檢查才移動 `main`：整合檢查
   是專案的 verifier；只改任務紀錄的範圍則是紀錄檢查。`atc push` 只發布整合或

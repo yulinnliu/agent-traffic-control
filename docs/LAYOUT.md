@@ -57,6 +57,8 @@ Operational description of the tree; governance semantics live under
 - `policies/hard-deny.yaml` — the workspace policy: what no agent on the
   machine may do, composed first into the PreToolUse hook's table
   (`docs/ENFORCEMENT.md` § PreToolUse hook).
+- `policies/standing-integration.yaml`, in a repository that has one: the kinds
+  of work its coordinator integrates (`docs/WORKFLOW.md` § 5).
 - `CONTRIBUTING.md` — what an outside contributor sends and what happens to
   it.
 - `.github/` — the workflows (`validate.yml`, `pages.yml`, `publish.yml`), the
@@ -86,8 +88,9 @@ Operational description of the tree; governance semantics live under
   and `atc-testkit` or runs this repository's own tools, kept off the docs
   site: `RELEASING.md`, how a release is cut; `TESTING.md`, how this
   repository verifies itself; `TESTKIT_INTERNALS.md`, how `atc-testkit` is
-  built inside; `DOCS_SITE.md`, how the docs site is built and published.
-  `.out-of-scope/` — recorded rejections.
+  built inside; `DOCS_SITE.md`, how the docs site is built and published;
+  `OWNER_PATHS.md`, the paths of this repository whose changes the Owner always
+  integrates. `.out-of-scope/` — recorded rejections.
 
 ## The manifest
 

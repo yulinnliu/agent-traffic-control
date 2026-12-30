@@ -36,8 +36,8 @@ ships in the `hami-skills` plugin (§ Skills without the workspace).
   whose identity lives in git.
 - **atc-coordinator** runs one task across a writer session and a reviewer
   session: it opens the task, briefs both, hands the Owner the integrate and
-  push commands for an exact SHA, reads their completion from Git and closes
-  the task.
+  push commands for an exact SHA, or integrates the kinds of work the Owner
+  pre-authorized, reads the completion from Git and closes the task.
 - **atc-review** runs writer/reviewer work across two sessions that cannot
   see each other, whatever carries the messages: step reports, reviews,
   verdict blocks and the integration check.

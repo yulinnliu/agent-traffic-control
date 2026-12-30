@@ -20,7 +20,7 @@ prints one verdict line on success; a refusal prints `STOP <TOKEN>: ...` or
 | 2. Work and test | writer | commit, then `atc test <ID>`; under `strict` the step report lists the guards |
 | 3. Check and report | writer | `atc task report <ID> --done "<text>"`: checks the tip against `main` and writes the step report `~/.atc/reports/<ID>-<sha>.md` |
 | 4. Review | reviewer | `atc test <ID> --lint --sha <sha>`, `atc test <ID> --candidate --sha <sha>`; under `strict` also `atc test <ID> --mutants <file> --sha <sha>`, before the candidate; verdict to `~/.atc/reports/<ID>-<sha>-review.md` |
-| 5. Integrate | the Owner | `atc integrate <ID> --sha <sha>` |
+| 5. Integrate | the Owner, or the coordinator for pre-authorized work | `atc integrate <ID> --sha <sha>`; `atc integrate <ID> --sha <sha> --standing` by the coordinator |
 | 6. Close | coordinator | `atc task close <ID> --check`, then `atc task close <ID>` |
 | 7. Push | the Owner | `atc push <project>` after the coordinator's `atc push <project> --check` |
 
@@ -142,8 +142,9 @@ as `reviewed`, with the reviewed SHA as `carried_over_from`. A command naming
 the rebased tip integrates it as a direct approval without
 `carried_over_from`. The check's `verification_reuse` tells the Owner
 how long it takes: `REUSED` and `RECORDS_ONLY` take seconds, any other value
-runs the verifier. Only the Owner runs it; the hard-deny policy refuses it
-to an agent except with `--check`.
+runs the verifier. Without `--standing` only the Owner runs it: the hard-deny
+policy refuses it to an agent except with `--check`, and with `--standing`
+where the workspace policy opens it to a coordinator (below).
 
 While it runs, stderr shows one
 `STEP <step> <project> <seconds>s <result>` line per step: `fetch`,
@@ -182,6 +183,104 @@ nothing else, on the project's `main`, then `git push origin main` there;
 `atc push` would stop on that commit with `UNRECORDED_COMMITS`. The repair moved
 `main`: rebase the task's branch onto it, then run the task's `atc integrate`
 again; an unchanged patch keeps its review.
+
+**Pre-authorized work.** A repository's Owner may name kinds of work that its
+coordinator integrates without them (governance `GIT_WORKFLOW.md` § Standing
+authorization). They stand in `policies/standing-integration.yaml` on `main`:
+
+```yaml
+version: 1
+kinds:
+  - name: documents
+    paths: ["docs/**/*.md"]
+  - name: application code
+    paths: ["src/**", "tests/**"]
+owner:
+  - path: "src/billing/**"
+    reason: Critical for this project.
+```
+
+The coordinator then runs, and `--check` rehearses:
+
+```text
+atc integrate <ID> --sha <sha> --standing
+```
+
+- Globs are relative to the repository; `**` crosses directories and `*` does
+  not. A range may mix kinds. `owner` wins over `kinds` and is compared without
+  case; `kinds` are compared with case. A path in no kind is the Owner's.
+- Always the Owner's, whatever the file says and in any case: `policies/**`,
+  `generated/enforcement/**`, `scripts/git-hooks/**`, `.claude/settings*.json`,
+  `.claude/hooks/**`, `.codex/**`, `**/AGENTS.md`, `**/CLAUDE.md`, the
+  verifier's argv file, `.github/**`, `atc-manifest.yaml` and `.atc/**`.
+- The task's own record needs no kind, and neither do the removed records and
+  designs of closed tasks.
+- The PreToolUse hook does not read the file: a mistake in it closes the
+  authorization and blocks no session. `atc sync --check` reports it.
+
+`atc integrate --standing` integrates when all of this holds:
+
+| Condition | What `atc` checks |
+| --- | --- |
+| Not withdrawn | no stop is set (`atc standing --stop`), at the start and again just before `main` moves |
+| The project pre-authorized something | the file in the commit `main` names, never the one in the task's range |
+| The Owner put it there | the last commit on `main` that changed the file came by an integration the Owner ran, in this clone's `integrations.jsonl` |
+| Not a guard change | the record's `tests` in the integrated commit is `none` or `standard`, and `main`'s copy of the record, if it has one, is not `strict` |
+| Nothing is removed | the range deletes no file but the records and designs of closed tasks; a rename counts as a deletion |
+| The kind of work | every path of the range is in a kind, and none is the Owner's |
+| Unconditional PASS on this SHA | the task's newest review file, whatever its verdict, is the one of the reviewed SHA, and its first line reads PASS |
+| The reviewer sees no reason to ask the Owner | the last line of that file is `atc integrate <ID> --sha <SHA> --standing`, the SHA in full |
+| Candidate run passed | `verification_reuse` is `REUSED`; the run starts no verifier |
+
+The other checks of `atc integrate` hold as always. The review file, the test
+level and what the reviewer or the coordinator knows of an open question are
+declarations of the agents that made them. A stop holds for a call that leaves
+the home directory alone; going around it is deliberate, and removing the file
+from `main` ends the authorization for every call. A project whose verifier
+writes no report cannot use `--standing`, since no candidate run of it can be
+reused.
+
+A refusal leaves `main` unchanged. `NOT_PREAUTHORIZED` names the condition, and
+the Owner integrates that task with the usual command; so they do on
+`STANDING_STOPPED`, which exits 3 when the stop came after the candidate was
+built. `POLICY_INVALID` names the first problem of the file. `NO_PASS_REVIEW`
+names the newest review; with `--check`, while no review names the SHA, it is a
+`WARNING` and the other conditions are judged. `NOT_VERIFIED` asks for
+`atc test <ID> --candidate --sha <sha>` first, also after a rebase.
+
+`--json` and the ledger line give the `authority` as `{"kind": "standing",
+"policy_commit", "kinds", "review"}`; `atc push <project> --check` prints
+`authority=standing` for it. A refused run gives `null`, unless `main` had
+already moved.
+
+```text
+atc standing            what each repository pre-authorizes, and whether it is stopped
+atc standing --stop     no standing integration in any repository of the workspace
+atc standing --resume   lift the stop; the Owner's
+```
+
+A standing integration needs an opening in the hook, which refuses it as long
+as the workspace policy does not have one. The Owner changes the entry for
+`atc integrate` in the workspace's `policies/hard-deny.yaml` and adds two, then
+runs `atc guard --reset`. Every host that reads the policy needs an `atc` that
+knows `lead_session` first (`ENFORCEMENT.md` § Mapping):
+
+```yaml
+- id: atc-integrate
+  argv_prefix: [atc, integrate]
+  unless_args: [--check, --help, -h, --standing]
+  reason: Integration is the Owner's act; an agent runs only --check, and a coordinator --standing for work the Owner pre-authorized (governance GIT_WORKFLOW.md § Integrate).
+- id: atc-integrate-standing
+  argv_prefix: [atc, integrate]
+  with_args: [--standing]
+  unless_args: [--check, --help, -h]
+  lead_session: true
+  reason: Only a coordinator's own session integrates pre-authorized work; a subagent or a session started with a task brief gives it to the coordinator (governance GIT_WORKFLOW.md § Standing authorization).
+- id: atc-standing-resume
+  argv_prefix: [atc, standing]
+  with_args: [--resume]
+  reason: Only the Owner lifts a stop on standing authorizations.
+```
 
 ## 6. Coordinator: close
 

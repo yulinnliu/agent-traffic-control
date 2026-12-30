@@ -17,6 +17,10 @@ commands:
     - id: atc-guard-install
       argv_prefix: [atc, guard]
       with_args: [--install]
+    - id: atc-integrate-standing
+      argv_prefix: [atc, integrate]
+      with_args: [--standing]
+      lead_session: true
     - id: atc-maintain-guard-hook-out
       argv_prefix: [atc-maintain, guard]
       with_args: [--hook-out]

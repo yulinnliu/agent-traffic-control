@@ -3,9 +3,10 @@
 
 A permission preset that grants a capability or a write path hard deny denies for edit or write is refused
 (`preset-regrants-hard-deny`), as is an approval-required id that hard deny already makes impossible
-(`approval-overlaps-hard-deny`) and a glob listed twice in `filesystem.deny` (`duplicate-glob`). A loader
-that proceeds past a problem would turn a policy file into prose; this one fails closed. `check` also refuses a
-`${...}` token in a filesystem glob (`unresolved-token`), except a project policy's leading `${state}/`.
+(`approval-overlaps-hard-deny`), a glob listed twice in `filesystem.deny` (`duplicate-glob`) and two kinds of
+work of one name in `standing-integration.yaml` (`duplicate-kind`). A loader that proceeds past a problem would
+turn a policy file into prose; this one fails closed. `check` also refuses a `${...}` token in a filesystem glob
+(`unresolved-token`), except a project policy's leading `${state}/`.
 """
 
 from __future__ import annotations
@@ -20,7 +21,11 @@ import yaml
 from jsonschema import Draft202012Validator
 
 SCHEMAS = Path(__file__).resolve().parents[1] / "schemas"  # the packaged copy of shared/policies/schemas
-KINDS = ("hard-deny", "approval-required", "permission-presets", "escalation")
+# The kinds the PreToolUse hook's table is composed from (generate_enforcement.py). `standing-integration` stays out:
+# a mistake in that file closes the standing authorization and blocks no session.
+HOOK_KINDS = ("hard-deny", "approval-required", "permission-presets", "escalation")
+STANDING = "standing-integration"
+KINDS = (*HOOK_KINDS, STANDING)
 MODES = ("read", "edit", "write")
 TOKEN = re.compile(r"\$\{([^}]*)\}")
 # A project policy's glob may start with it: that project's state root in workspace.yaml (docs/ENFORCEMENT.md
@@ -132,13 +137,16 @@ def load_texts(texts: dict[str, str], schemas: Path = SCHEMAS) -> dict[str, dict
 
 
 def contradictions(loaded: dict[str, dict]) -> list[str]:
+    problems: list[str] = []
+    names = [kind["name"] for kind in loaded.get(STANDING, {}).get("kinds", [])]
+    for name in dict.fromkeys(name for name in names if names.count(name) > 1):
+        problems.append(f"duplicate-kind: {STANDING}.yaml names '{name}' more than once")
     hard = loaded.get("hard-deny")
     if hard is None:
-        return []
+        return problems
     denied_caps = {c["id"] for c in hard["capabilities"]["deny"]}
     rules = filesystem_rules(hard)
     denied_paths = {glob for glob, modes in rules if {"edit", "write"} & set(modes)}
-    problems: list[str] = []
     seen: set[str] = set()
     for glob, _ in rules:
         if glob in seen:
@@ -165,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     check = sub.add_parser("check", allow_abbrev=False, help="validate a policy directory", **cli_conventions.form(
         "Validate the policy files in DIR: hard-deny.yaml, approval-required.yaml, permission-presets.yaml,\n"
-        "escalation.yaml. Prints `OK <kinds>`, or `PROBLEMS N found` and one problem per line. A filesystem glob\n"
+        "escalation.yaml, standing-integration.yaml. Prints `OK <kinds>`, or `PROBLEMS N found` and one problem per line. A filesystem glob\n"
         "may hold no ${...} token, except a leading ${state}/ outside the workspace policy.",
         exit="0 ok; 1 problems found, or no policy file in DIR; 2 usage error",
         see="README.md § Commands"))

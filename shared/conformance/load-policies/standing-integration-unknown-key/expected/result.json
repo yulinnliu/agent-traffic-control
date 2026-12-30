@@ -1,0 +1,1 @@
+{"exit_code": 1, "output_contains": ["schema-violation: standing-integration.yaml: <root>: ", "'expires' was unexpected", "PROBLEMS 1 found"]}

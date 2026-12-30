@@ -72,22 +72,18 @@ The rule of what a record grants and who writes it is governance
 `GIT_WORKFLOW.md` § Task and authority; this section is the mechanism
 `atc integrate` implements. `atc integrate ID` is the Owner's own run, and
 that run is the authority: the integration records the quote
-`Owner run: approve integration`.
+`Owner run: approve integration`; a coordinator's run on a standing
+authorization records that instead (`WORKFLOW.md` § 5).
 
-- A task the Owner pre-authorizes is bound on `main` before its work: the
-  coordinator commits the record alone as the topic's first commit and the
-  Owner integrates it. One such commit may bind several tasks the Owner
-  authorizes together.
-- `atc integrate` reads `authority` and `authority_basis` from the record on
-  `main`, never from the reviewed commit, and refuses a range that changes
-  either field of a record that exists on `main`. Only a range that changes
-  nothing but files under `.atc/tasks/`, integrated by the Owner, changes
-  them. A range may remove the record of a task whose status is `closed` or
-  `abandoned` in this clone (§ Closed records).
-- A task not bound on `main` is integrated by the Owner's run each time; its
-  record lands on `main` with its work. A range that mixes other changes with
-  a new record refuses that record unless its `authority` grants `edit` and
-  `commit` at most, so granted authority reaches `main` only through a
+- `atc integrate` refuses a range that changes `authority` or `authority_basis`
+  of a record that exists on `main`. Only a range that changes nothing but
+  files under `.atc/tasks/`, integrated by the Owner, changes them. A range may
+  remove the record of a task whose status is `closed` or `abandoned` in this
+  clone (§ Closed records).
+- A task's record lands on `main` with its work, by the Owner's run or a
+  coordinator's on a standing authorization. A range that mixes other changes
+  with a new record refuses that record unless its `authority` grants `edit`
+  and `commit` at most, so granted authority reaches `main` only through a
   records-only range.
 - A narrowed or revoked grant reaches the record as a records-only range
   integrated by the Owner.
@@ -101,29 +97,18 @@ that run is the authority: the integration records the quote
   `atc integrate` runs in place of the verifier on the tree the candidate
   will hold, without building it: a missing `## Task records` section or a
   record the schema refuses stops `VERIFICATION_FAILED` at the check.
-- The grant's commit is the most recent commit on `main`'s first-parent
-  history of the record whose parsed `authority` or `authority_basis`
-  differs from its first parent's copy, the commit that creates the record
-  counting as a change; a later edit that changes neither leaves it in place.
-  That commit must be one of the new commits of a records-only integration
-  in this clone's `integrations.jsonl`: reachable from the line's candidate
-  and not from its `main_before`, so a binding of several commits and a
-  `NO_FF` merge both qualify. A record changed on `main` any other way, such
-  as a push by someone who does not use Agent Traffic Control or a binding
-  made on another machine, grants nothing here, and the refusal says why. A
-  repository shared with other developers protects `.atc/tasks/` on its host
-  (code owners, branch protection) when it needs a real boundary.
-- The tool cannot tell who ran the command; it records the Owner's-run
-  quote, and the integration record is the evidence the Owner audits. This is
-  the limit of a governance layer that is not a security boundary (`CORE.md`:
-  capability is not authority).
+- The tool cannot tell who ran the command; it records the Owner's-run quote,
+  or under `--standing` the standing authorization, and the integration record
+  is the evidence the Owner audits. This is the limit of a governance layer
+  that is not a security boundary (`CORE.md`: capability is not authority).
 - `push_topic`, `push_main` and `deploy` are governance fields: no tool reads
   them yet, and each push and deploy still takes the Owner's word under
   `GIT_WORKFLOW.md`.
 
 This is not the rejected approval ledger (`.out-of-scope/approval-ledger.md`):
 no store or writer of its own exists; authority enters `main` only through
-`atc integrate`, which the Owner runs, and its history is Git's.
+`atc integrate`, which the Owner runs, or a coordinator on a standing
+authorization, and its history is Git's.
 
 ## Status
 

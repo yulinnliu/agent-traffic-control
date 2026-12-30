@@ -30,9 +30,9 @@ MAX_POLICY_BYTES = 256 * 1024
 SCRIPTS = Path(__file__).resolve().parent
 SCHEMA = SCRIPTS.parent / "schemas" / "hard-deny.schema.json"
 COMPOSER_FILES = ("generate_enforcement.py", "policies.py", "globs.py", "shell_words.py", "write_targets.py",
-                  "pretooluse_hook.py", "hook_state.py", "compose_child.py")
+                  "pretooluse_hook.py", "hook_state.py", "compose_child.py", "session_brief.py")
 CHILD = SCRIPTS / "compose_child.py"
-HOOK_ONLY = ("with_args", "unless_args", "push_targets", "background")
+HOOK_ONLY = ("with_args", "unless_args", "push_targets", "background", "lead_session")
 SHA = re.compile(r"[0-9a-fA-F]{40}(?:[0-9a-fA-F]{24})?")
 # What a composing git sees of the caller's environment; every GIT_* variable stays out.
 GIT_KEEP = ("PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "LANG")
@@ -70,7 +70,7 @@ def state_paths(atc_home: Path, workspace: Path) -> dict[str, Path]:
     directory = Path(atc_home) / ENFORCEMENT
     m = map_id(workspace)
     return {"dir": directory, "baseline": directory / f"baseline-{m}.json", "cache": directory / f"table-{m}.json",
-            "lock": directory / f"compose-{m}.lock"}
+            "lock": directory / f"compose-{m}.lock", "standing_stop": directory / f"standing-stop-{m}.json"}
 
 
 def read_json(path: Path) -> object:
@@ -230,13 +230,16 @@ def filesystem_key(rule: dict) -> str:
 
 def covers(new: dict, old: dict) -> bool:
     """Whether the command rule ``new`` denies every call ``old`` does. ``with_args`` and ``push_targets`` limit a rule
-    to some calls and an absent one is no limit; ``unless_args`` lets calls through."""
+    to some calls and an absent one is no limit; ``unless_args`` lets calls through. A
+    ``lead_session`` rule denies no call of a lead session, so it covers only another one."""
     if new["argv_prefix"] != old["argv_prefix"]:
         return False
     for limit in ("with_args", "push_targets"):
         if new.get(limit) and not (old.get(limit) and set(new[limit]) >= set(old[limit])):
             return False
     if not set(new.get("unless_args") or ()) <= set(old.get("unless_args") or ()):
+        return False
+    if new.get("lead_session") and not old.get("lead_session"):
         return False
     return not new.get("background") or bool(old.get("background"))
 

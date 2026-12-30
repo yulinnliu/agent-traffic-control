@@ -1,0 +1,6 @@
+version: 1
+kinds:
+  - name: documents
+    paths: ["docs/**"]
+  - name: documents
+    paths: ["guides/**"]

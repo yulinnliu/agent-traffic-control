@@ -34,7 +34,7 @@ access.
 | Tool | Directory | Verdict vocabulary |
 | --- | --- | --- |
 | adapter validation | `validate-adapters/` | `all checks passed`, or one line per failure |
-| policy loading | `load-policies/` | `OK <kinds>`, `PROBLEMS N found`, `schema-violation`, `preset-regrants-hard-deny`, `approval-overlaps-hard-deny`, `duplicate-glob`, `unresolved-token` (a `${state}/` glob passes outside the workspace policy) |
+| policy loading | `load-policies/` | `OK <kinds>`, `PROBLEMS N found`, `schema-violation`, `preset-regrants-hard-deny`, `approval-overlaps-hard-deny`, `duplicate-glob`, `duplicate-kind`, `unresolved-token` (a `${state}/` glob passes outside the workspace policy) |
 | enforcement rendering | `generate-enforcement/` | the tree form of `atc policy render` (`policy_render.py DIR [--check] [-v]`): `RENDERED N files`, `CURRENT enforcement files`, `DRIFT N files` with one line per file, `STOP POLICY_INVALID` with `unresolved-token`, plus golden files under `generated/enforcement/` and the copies |
 | PreToolUse hook | `pretooluse-hook/` | a deny decision (`"permissionDecision": "deny"`) naming the rule, the refused path, the write target `the hook cannot resolve`, or `the PreToolUse hook could not decide`, or no decision (`output_lacks`); the payload is `input/payload.json`, passed as `--payload` |
 | task record check | `task-records/` | `OK <dir>`, `invalid-yaml`, `schema-violation`, `id-mismatch`, `no-declaration`, `no-prefix-line`, `invalid-prefix`, `tests-none-undecided` |

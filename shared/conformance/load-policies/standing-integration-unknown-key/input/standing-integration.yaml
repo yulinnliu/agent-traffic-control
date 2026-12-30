@@ -1,0 +1,5 @@
+version: 1
+kinds:
+  - name: documents
+    paths: ["docs/**"]
+expires: 2030-01-01

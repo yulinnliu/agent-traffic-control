@@ -9,13 +9,13 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import re
 from statistics import median
 import time
 
 from atc_testkit import locations, stages
 import cli_conventions
 from cli_conventions import Refusal
+from session_brief import BRIEF_TASK, BRIEF_VERDICT, text_of
 import task_records
 
 FILE = "costs.jsonl"
@@ -24,8 +24,6 @@ SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 LEDGER = ("atc", "integrations.jsonl")
 ROLES = ("coordinator", "writer", "reviewer")
 PLURAL = {"coordinator": "coordinator", "writer": "writers", "reviewer": "reviewers"}
-BRIEF_TASK = re.compile(r"^\s*Task: ([A-Z][A-Z0-9]{1,7}-[0-9]{4})\b", re.MULTILINE)
-BRIEF_VERDICT = re.compile(r"^\s*Verdict:", re.MULTILINE)
 READ_LIMIT = 20.0  # seconds
 LARGE_RESULT = 14_400  # characters, about 4k tokens
 LISTED = 20
@@ -98,7 +96,7 @@ class Reader:
             if task is None:
                 if entry.get("type") != "user" or entry.get("isMeta"):
                     continue
-                text = _text(_message(entry).get("content"))
+                text = text_of(_message(entry).get("content"))
                 named = BRIEF_TASK.search(text)
                 if named is None:
                     return None
@@ -141,7 +139,7 @@ class Reader:
                 for block in content if isinstance(content, list) else []:
                     if not isinstance(block, dict) or block.get("type") != "tool_result":
                         continue
-                    size, identity = len(_text(block.get("content"))), str(block.get("tool_use_id"))
+                    size, identity = len(text_of(block.get("content"))), str(block.get("tool_use_id"))
                     if size > LARGE_RESULT and identity not in self.results:
                         self.results[identity] = results[identity] = (at, path, size)
         return calls, results
@@ -173,13 +171,6 @@ def _usage(entry: dict) -> dict | None:
 
 def _count(value: object) -> int:
     return value if isinstance(value, int) else 0
-
-
-def _text(content: object) -> str:
-    if isinstance(content, str):
-        return content
-    return "\n".join(str(block.get("text", "")) for block in content
-                     if isinstance(block, dict) and block.get("type") == "text") if isinstance(content, list) else ""
 
 
 def _seconds(stamp: object) -> float | None:

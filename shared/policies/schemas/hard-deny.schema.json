@@ -43,6 +43,7 @@
               "unless_args": { "$ref": "#/$defs/argList", "description": "Hook-only: denied unless one of these arguments (or <arg>=...) follows the prefix." },
               "push_targets": { "$ref": "#/$defs/argList", "description": "Hook-only, for a git push prefix: denied when the push may update one of these branches." },
               "background": { "const": true, "description": "Hook-only: denied only when the command runs in the background." },
+              "lead_session": { "const": true, "description": "Hook-only: denied unless the call comes from a Claude Code session that is no subagent and whose first user message names no task." },
               "reason": { "type": "string" }
             }
           }

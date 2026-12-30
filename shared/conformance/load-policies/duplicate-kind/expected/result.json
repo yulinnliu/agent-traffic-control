@@ -1,0 +1,1 @@
+{"exit_code": 1, "output_contains": ["duplicate-kind: standing-integration.yaml names 'documents' more than once", "PROBLEMS 1 found", "STOP POLICY_INVALID: "]}

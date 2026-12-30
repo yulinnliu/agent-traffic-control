@@ -115,7 +115,8 @@ carried_over_from    present only for a carried-over approval: the reviewed SHA 
 verdict              "FF" | "NO_FF"
 tasks                every task the integration names, as in its integrations.jsonl lines
 task                 the one entry of tasks, or null when tasks holds several
-authority            {"kind": "owner_words", "quote": str}
+authority            {"kind": "owner_words", "quote": str} or {"kind": "standing",
+                     "policy_commit": str, "kinds": [str], "review": str}
 verify_argv          the verifier argv that ran
 platform             {"system": str, "machine": str}
 verified_at          UTC timestamp, ISO 8601
