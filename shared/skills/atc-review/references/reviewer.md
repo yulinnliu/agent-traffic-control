@@ -170,7 +170,8 @@ and `atc integrate <task>` takes the reviewed SHA from the newest PASS file.
   `atc test <task> --candidate`,
   read-only host evidence.
 - On a PASS, when the project's adopted process lets a PASS carry an
-  integration instruction, the integration instruction. The Owner runs it
+  integration instruction, the integration instruction. Unless it carries
+  `--standing`, the Owner runs it
   on the exact reviewed SHA, which approves the integration; the holder, a
   coordinator or, in a paste-only setup with no coordinator session, the user
   who counts as one, gives it to the Owner and never to the writer
@@ -190,7 +191,7 @@ and `atc integrate <task>` takes the reviewed SHA from the newest PASS file.
   after `switch main` assesses a dirty checkout and `FF` or `NO_FF`.
 
   When `main` has moved, the topic follows governance `GIT_WORKFLOW.md`
-  § Integrate and § After formal review, and the Owner's command still names
+  § Integrate and § After formal review, and the integration command still names
   the reviewed SHA, for `NO_FF` and for a rebase whose review carries over
   alike. After such a rebase `atc integrate` takes the rebased tip from the
   task's branch and records it as `reviewed`, with the reviewed SHA as
@@ -204,6 +205,18 @@ and `atc integrate <task>` takes the reviewed SHA from the newest PASS file.
   branch, verifier or timeout. In a repository without managed worktrees, where
   the topic branch lives in the main checkout,
   `git -C <main checkout> switch main` comes before it.
+
+  When `main` holds `policies/standing-integration.yaml`, run
+  `atc integrate <task> --sha <SHA> --standing --check --json` after the
+  candidate run. With no `refusal`, or with one that only names a rebase, end
+  the verdict with `atc integrate <task> --sha <SHA> --standing` instead,
+  unless one of these holds: a rollback would be impossible or conditional; a
+  notice, a screen or a step of use changes that the Owner has not seen; a test
+  is removed or weakened; the change releases something or touches what the
+  project calls critical; the change comes from an outside pull request; a
+  finding or an open item needs the Owner's word; or you doubt any of them.
+  Then the last line is the command without `--standing`, and the verified line
+  names the reason. You never run it without `--check`.
 
   Cleanup never rides on a PASS: it follows governance `DELIVERY.md`
   § Close-out. A conditional PASS or FAIL carries no integration

@@ -40,8 +40,9 @@ deployment authority. One aircraft per runway.
 `<harness>:<ID>` as the git worktree lock reason. Any tool reads it from
 git; a mismatch stops the resume.
 
-**Owner.** The person who holds a task's authority. Only the Owner approves
-an integration, by running its command.
+**Owner.** The person who holds a task's authority. Only the Owner approves an
+integration, by running its command, or beforehand for kinds of work
+(governance `GIT_WORKFLOW.md` § Standing authorization).
 
 **Subagent.** An agent spawned by a session inside the same harness. Not a
 writer: it inherits the parent's bound branch and authority, never publishes,

@@ -91,9 +91,10 @@ missing lock, `PATH_UNSAFE` and `CANDIDATE_LEFTOVER` are findings.
 
 - Use the absolute path `create` or `resume` prints, and run Git as
   `git -C <path> ...`.
-- The Owner integrates the reviewed task with `atc integrate ID` against the
-  main checkout; integration does not close the task. Run `atc task close ID`
-  after it.
+- The Owner, or for pre-authorized work the coordinator with `--standing`,
+  integrates the reviewed task with `atc integrate ID` against the main
+  checkout; integration does not close the task. Run `atc task close ID` after
+  it.
 - Run `close` from a working directory outside the worktree, as its own call
   after the last command that ran inside it. A shell still sitting in the
   tree keeps the directory busy and `close` reports `PERMISSION_DENIED`; leave

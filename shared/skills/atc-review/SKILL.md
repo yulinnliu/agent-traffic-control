@@ -27,7 +27,8 @@ Everything you send is a **cold read**: the receiving session has this skill
 and the message, nothing else.
 
 The **Owner** is the person who holds the task's authority. Only the Owner
-approves an integration, by running its command.
+approves an integration, by running its command, or beforehand for kinds of
+work (governance `GIT_WORKFLOW.md` § Standing authorization).
 
 Integration runs through `atc integrate` in every project. Project specifics
 (the checkout a session works in, stricter integration gates, required
@@ -199,13 +200,14 @@ version of it, and after that group's commit restore the final one with
 ## Writer: after a PASS
 
 A PASS ends the writer's work on the reviewed SHA. The Owner runs the
-integration and the push, and the holder closes the task out (governance
-`GIT_WORKFLOW.md` § Owner-run commands, `DELIVERY.md` § Close-out); the
-writer runs neither and is sent neither.
+integration and the push, or the coordinator a pre-authorized integration, and
+the holder closes the task out (governance `GIT_WORKFLOW.md` § Owner-run
+commands, `DELIVERY.md` § Close-out); the writer runs neither and is sent
+neither.
 
 - When the holder reports that `main` moved and the check's `hint` names a
   rebase, rebase the topic branch onto `main` and give the holder the
-  rebased tip; the Owner's command keeps naming the reviewed SHA
+  rebased tip; the integration command keeps naming the reviewed SHA
   (`references/reviewer.md` "Reviewer: the verdict block").
   `CARRY_OVER_REFUSED` sends that tip to the reviewer for a fresh review.
 - When the verdict or the holder sends work back, the fix goes in new

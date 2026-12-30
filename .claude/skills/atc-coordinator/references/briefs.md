@@ -13,6 +13,7 @@ holds.
 ```text
 Task: <task ID>
   The task record's ID; its scope and authority are the writer's contract.
+  Keep this line: the hook knows a writer or reviewer session by it.
 Worktree: <worktree path>
   The absolute path of the managed worktree, or the checkout the project's
   AGENTS.md prescribes.
@@ -20,9 +21,9 @@ Plan: <plan section>
   The spec or plan section the task implements, by path and section.
 Rulings: <the Owner's special rulings>
   Present only when the Owner gave any.
-Integration: none. The Owner runs it after the reviewer's PASS; your work
-  ends at the PASS unless the coordinator sends a rebase or the verdict
-  sends work back (atc-review "Writer: after a PASS").
+Integration: none. The Owner or the coordinator runs it after the reviewer's
+  PASS; your work ends at the PASS unless the coordinator sends a rebase or
+  the verdict sends work back (atc-review "Writer: after a PASS").
   Fixed text; it replaces any "do not integrate".
 Read first: <the files to read before starting>
   The worktree's AGENTS.md, the atc-review skill, and any skill the task's
@@ -61,7 +62,8 @@ Hard rules:
 
 ```text
 Task: <task ID>
-  The task record's ID.
+  The task record's ID. Keep this line: the hook knows a writer or reviewer
+  session by it.
 SHA: <full tip SHA>
   The exact tip SHA the step report names. When the coordinator's own
   `atc task update` commits lie on top of it, the new tip, with one line

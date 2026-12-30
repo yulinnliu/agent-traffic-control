@@ -147,9 +147,9 @@ revision and environment under `VERIFICATION.md`.
 
 Before its step report the writer runs `atc integrate <task> --sha <tip> --check`
 and puts the verdict token in the report. On `REBASE_REQUIRED` or `OVERLAP` it
-rebases onto `main` itself and reports the new tip. The Owner's later run is
-the integration's authority (§ Task and authority), so the check reports none
-as missing.
+rebases onto `main` itself and reports the new tip. The Owner's later run, or
+§ Standing authorization, is the integration's authority (§ Task and
+authority), so this check reports none as missing.
 
 Published history follows the publication restrictions below. After formal
 review, use the frozen-history and integration rules below; a task-authorized
@@ -203,12 +203,13 @@ by `DELIVERY.md`.
 
 Integration needs current explicit `integrate_main` authority plus any stricter
 repository/project approval. Review approval and integration authority are
-separate prerequisites that may be granted in one owner statement. Once both
-are present, enter the repository's integration queue below, re-check `main`,
-and select the first matching row to identify the integration revision.
-Complete required verification under `VERIFICATION.md`, including its
-documentation-only exception, before advancing `main`; then recheck the source
-and target refs immediately before the update.
+separate prerequisites that may be granted in one owner statement. For
+pre-authorized work the authority is § Standing authorization. Once both are
+present, enter the repository's integration queue below, re-check `main`, and
+select the first matching row to identify the integration revision. Complete
+required verification under `VERIFICATION.md`, including its documentation-only
+exception, before advancing `main`; then recheck the source and target refs
+immediately before the update.
 
 `atc integrate` executes this table: each row maps to one verdict, `STOP`
 with its reason code for a stop row, `FF` for the fast-forward row and `NO_FF`
@@ -229,7 +230,8 @@ verdict, a reason code, the project, branch, tip and task binding; `--json`
 carries the full evidence. Its verdict is a topology decision; integration still
 requires the authority and verification steps of this section. The check
 needs no authority (`Task and authority`). After the reviewer's PASS the check
-runs before the Owner is asked:
+runs before the Owner is asked, or with `--standing` before the coordinator
+integrates:
 
 ```text
 atc integrate <task> --check
@@ -469,36 +471,40 @@ An integration interrupted after `main` moved is finished by the same command,
 which reports `RECOVERED`, or by the repository's next integration; its line
 keeps the task and authority of the interrupted run.
 
-The Owner runs every integration; the workspace's hard-deny policy denies an
-agent `atc integrate` but `--check` and `--help`. The Owner running the
-command is the authority, after the reviewer's unconditional PASS on the
-exact SHA; the run records the decision label
-`Owner run: approve integration` as its quote, and no local artifact attests
-it. The coordinator gives the Owner the command (§ Owner-run commands), never
-runs it and never relays it to a writer. A record's `authority` grants
-nothing by itself; only the coordinator, who hears the Owner, writes it.
+The Owner runs every integration but those of § Standing authorization; the
+workspace's hard-deny policy denies an agent any other `atc integrate` but
+`--check` and `--help`. The Owner running the command is the authority, after
+the reviewer's unconditional PASS on the exact SHA; the run records the
+decision label `Owner run: approve integration` as its quote, and no local
+artifact attests it. The coordinator gives the Owner the command (§ Owner-run
+commands), never runs it in the Owner's place and never relays it to a writer.
+A record's `authority` grants nothing by itself; only the coordinator, who
+hears the Owner, writes it.
 
 In a paste-only setup with no coordinator session, the user runs the
 command themself.
 
 Each integration line of `integrations.jsonl`, the lines with a
 `candidate_sha`, carries `task`, `records_only` and
-`authority`: `{"kind": "owner_words", "quote": ...}` or `{"kind": "sync"}`
-for a governance sync commit; `{"kind": "record", "task_id": ...}` and
-`{"kind": "unclassified"}` remain values readers accept in existing logs. A squash
-line also carries `kind: squash` (§ Explicitly authorized squash). A records-only integration that binds several tasks
-writes one line per task with the same candidate, and every records-only line
-carries `main_before`. The log's other lines are not integration lines and
-carry no `candidate_sha`, `records_only` or `authority`: supplement lines
-(`kind: commits`, § Integrate) and the `report` lines `atc task close`
-writes at close-out (`kind: report`).
+`authority`: `{"kind": "owner_words", "quote": ...}`,
+`{"kind": "standing", "policy_commit": ..., "kinds": [...], "review": ...}` for
+§ Standing authorization, or `{"kind": "sync"}` for a governance sync commit;
+`{"kind": "record", "task_id": ...}` and `{"kind": "unclassified"}` remain
+values readers accept in existing logs. A squash line also carries
+`kind: squash` (§ Explicitly authorized squash). A records-only integration
+that binds several tasks writes one line per task with the same candidate, and
+every records-only line carries `main_before`. The log's other lines are not
+integration lines and carry no `candidate_sha`, `records_only` or `authority`:
+supplement lines (`kind: commits`, § Integrate) and the `report` lines
+`atc task close` writes at close-out (`kind: report`).
 
 ### Owner-run commands
 
-After the reviewer's PASS and the check above, the coordinator gives the
-Owner each command to run, one at a time: the integration, and after
-`atc push <project> --check` the push of `main` (§ Publication boundary). Each
-is one line that runs unchanged in PowerShell and in a POSIX shell:
+After the reviewer's PASS and the check above, the coordinator gives the Owner
+each command that § Standing authorization does not leave to the coordinator,
+one at a time: the integration, and after `atc push <project> --check` the push
+of `main` (§ Publication boundary). Each is one line that runs unchanged in
+PowerShell and in a POSIX shell:
 
 - one command, with no `cd`, `&&`, `;`, pipe, redirection or variable;
 - a checkout named by `git -C "<drive>:/<path>"`, the Windows drive path
@@ -520,6 +526,33 @@ holds a line with the task and the reviewed SHA whose `candidate_sha` is
 refs/heads/main` names the pushed SHA or a descendant of it. Until then the
 command waits on the Owner; a stop's token and `hint` (§ Command results)
 decide what follows, and the Owner's decision binds the SHA it named.
+
+### Standing authorization
+
+A project's Owner may pre-authorize kinds of work in
+`policies/standing-integration.yaml` on `main`, a file that only an
+integration the Owner ran changes. For a task whose whole range falls under
+those kinds, the project's coordinator runs
+`atc integrate <task> --sha <40-character SHA> --standing` after the
+reviewer's unconditional PASS on that SHA and a passed candidate run, and
+reports it to the Owner. A writer, a reviewer and a subagent never run it.
+
+It holds only when the Owner opened the task and no question to the Owner is
+open. The reviewer's or the coordinator's doubt is enough to give the task to
+the Owner. `atc` refuses what it can check and records the authority as
+`standing`. The review file, the test level, the Owner's opening of the task
+and the absence of a question are declarations of the agents that made them.
+
+These stay the Owner's: push, tag, release, installation, signing,
+credentials and authorizations; work whose rollback is impossible or
+conditional; a notice, screen or step of use the Owner has not seen; release
+commits; a `strict` task; and what the project's file names.
+
+When the Owner withdraws it, the session that hears it runs
+`atc standing --stop` at once. An integration that has not moved `main` stops
+and goes to the Owner; one that has is reported and stands until the Owner
+decides. Only the Owner resumes. A project without the file has no standing
+authorization, and the Owner runs each of its integrations.
 
 ## Integration verifier source
 
@@ -666,9 +699,9 @@ codes are in `shared/conformance/CLI.md` § Exit codes:
 | Exit | Meaning |
 | --- | --- |
 | 0 | Integrated, or a `CHECK FF` or `CHECK NO_FF` line |
-| 1 | Stopped before a candidate exists: a preflight `STOP` verdict, a missing `## Integration verification` section, ref drift found before the candidate, a failed fetch, a local `main` behind or diverged from `origin/main`, a required rebase, a refused carry-over, or a start inside `atc run` (`HOST_NESTED`) |
+| 1 | Stopped before a candidate exists: a preflight `STOP` verdict, a missing `## Integration verification` section, ref drift found before the candidate, a failed fetch, a local `main` behind or diverged from `origin/main`, a required rebase, a refused carry-over, a start inside `atc run` (`HOST_NESTED`), or a condition of § Standing authorization that does not hold |
 | 2 | `ERROR`: an invalid invocation or a Git or runtime fault |
-| 3 | Stopped by a wait for the verification's start past its limit (`VERIFIER_TURN_TIMEOUT`), before a candidate exists, or stopped after the candidate exists: the verifier failed or timed out, its wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) passed its limit and left the candidate unjudged, the candidate changed, or the refs drifted before the update, each with `main` unchanged; or a required recovery, where `main` or its checkout no longer matches the candidate after the update, found by that update or at the start of a later run; or an integration whose candidate is on `main` and whose line could not be written to `integrations.jsonl`, found by that integration or at the start of a later run |
+| 3 | Stopped by a wait for the verification's start past its limit (`VERIFIER_TURN_TIMEOUT`), before a candidate exists, or stopped after the candidate exists: the verifier failed or timed out, its wait for the host's test workers (`WORKER_WAIT_TIMEOUT`) passed its limit and left the candidate unjudged, the candidate changed, the refs drifted or standing authorizations were stopped before the update, each with `main` unchanged; or a required recovery, where `main` or its checkout no longer matches the candidate after the update, found by that update or at the start of a later run; or an integration whose candidate is on `main` and whose line could not be written to `integrations.jsonl`, found by that integration or at the start of a later run |
 
 The first stderr line of a refusal takes one of these forms:
 
@@ -696,6 +729,8 @@ The first stderr line of a refusal takes one of these forms:
 | Ref drift, before the candidate or before the update | Run again; the preflight reassesses the table against the new refs |
 | Verifier failed or timed out, or the candidate changed | Correct the cause on the topic branch with a new commit and re-review it, or correct the project's verifier, then run again |
 | Wait for the host's test workers or for the verification's start passed its limit | Run again once the host is free; `atc doctor -v` names what holds the workers and what runs and waits on the host |
+| Not pre-authorized, or standing authorizations stopped | Give the Owner the command of § Owner-run commands |
+| No reusable candidate run under `--standing` | Run `atc test <task> --candidate`, then run again |
 | Required recovery | Reconcile `main` and its checkout with the retained candidate ref the detail names before any other integration of this repository |
 | Ledger not written | Make the ledger the detail names writable, then run the same command again; it writes the line from the retained recovery ref |
 

@@ -21,8 +21,10 @@ After a compaction, or whenever this text may be stale, invoke this skill and
 `references/reviewer.md`, and follow their current text on disk, not a
 remembered version.
 
-The coordinator never runs the integration or the push of `main` in the
-Owner's place. The Owner runs each command against an exact SHA (governance
+The coordinator never runs the integration or the push of `main` in the Owner's
+place. Work the Owner pre-authorized is the one exception for the integration
+(step 5, governance `GIT_WORKFLOW.md` § Standing authorization); the push has
+none. The Owner runs each command against an exact SHA (governance
 `GIT_WORKFLOW.md` § Owner-run commands).
 
 ## Clearances and standard procedure
@@ -31,14 +33,17 @@ The coordinator runs the standard procedure of this skill on its own and asks
 the Owner only for a clearance.
 
 - **Clearances, the Owner's:** opening a task, on the Owner's word for that
-  work, which the record's `decisions` quote; the integration of each `main` SHA; every
-  push, tag and publication; a ruling on scope or design; a governance
-  change; a deletion outside the standard close-out.
+  work, which the record's `decisions` quote; the integration of each `main`
+  SHA the Owner did not pre-authorize; every push, tag and publication; a
+  ruling on scope or design; a governance change; a deletion outside the
+  standard close-out.
 - **Standard procedure, no question:** the worktree and the task record once
   the Owner has said to open it; the
   writer and reviewer sessions; relaying reports and verdicts; the fix
   re-review; `atc integrate <task> --check`; `atc push --check`;
-  `atc task close` and archive (step 6). Each is reported once done.
+  `atc integrate <task> --sha <SHA> --standing` for a verdict that ends with
+  it; `atc standing --stop` when the Owner withdraws it; `atc task close` and
+  archive (step 6). Each is reported once done.
 
 ## Stops
 
@@ -46,7 +51,7 @@ Each of these stops the task until it is resolved, and is reported to the
 Owner with what was observed:
 
 - **SHA mismatch.** The tip the writer reported, the SHA the verdict names
-  and the SHA the Owner's command names must be one SHA, and the `--json`
+  and the SHA the integration command names must be one SHA, and the `--json`
   check and the `integrations.jsonl` line must show it in full.
   When the brief named a tip with only the coordinator's
   `atc task update` commits on top of the reported SHA, the brief's tip
@@ -159,7 +164,22 @@ decisions), so no file maps the two.
    never a transcription of the verdict, and relay findings to the writer as
    the same path; never review the work yourself. Done when the verdict's
    file is there and read whole.
-5. **Hand the Owner the integration.** A PASS does not by itself trigger an
+5. **Hand the Owner the integration.**
+
+   **Pre-authorized work.** When the verdict's last line carries `--standing`,
+   the Owner opened the task and no question to the Owner is open, run
+   `atc integrate <task> --sha <SHA> --standing --check --json`. With no
+   `refusal`, run the same command without `--check --json` yourself, from this
+   session and never through a subagent, read the line as below, and go on to
+   step 6. Report to the Owner in one message: the task and what changed, the
+   kinds that matched, the integrated SHA, that it is not pushed, and
+   `git revert` of its commits as the way back. On `NOT_VERIFIED` run
+   `atc test <task> --candidate --sha <SHA>` first. On any refusal that names a
+   rebase, follow the bullet on it below. On `NOT_PREAUTHORIZED`,
+   `STANDING_STOPPED`, a refusal of the hook or the harness, or in doubt, hand
+   the Owner the command as below, without `--standing`.
+
+   A PASS does not by itself trigger an
    integration. On a PASS that carries an integration instruction, run
    `atc integrate <task> --sha <SHA> --check --json`; it needs no authority
    (governance `GIT_WORKFLOW.md` § Integrate).
@@ -185,9 +205,9 @@ decisions), so no file maps the two.
      § Command results); a `hint` that names a re-review goes back to the
      reviewer before the Owner gets a command.
 
-   The Owner runs the command; you never run it and never send it to the
-   writer. A reply that the command ran is not its completion: at your next
-   turn read Git as § Owner-run commands states. Then:
+   The Owner runs a command without `--standing`; you never run it, and you
+   send neither form to the writer. A reply that the command ran is not its
+   completion: at your next turn read Git as § Owner-run commands states. Then:
    - Done: compare the line. `FF` matches when `candidate_sha` equals the
      line's `reviewed`; `NO_FF` when the candidate's second parent is
      `reviewed` and its first parent `main_before`. `reviewed` is the

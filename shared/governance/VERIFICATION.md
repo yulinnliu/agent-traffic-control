@@ -372,8 +372,9 @@ project's manually dispatched remote CI, is the safety net.
 
 A verdict's first line is the verdict token, then one line per finding
 (severity, `file:line`, required fix), the verified items as one line, and no
-narrative. A PASS ends with the runnable
-`atc integrate <task> --sha <sha>` line, except where the project's
+narrative. A PASS ends with the runnable `atc integrate <task> --sha <sha>`
+line, with `--standing` when `GIT_WORKFLOW.md` § Standing authorization covers
+the task and nothing in the review needs the Owner, except where the project's
 process gives a PASS no integration instruction or the reviewer's
 `atc integrate --check` refuses one; such a PASS ends with that refusal's
 reason and next step instead.
