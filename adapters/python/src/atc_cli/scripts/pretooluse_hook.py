@@ -29,6 +29,7 @@ STARTED = time.monotonic()
 try:  # a helper that cannot load makes main deny every call
     import globs
     import hook_state
+    import session_brief
     import shell_words as g
     import write_targets as w
 except Exception as exc:
@@ -294,6 +295,16 @@ def command_denial(table: dict, tool: str, text: str, harness: str, cwd: str, ba
     return None
 
 
+def for_caller(table: dict, payload: dict, text: str) -> dict:
+    """``table`` as it binds the Claude Code session that sent ``payload``: a lead session's call meets no
+    ``lead_session`` rule. The transcript is read only when ``text`` may meet one."""
+    rules = [rule for rule in table["commands"] if rule.get("lead_session")]
+    if (not any(not rule.get("with_args") or any(arg in text for arg in rule["with_args"]) for rule in rules)
+            or not session_brief.lead_session(payload)):
+        return table
+    return {**table, "commands": [rule for rule in table["commands"] if not rule.get("lead_session")]}
+
+
 # Paths
 
 
@@ -467,6 +478,8 @@ def decide(payload: dict, table: dict, harness: str) -> str | None:
     text = tool_input.get("command", "")
     if isinstance(text, list):  # an argv list keeps each word's boundary through POSIX quoting
         text = shlex.join(str(word) for word in text)
+    if harness == "claude":
+        table = for_caller(table, payload, text)
     background = bool(tool_input.get("run_in_background"))
     changes = worktree_targets(table, tool, text, cwd) if harness == "claude" else []
     stays = cd_denial(tool, changes, cwd) if carries_over(payload, os.environ) else None

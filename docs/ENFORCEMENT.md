@@ -34,9 +34,9 @@ command under the release pin (`shared/conformance/CLI.md` § Release pin).
 Capability ids (`capabilities.deny`) have no harness-native form; they bind
 through review, project CI and the runtime adapter.
 
-A command entry carrying `with_args`, `unless_args`, `push_targets` or
-`background` is hook-only: none of these outputs renders it, since a prefix
-rule would deny more than it means. The PreToolUse hook below enforces it.
+A command entry carrying `with_args`, `unless_args`, `push_targets`,
+`background` or `lead_session` is hook-only: none of these outputs renders it,
+since a prefix rule would deny more than it means. The PreToolUse hook below enforces it.
 
 ## Filesystem rules
 
@@ -168,6 +168,7 @@ first 16 hex digits `<m>` of the sha256 of the map's absolute path:
 | `baseline-<m>.json` | the effective table, which only tightens | `atc guard --install` and `--reset`; the hook writes baseline ⊕ fresh |
 | `table-<m>.json` | the key and the effective table, or a failure cached by key (**Failure** below), of the last composition | the hook |
 | `compose-<m>.lock` | a one-byte lock | the hook, `--install`, `--reset` |
+| `standing-stop-<m>.json` | when standing authorizations were stopped, present while they are (`WORKFLOW.md` § 5); the hook does not read it | `atc standing --stop`; `--resume` removes it |
 
 The key holds the map's sha256, each Git input's `main` SHA, a workspace
 policy file's sha256, the values of the variables `agent_write_roots`
@@ -191,7 +192,7 @@ reset drops and the write roots a reset puts in effect in a line each. A failure
 missing or invalid baseline or a damaged cache never touches the baseline.
 Loosening takes the Owner's `atc guard --reset`.
 
-**Command entries.** The schema adds four hook-only fields to a
+**Command entries.** The schema adds five hook-only fields to a
 `commands.deny` entry; all the conditions of one entry hold for it to deny:
 
 | Field | Denies when |
@@ -200,6 +201,12 @@ Loosening takes the Owner's `atc guard --reset`.
 | `unless_args` | none of these arguments, or `<arg>=...`, follows the prefix |
 | `push_targets` | the `git push` may update one of these branches |
 | `background` | the command runs in the background |
+| `lead_session` | the caller is not shown to be a lead session: a Claude Code session that is no subagent and whose first user message, within the transcript's first 1 MiB, has no line `Task: <ID>` |
+
+The hook reads the transcript (the payload's `transcript_path`) only for a call
+whose text holds one of the entry's `with_args`, or for every shell call when
+the entry has none. A transcript that is missing, cannot be read or shows no
+user message there makes no lead session, and neither does any Codex call.
 
 **Matching.** Each Bash or PowerShell call splits into simple commands at
 any depth, with the lexers of `shell_words.py`. Before an argv compares, token
@@ -608,6 +615,12 @@ Known limits, which the hook allows:
   a variable (`r\m`, `$c`, `$(echo rm)`), `function` and `alias` bodies,
   `CDPATH`, and wrappers outside the list above (`winpty`, `busybox`,
   `parallel`, `watch`, `command -p`).
+
+- What `lead_session` cannot see, so that the call passes: a writer's or a
+  reviewer's session started by hand without a brief, or whose brief was pasted
+  after another first message, a fork of a coordinator's session, which inherits
+  its first message, and a transcript an agent edited on purpose. In Codex no payload shows a role, so a coordinator there is refused
+  too.
 
 **Worktree cd.** In Claude Code, a top-level Bash `cd`/`pushd`, or any
 PowerShell location change, into a worktrees root is refused when it stays

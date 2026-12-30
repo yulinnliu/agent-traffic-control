@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 import pretooluse_hook as hook
+import session_brief
 
 pytestmark = pytest.mark.unit
 
@@ -1920,3 +1921,91 @@ def test_a_deny_that_cannot_be_written_ends_with_exit_2(tmp_path, stderr_open, u
     assert run.returncode == 2
     if stderr_open:
         assert run.stderr.startswith(b"Refused: ") and b"Exception ignored" not in run.stderr
+
+
+# A rule for every caller but a lead session (docs/ENFORCEMENT.md § PreToolUse hook, Command entries)
+
+STANDING = "atc integrate DEMO-0001 --sha abc --standing"
+LEAD_RULES = [
+    {"id": "atc-integrate", "argv_prefix": ["atc", "integrate"], "unless_args": ["--check", "--standing"]},
+    {"id": "standing", "argv_prefix": ["atc", "integrate"], "with_args": ["--standing"], "unless_args": ["--check"],
+     "lead_session": True},
+    {"id": "git-reset-hard", "argv_prefix": ["git", "reset", "--hard"]},
+]
+
+
+def user(content: object, **fields: object) -> str:
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}, **fields})
+
+
+def called(transcript: object, command: str = STANDING, harness: str = "claude", rules: list[dict] | None = None,
+           **fields: object) -> str | None:
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": CWD, **fields}
+    if transcript is not None:
+        payload["transcript_path"] = str(transcript)
+    return hook.decide(payload, table(commands=rules or LEAD_RULES), harness)
+
+
+BRIEF = "You are the writer.\n\nTask: DEMO-0001\n"
+OPENED = {
+    "a string": [user("Coordinate the next task.")],
+    "text blocks": [user([{"type": "image"}, {"type": "text", "text": "Coordinate the next task."}])],
+    "behind other lines": ['{"type": "summary"}', "not json", "[]", user("Task: DEMO-0001", isMeta=True), user("Hello.")],
+    "behind a message without text": [user([{"type": "tool_result", "content": "x"}]), user("Hello.")],
+    "a task named in a sentence": [user("Open DEMO-0001. The Task: DEMO-0001 line comes later.")],
+    "a brief in a later message": [user("Hello."), user(BRIEF)],
+}
+NOT_LEAD = {
+    "a brief": [user(BRIEF)],
+    "a brief in text blocks": [user([{"type": "text", "text": "Hello."}, {"type": "text", "text": BRIEF}])],
+    "an indented brief": [user("Hello.\n  Task: DEMO-0001\n")],
+    "no user message": ['{"type": "summary"}'],
+    "only a message of the harness": [user("Hello.", isMeta=True)],
+    "nothing": [],
+}
+
+
+@pytest.mark.parametrize("lines", OPENED.values(), ids=OPENED)
+def test_a_lead_session_meets_no_lead_session_rule(tmp_path, lines):
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert called(path) is None
+    assert "`atc-integrate`" in called(path, "atc integrate DEMO-0001 --sha abc")
+    assert "`git-reset-hard`" in called(path, STANDING + " && git reset --hard")
+
+
+@pytest.mark.parametrize("lines", NOT_LEAD.values(), ids=NOT_LEAD)
+def test_a_session_not_shown_to_be_a_lead_session_is_refused(tmp_path, lines):
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert "`standing`" in called(path)
+    assert called(path, STANDING + " --check") is None
+
+
+def test_a_subagent_codex_and_an_unreadable_transcript_are_no_lead_session(tmp_path):
+    path = tmp_path / "t.jsonl"
+    path.write_text(user("Hello.") + "\n", encoding="utf-8")
+    assert called(path) is None
+    assert "`standing`" in called(path, agent_id="a1")
+    assert "`standing`" in called(path, harness="codex")
+    for missing in (None, "", tmp_path, tmp_path / "gone.jsonl", "a\0b"):
+        assert "`standing`" in called(missing), missing
+
+
+def test_the_first_message_counts_only_within_the_limit(tmp_path, monkeypatch):
+    path, first = tmp_path / "t.jsonl", user("Hello.")
+    path.write_text(first + "\n" + user("later") + "\n", encoding="utf-8", newline="\n")
+    monkeypatch.setattr(session_brief, "LIMIT", len(first) + 1)
+    assert called(path) is None
+    monkeypatch.setattr(session_brief, "LIMIT", len(first) - 1)
+    assert "`standing`" in called(path)
+
+
+def test_the_transcript_is_read_only_for_a_call_that_may_meet_the_rule(monkeypatch):
+    asked = []
+    monkeypatch.setattr(session_brief, "lead_session", lambda payload: asked.append(payload) or True)
+    assert called("t", "git status") is None and called("t", "atc integrate DEMO-0001 --check") is None
+    assert asked == []
+    assert called("t") is None and len(asked) == 1
+    every = [{"id": "any", "argv_prefix": ["gh"], "lead_session": True}]
+    assert called("t", "gh pr list", rules=every) is None and len(asked) == 2

@@ -1,0 +1,9 @@
+{
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "atc integrate DEMO-0001 --sha 0123456 --standing"
+  },
+  "cwd": "C:\\ws\\repo",
+  "transcript_path": "transcript.jsonl",
+  "agent_id": "a1"
+}
