@@ -395,7 +395,8 @@ def build_parser(command: str) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atc remove", allow_abbrev=False, **cli_conventions.form(
         "Unregister a project after a y/N question: drop its workspace.yaml entry and skill_harnesses setting and "
         "an empty worktrees/NAME/.",
-        "Never deletes projects/NAME/, its state directory, the project's ATC-managed files or its task records.",
+        "The Owner's command; an agent runs only --check. Never deletes projects/NAME/, its state directory, the "
+        "project's ATC-managed files or its task records.",
         exit="0 removed, or under --check listed; 1 STOP (worktrees present, declined); 2 ERROR", see=see))
     parser.add_argument("name", metavar="NAME", help="the registered project")
     parser.add_argument("--check", action="store_true", help="list what the run would change; change nothing")

@@ -44,6 +44,9 @@ git; a mismatch stops the resume.
 integration, by running its command, or beforehand for kinds of work
 (governance `GIT_WORKFLOW.md` § Standing authorization).
 
+**Harness.** The agent tool a session runs in, such as Claude Code or Codex.
+A task's worktree and branch names carry it as `claude`, `codex` or `dsh`.
+
 **Subagent.** An agent spawned by a session inside the same harness. Not a
 writer: it inherits the parent's bound branch and authority, never publishes,
 and its output is the parent's intermediate result, not a handoff.
@@ -57,11 +60,31 @@ narrative.
 task, repository, base SHA, branch, target SHA, scope, validation, risks and
 authority used. Once declared, the published ref is frozen.
 
+**Step report.** What the writer hands over at the end of a step: the exact
+commit, the test results and what is open. `atc task report` writes it under
+`~/.atc/reports/`, and the review starts from it.
+
+**Frozen.** Of a commit: no longer amended, squashed or rebased, so a
+correction is a new commit on top. A step report sent for review freezes its
+commits until the verdict: a FAIL opens them again, a PASS keeps them frozen.
+Publication freezes a commit too (governance `GIT_WORKFLOW.md` § Before formal
+review).
+
 **WIP checkpoint.** A labelled non-final git-ref handoff of unfinished work.
 Not a Revision Delivery; the receiver rechecks the ref before touching it.
 
 **Change-set handoff.** Delivery for an executor without a materialised
 checkout, carrying the change as a set rather than a ref.
+
+**Candidate.** The commit `main` would get from integrating a reviewed one,
+checked out in a worktree of its own. `main` moves to it only after its check
+passes.
+
+**Verifier.** The command a project names under `## Integration verification`
+in its `AGENTS.md`. It decides whether a candidate passes.
+
+**Scratch.** A disposable directory outside the repository for a test run or
+an exported tree, registered to its task. `atc task close` deletes it.
 
 **FF, NO_FF, STOP.** The three integration verdicts: fast-forward, merge
 commit, or stop because the mainline moved or conflicts appeared.

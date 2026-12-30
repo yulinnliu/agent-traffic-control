@@ -208,6 +208,11 @@ whose text holds one of the entry's `with_args`, or for every shell call when
 the entry has none. A transcript that is missing, cannot be read or shows no
 user message there makes no lead session, and neither does any Codex call.
 
+In a policy the hook reads, which is every one but `standing-integration.yaml`,
+a field the installed `atc` does not know is `POLICY_INVALID`, so the hook
+denies every call (**Failure**). To use a field a release added, first upgrade
+`atc` on every host that reads the policy, then change the policy.
+
 **Matching.** Each Bash or PowerShell call splits into simple commands at
 any depth, with the lexers of `shell_words.py`. Before an argv compares, token
 by token, with a rule's `argv_prefix`:

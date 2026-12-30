@@ -346,6 +346,12 @@ a denied command in one more spelling; a file only ATC reads and can rebuild;
 the adapter's internal modules and script paths; `atc-maintain`, which serves
 this repository's maintainers.
 
+An older `atc` refuses a policy field that a later release added. In
+`standing-integration.yaml` that stops the pre-authorized integrations; in any
+other policy it makes the hook deny every call (`docs/ENFORCEMENT.md`
+§ PreToolUse hook, **Command entries**). Upgrade `atc` on every host first, then
+change the policy.
+
 A change to the text of `shared/governance/` or `shared/skills/` is not by
 itself breaking, also when it changes a rule: a project takes it by
 `atc sync`, at a revision it pins. The release notes list it under
