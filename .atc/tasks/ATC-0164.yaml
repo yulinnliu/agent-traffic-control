@@ -1,0 +1,25 @@
+task_id: ATC-0164
+title: Let a coordinator integrate the kinds of work the Owner pre-authorized
+repository: yulinnliu/agent-traffic-control
+base_sha: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+scope: 'Today the Owner runs every integration. Give a project''s Owner a way to pre-authorize kinds of work, so that the project''s coordinator integrates such a task itself and then reports it. Everything else stays as it is. Design first, in docs/design/ATC-0164.md; no rule, policy, hook or code changes before the Owner approved the design. The design settles: - The conditions that always hold: the Owner opened the task, an unconditional PASS on the exact SHA, a passed candidate run of that SHA, no open question to the Owner, and a kind of work the Owner pre-authorized for this project. In doubt the Owner is asked. - Where the pre-authorization stands and who can write it, how a task gets its kind, and what `atc integrate` checks itself. The task record and the verdict file are written by agents, so the design says for each condition what is proven and what is only declared. - The opening in the hard-deny policy and the hook: as narrow as it can be, for the coordinator alone; writers
+  and reviewers stay denied. How the tools tell a coordinator from them is a question the design answers with evidence, or it says that they cannot. - What the integration record shows instead of the Owner''s words, so that a later reader tells a standing authorization from a direct approval. - How the Owner withdraws it with one word, and what then happens to a task on its way. - What always stays with the Owner: push, tag, release, install, signing, credentials, authorizations; work after which a rollback is impossible or conditional; notices, screens or steps the Owner has not seen; release commits; and what a project names as critical. Whether changes to governance, permissions and hooks in this repository are among them is a choice for the Owner. - A project that pre-authorizes nothing behaves as today. Which projects use it, and with which kinds, is each project''s own later decision. Then the implementation as later steps of this task: governance GIT_WORKFLOW.md (Integrate, Owner-run
+  commands) through GOVERNANCE_CHANGES.md, the policy schema and hook, `atc integrate`, its record and conformance fixtures, the atc-coordinator skill, docs.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: a8fd4e618b84468a121ed8e96da3cfaecafa6bae
+branch: claude+ATC-0164
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-30: 「開 task」, to the coordinator''s proposal to open this task and start with a design.'
+- 'Relayed by another project''s coordinator, the Owner in its session on 2026-12-30: 「我不想要我還要一直介入」, 「應該是你會建議我哪些能預先授權那些可以整合」, and 「照建議改」 to a list written for that project. The kinds of that list are an example here, not a ruling for every project.'
+- 'Owner 2026-12-30: 「三個都照建議」, on the three choices of docs/design/ATC-0164.md § 1. Choice 1, option A: governance, permissions, hooks and skills always stay with the Owner in this repository.'
+- 'The same answer, choice 2, option A: a project may name any kind of work, but never a `strict` task.'
+- 'The same answer, choice 3, option A: subagents and sessions started with a task brief are refused. The answer settles the three choices; the design as a whole still needs its review and the Owner''s approval before any rule, policy, hook, skill or code changes.'
+- 'Owner 2026-12-30: 「核准，開始寫」, approving the design docs/design/ATC-0164.md as reviewed at 11b48a2555b075e66ed50f1217b7e3d5f01d5a9c, its governance text in § 11 included. Step 1 starts; the opening of the policy (step 3) stays a later integration of the Owner.'
