@@ -76,8 +76,14 @@ file again (`docs/TESTKIT.md` § Input evidence).
 - **Identity.** `{"kind": "test-file", "file", "marker", "selector",
   "platform", "time_slack", "dependency_inputs"}`: the test file by its path
   from the repository's top, the category expression it ran under, and what
-  else decides its outcome. The verifier argv is not part of it, so a run of
-  `atc test` and a verifier's stage share records.
+  else decides its outcome. `selector.version` is the testkit whose verifier
+  may take the record. A verifier writes and looks up its own version.
+  `atc test` writes the version the repository's `vendor/atc-testkit.json` names
+  when that testkit's `atc test` starts tests as its own does, else its own.
+  The verifier argv is not part of the identity, so a run of `atc test` and a
+  verifier's stage share records; `atc test` therefore writes one only for a
+  run in the environment that argv prepares, and none for a file with a
+  skipped test.
 - **Lookup.** A reader lists the records of the identity's name and takes
   the newest whose digest equals the digest of its own commit's tree with
   that record's excluded list left out.
@@ -90,9 +96,8 @@ file again (`docs/TESTKIT.md` § Input evidence).
   verdict: the files run.
 - **Changed identity.** A record holds the identity of the run that wrote it
   and is never rewritten. After a change to an identity field, such as another
-  testkit version or another digest of a dependency file, no lookup finds it,
-  the files run once and write new records, and the old one is deleted by
-  age.
+  digest of a dependency file, no lookup finds it, the files run once and
+  write new records, and the old one is deleted by age.
 
 ## Record
 

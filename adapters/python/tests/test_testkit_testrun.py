@@ -19,6 +19,7 @@ from atc_testkit import (elapsed, inputs, isolation, lines, lint, locations, mut
                          python_toolchain, scratch, stages, stall, testrun, workers)
 from atc_testkit.locations import Refusal
 import pace_setup
+import verifier_twin
 
 TASK = "ATC-0044"
 # A child process runs the scratch run or the mutant run; a refusal is printed as ``TOKEN detail`` with its exit code.
@@ -226,9 +227,7 @@ def test_an_explicit_run_records_no_input_evidence_where_the_same_tree_run_whole
                  ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base"]):
         subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=git_env)
     argv_file = tmp_path / "verify.json"
-    argv_file.write_text(json.dumps([sys.executable, "-c", "import json, os; print(json.dumps({'commit': "
-                                     "os.environ['ATC_INPUTS_OF'], 'excluded': [], 'dependency_files': []}))"]),
-                         encoding="utf-8")
+    argv_file.write_text(json.dumps(verifier_twin.argv()), encoding="utf-8")
     store = inputs.store(inputs.common_directory(repo))
     common = ("run", "--scratch", "ev", "--task", TASK, "--tree", str(repo), "--python", sys.executable,
               "--verifier-argv", str(argv_file))

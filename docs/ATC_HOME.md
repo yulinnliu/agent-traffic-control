@@ -416,8 +416,11 @@ the verifier.
   `~/.atc/cache/uv`, `UV_PYTHON_INSTALL_DIR` as `~/.atc/cache/python`,
   `RUFF_CACHE_DIR` as `~/.atc/cache/ruff` and `PRE_COMMIT_HOME` as
   `~/.atc/cache/pre-commit` (`TESTKIT.md` § Isolated environment), and so do
-  the runs of `atc test ID` and the `uv sync` that builds the environment of
-  its export (§ Checkout).
+  the runs of `atc test ID`, but for the verifier argv that a run starts
+  before its tests, which gets the caller's (`TESTKIT.md` § Input evidence).
+  The `uv sync` that builds the environment of its export (§ Checkout) gets
+  `UV_CACHE_DIR` alone, so the export has the interpreter the integration's
+  verifier takes.
 - A cache entry is safe to delete at any time; the next run downloads it again.
 
 ## Outside the ATC home

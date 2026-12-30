@@ -759,7 +759,7 @@ class StageJob:
     the stage, and its tokens; ``terminate`` ends the tree now, ``close`` ends what is left of it. A sweeper opts
     every process of the Job out of execution-speed throttling until ``close``, and the process's pacer moves the Job
     by the host's pace (docs/TESTKIT.md § Processor use). Elsewhere, and when the Job cannot be made, it only tells
-    the pacer of the tree."""
+    the pacer of the tree. A changed limit of the Job raises ``evidence.SAME_RUN_SINCE``."""
 
     def __init__(self, process) -> None:
         self.handle = None

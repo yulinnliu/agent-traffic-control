@@ -139,8 +139,10 @@ def export(task: Task, sha: str, environ: dict[str, str]) -> tuple[str, str, Pat
         if lock is None:
             raise Refusal("NO_TESTKIT", f"{commit[:12]} has no pyproject.toml with [tool.atc-testkit]",
                           "its tasks use tests: none; the reviewer reads the diff")
+        # uv takes the interpreter from the caller's store, as it does for the verifier `atc integrate` starts.
+        caches = {"UV_CACHE_DIR": locations.cache_directories(environ)["UV_CACHE_DIR"]}
         code = checkout.checkout([commit, "--task", task.id, "--worktree", str(task.source()), "--scratch", name,
-                                  "--lock-dir", lock], {**environ, **locations.cache_directories(environ)},
+                                  "--lock-dir", lock], {**environ, **caches},
                                  say=lambda _line: None)
         if code:
             raise Refusal("SYNC_FAILED", f"building the environment of {name} failed",

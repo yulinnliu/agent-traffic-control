@@ -18,6 +18,7 @@ PINNED = {
     "README.md": "## Status\n\nVersion 0.8.0, the version the Python adapter carries.\n",
     "README.zh-TW.md": "## 狀態\n\n目前版本是 0.8.0，也就是 Python adapter 的版號。\n",
     "adapters/python/atc-testkit/src/atc_testkit/__init__.py": '__version__ = "0.15.0"\n',
+    release.EVIDENCE: 'SAME_RUN_SINCE = "0.15.0"\n',
     "adapters/python/atc-testkit/README.md": "This document describes `atc-testkit` 0.15.0; update it.\n\n"
                                              "Each consumer pins `atc-testkit==0.15.0` in its dependencies.\n",
     "adapters/python/atc-testkit/pyproject.toml": '[project]\nname = "atc-testkit"\ndynamic = ["version"]\n\n'
@@ -297,6 +298,21 @@ def test_an_untagged_version_not_above_the_last_tag_is_not_ahead(repo: Path) -> 
     edit(repo, "atc-manifest.yaml", "0.8.0", "0.7.9")
     put(repo, {"docs/releases/v0.7.9.md": "atc 0.7.9 (atc-testkit 0.15.0)\n"})
     assert "RELEASE_NOT_AHEAD" in tokens(repo)
+
+
+@pytest.mark.integration
+def test_a_mark_above_the_released_version_fails(repo: Path) -> None:
+    """docs/development/RELEASING.md § Check: only for a version that has no tag, and also when it is not found."""
+    edit(repo, release.EVIDENCE, "0.15.0", "0.17.0")
+    assert problems(repo) == [], "the mark names the release being developed"
+    release.main(["prepare", "0.9.0"], root=repo)
+    filled(repo, "0.9.0")
+    testkit = release.TESTKIT_PIN.search((repo / release.TESTKIT_SOURCE).read_text(encoding="utf-8")).group(1)
+    assert problems(repo) == [f"RELEASE_VERSION_MISMATCH SAME_RUN_SINCE 0.17.0 is above atc-testkit {testkit}"]
+    edit(repo, release.EVIDENCE, "0.17.0", testkit)
+    assert problems(repo) == []
+    (repo / release.EVIDENCE).unlink()
+    assert problems(repo) == [f"RELEASE_VERSION_MISMATCH {release.EVIDENCE}: 0 matches of {release.RUN_MARK.pattern}"]
 
 
 @pytest.mark.integration

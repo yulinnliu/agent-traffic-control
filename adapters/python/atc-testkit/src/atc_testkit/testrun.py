@@ -17,7 +17,7 @@ import time
 
 from . import checkout, config, dependents, desktop, elapsed, evidence, import_edge, inputs, isolation, lines, lint, \
     locations, pace, python_toolchain, scratch, stages, stall
-from . import timing
+from . import timing, verifier_environment
 from . import toolchain as toolchains
 from . import workers as host_workers
 from .git import git_env
@@ -597,6 +597,7 @@ def run(argv: Sequence[str], environ: MutableMapping[str, str] | None = None) ->
 
 def _run(args: argparse.Namespace, pytest_arguments: list[str], environ: MutableMapping[str, str]) -> int:
     check_task(args.task)
+    given = dict(environ)
     stages.export_stall(environ)
     root, place = locate_scratch(args.scratch, environ)
     row = _registered_row(root, place)
@@ -631,6 +632,8 @@ def _run(args: argparse.Namespace, pytest_arguments: list[str], environ: Mutable
         if added:
             selected = (elapsed.RELATED, f"{len(paths)} changed paths, {added} declared")
         pytest_arguments = [*chosen, *pytest_arguments]
+    prepared = None if source is None else prepare_evidence(source, Path(args.verifier_argv), tree, place, python,
+                                                            given, environ)
     (place / RUNS).mkdir(exist_ok=True)
     label = LABEL_CHARACTERS.sub("_", args.label)[:40] or "run"
     log = place / RUNS / f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{label}.log"
@@ -660,7 +663,8 @@ def _run(args: argparse.Namespace, pytest_arguments: list[str], environ: Mutable
         outcomes = log.with_suffix(".outcomes.json")
         if source is not None:
             child[inputs.OUTCOMES] = str(outcomes)
-        command = pytest_command(python, tree, place, child, private, pytest_arguments, xdist=sizing.xdist)
+        report = log.with_suffix(".xml") if prepared is not None and prepared.classified is not None else None
+        command = pytest_command(python, tree, place, child, private, pytest_arguments, report, sizing.xdist)
         started, slowed = time.monotonic(), pace.slowed()
         try:
             result: Result | None = _logged(command, tree, child, private, args.timeout, log, args.progress, label)
@@ -677,9 +681,8 @@ def _run(args: argparse.Namespace, pytest_arguments: list[str], environ: Mutable
         for line in lines[-TAIL_LINES:]:
             print(line, flush=True)
     line, code = summary(result, log, pace.slowed_text(slowed, seconds))
-    if source is not None and result is not None and result.code in (0, 1):
-        print(record_inputs(source, Path(args.verifier_argv), outcomes, private,
-                            {key: value for key, value in child.items() if key != inputs.OUTCOMES}), flush=True)
+    if source is not None and prepared is not None and result is not None and result.code in (0, 1):
+        print(record_inputs(source, prepared, outcomes, log.with_suffix(".xml"), private, child), flush=True)
     if result is not None:
         clock = elapsed.Clock.create(args.task, tree_commit(tree, row), RUN_COMMAND, stages.pool_directory(environ),
                                      environ, tree)
@@ -717,9 +720,18 @@ class RunSource:
             unclean = refusal.detail
         return cls(export, row.commit, Path(row.source), unclean, False)
 
+    def differs(self, change: str) -> str:
+        return f"the tree is not {self.commit[:12]} ({change})"
+
     def unclean_after(self) -> str | None:
-        """A worktree's state after the run; an export stays its commit while the scratch is held."""
-        return worktree_unclean(self.top) if self.worktree else None
+        """Why a worktree is no longer its commit after the run, which a commit or a switch may have moved; an
+        export stays its commit while the scratch is held."""
+        if not self.worktree:
+            return None
+        head = git_lines(self.top, "rev-parse", "HEAD")
+        if head != [self.commit]:
+            return f"HEAD is {head[0][:12]}" if head else "git rev-parse failed"
+        return worktree_unclean(self.top)
 
     def classify(self, argv: Sequence[str], env: Mapping[str, str]) -> tuple[list[str], list[str]] | None:
         """The commit's input set as its own verifier classifies it: in the worktree, or in the export with Git
@@ -778,35 +790,61 @@ def worktree_unclean(tree: Path) -> str | None:
     return f"changed: {status[0].strip()}" if status else None
 
 
-def record_inputs(source: RunSource, argv_file: Path, outcomes: Path, private: bool, env: Mapping[str, str]) -> str:
-    """Write an input record for each test file the run passed, when the tree equalled its commit before and after
-    the run; the line that says what was recorded or why nothing was."""
-    unclean = source.clean or source.unclean_after()
-    if unclean:
-        return f"{INPUTS_NOT_RECORDED} the tree is not {source.commit[:12]} ({unclean})"
-    passed = inputs.repository_files(outcomes, source.top, "passed")
-    if not passed:
-        return f"{INPUTS_NOT_RECORDED} no test file passed whole"
+def prepare_evidence(source: RunSource, argv_file: Path, tree: Path, place: Path, python: str,
+                     given: Mapping[str, str], environ: Mapping[str, str]) -> verifier_environment.Prepared:
+    """What ``record_inputs`` needs from before the tests: the commit's classification, when the run has the
+    environment the verifier would have. ``given`` is the caller's environment, ``environ`` the run's own."""
+    if source.clean:
+        return verifier_environment.Prepared(None, source.differs(source.clean))
     try:
         argv = json.loads(argv_file.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return f"{INPUTS_NOT_RECORDED} the verifier argv file {argv_file} cannot be read"
-    classified = source.classify(argv, env)
-    if classified is None:
-        return f"{INPUTS_NOT_RECORDED} the verifier did not classify {source.commit[:12]}'s input set"
-    excluded, dependency_files = classified
+        return verifier_environment.Prepared(None, f"the verifier argv file {argv_file} cannot be read")
+    pointed = toolchains.for_tree(tree).pointed_variables(place)
+    caller = {**verifier_environment.caller(given, config.credential_variables(tree)),
+              **{name: environ[name] for name in pointed if name in environ}}
+    prepared = verifier_environment.prepare(lambda env: source.classify(argv, env), tree, place, python, caller,
+                                            pythonpath_directories(tree))
+    if prepared.classified is None and not prepared.reason:
+        return verifier_environment.Prepared(None, f"the verifier did not classify {source.commit[:12]}'s input set")
+    return prepared
+
+
+def record_inputs(source: RunSource, prepared: verifier_environment.Prepared, outcomes: Path, report: Path,
+                  private: bool, env: Mapping[str, str]) -> str:
+    """Write an input record for each test file the run passed without a skipped test, when the run was ``prepared``
+    for it and the tree equalled its commit before and after; the line that says what was recorded or why nothing
+    was."""
+    if prepared.classified is None:
+        return f"{INPUTS_NOT_RECORDED} {prepared.reason}"
+    unclean = source.unclean_after()
+    if unclean:
+        return f"{INPUTS_NOT_RECORDED} {source.differs(unclean)}"
+    whole = inputs.repository_files(outcomes, source.top, "passed")
+    if not whole:
+        return f"{INPUTS_NOT_RECORDED} no test file passed whole"
+    skipped, unknown = verifier_environment.skipped_files(report, inputs.listed_files(outcomes))
+    if unknown:
+        return f"{INPUTS_NOT_RECORDED} {unknown}"
+    passed = inputs.repository_files(outcomes, source.top, "passed", skipped)
+    if not passed:
+        return f"{INPUTS_NOT_RECORDED} no test file passed whole without a skipped test"
+    excluded, dependency_files = prepared.classified
+    filed = evidence.recorded_version(source.top)
     try:
         common = inputs.common_directory(source.repository)
         tree = inputs.entries(inputs.git_reader(source.repository), source.commit)
         dependencies = evidence.dependency_digests(source.top, dependency_files)
         marker = stages.PRIVATE_EXCLUSION if private else ""
         for file in passed:
-            inputs.write(common, evidence.test_file_identity(file, marker, dependencies, timing.slack(env)), tree,
-                         excluded, source.commit)
+            identity = evidence.test_file_identity(file, marker, dependencies, timing.slack(env), filed.version)
+            inputs.write(common, identity, tree, excluded, source.commit)
         inputs.prune(common)
     except (OSError, subprocess.CalledProcessError) as error:
         return f"{INPUTS_NOT_RECORDED} {type(error).__name__}: {error}"
-    return f"EVIDENCE {len(passed)} test files recorded for {source.commit[:12]} (inputs {inputs.digest(tree, excluded)[:12]})"
+    left = f"; {len(whole) - len(passed)} with a skipped test not recorded" if len(passed) < len(whole) else ""
+    return (f"EVIDENCE {len(passed)} test files recorded for {source.commit[:12]} (inputs "
+            f"{inputs.digest(tree, excluded)[:12]}, testkit {filed.version}{filed.note}){left}")
 
 
 INPUTS_NOT_RECORDED = "NOTE input evidence: not recorded:"

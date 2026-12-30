@@ -147,7 +147,8 @@ def _interactive(command: Sequence[str], cwd: Path | str, env: Mapping[str, str]
 
 def start(command: Sequence[str], *, cwd: Path | str, env: Mapping[str, str], private: bool,
           new_session: bool = False):
-    """``(process, desktop)``, on a private desktop when asked and available; one stdout line says when it is not."""
+    """``(process, desktop)``, on a private desktop when asked and available; one stdout line says when it is not.
+    A change to what a process gets here (desktop, standard input, console, flags) raises ``evidence.SAME_RUN_SINCE``."""
     if private and os.name == "nt":
         try:
             return popen(command, cwd=cwd, env=env), PRIVATE

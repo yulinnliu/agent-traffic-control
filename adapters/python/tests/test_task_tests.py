@@ -203,7 +203,8 @@ def test_a_sha_is_exported_into_the_task_and_commit_scratch_and_reused(workspace
     assert len(calls["sync"]) == 1
     [env] = calls["sync_env"]
     shared = locations.cache_directories(dict(HARNESS, ATC_TMP=str(atc_tmp)))
-    assert {name: env.get(name) for name in shared} == shared, "the export builds with the verifier's caches"
+    assert env.get("UV_CACHE_DIR") == shared["UV_CACHE_DIR"]
+    assert "UV_PYTHON_INSTALL_DIR" not in env, "the export has the interpreter of the caller's store, as the verifier"
     assert option(calls["run"][-1], "--scratch") == name
 
     assert workspace.run(TASK, "--sha", workspace.base) == 0

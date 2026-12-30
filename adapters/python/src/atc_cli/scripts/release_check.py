@@ -54,6 +54,8 @@ PINS = (
     Pin("shared/templates/project/pyproject.toml", re.compile(r"vendor/atc_testkit-(\d+\.\d+\.\d+)-py3"), "testkit"),
 )
 TESTKIT_SOURCE, TESTKIT_PIN = PINS[4].path, PINS[4].pattern
+EVIDENCE = "adapters/python/atc-testkit/src/atc_testkit/evidence.py"
+RUN_MARK = re.compile(r'(?m)^SAME_RUN_SINCE = "(\d+\.\d+\.\d+)"$')
 
 
 def projects_link(atc: str) -> str:
@@ -103,6 +105,17 @@ def last_tag(root: Path) -> tuple[str, tuple[int, int, int]] | None:
     tags = [(name, tuple(int(p) for p in found.groups())) for name in (out or "").split()
             if (found := TAG.fullmatch(name))]
     return max(tags, key=lambda item: item[1]) if tags else None  # type: ignore[return-value]
+
+
+def mark_problem(root: Path, testkit: str) -> list[str]:
+    """The problem of ``atc_testkit.evidence.SAME_RUN_SINCE``: missing, or above the version being released, which
+    would file every record of ``atc test`` where no project's verifier looks."""
+    marks = RUN_MARK.findall(read(root, EVIDENCE) or "")
+    if len(marks) != 1:
+        return [f"RELEASE_VERSION_MISMATCH {EVIDENCE}: {len(marks)} matches of {RUN_MARK.pattern}"]
+    if version(marks[0]) > version(testkit):
+        return [f"RELEASE_VERSION_MISMATCH SAME_RUN_SINCE {marks[0]} is above atc-testkit {testkit}"]
+    return []
 
 
 def tasks_since(root: Path, tag: str) -> list[str]:
@@ -193,6 +206,7 @@ def check(root: Path) -> tuple[list[str], list[str]]:
         return problems, notes  # released: the version is tagged, the notes are history
     if version(atc) <= tag[1]:
         problems.append(f"RELEASE_NOT_AHEAD atc {atc} is not above the last tag {tag[0]}")
+    problems += mark_problem(root, testkit)
     problems += notes_problems(root, path, text, tag[0], atc, testkit)
     return problems, notes
 

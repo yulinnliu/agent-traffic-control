@@ -11,7 +11,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 
@@ -181,10 +181,19 @@ def git_reader(root: Path) -> Callable[..., str]:
     return run
 
 
-def repository_files(listing: Path, top: Path, outcome: str | None = None) -> list[str] | None:
+def listed_files(listing: Path) -> list[str]:
+    """Every test file a plugin listing names, as it names them: relative to pytest's root directory."""
+    try:
+        return list(json.loads(listing.read_text(encoding="utf-8"))["files"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def repository_files(listing: Path, top: Path, outcome: str | None = None,
+                     without: Collection[str] = ()) -> list[str] | None:
     """The test files a plugin listing names (``ATC_COLLECTED_FILES``, or with ``outcome`` the files of
-    ``ATC_FILE_OUTCOMES`` that had it), each by its path from the repository's top ``top``; ``None`` when the
-    listing is missing or unreadable."""
+    ``ATC_FILE_OUTCOMES`` that had it), less those the listing names as one of ``without``, each by its path from the
+    repository's top ``top``; ``None`` when the listing is missing or unreadable."""
     try:
         data = json.loads(listing.read_text(encoding="utf-8"))
         rootdir, files = Path(data["rootdir"]), data["files"]
@@ -197,7 +206,7 @@ def repository_files(listing: Path, top: Path, outcome: str | None = None) -> li
     prefix = Path(os.path.relpath(os.path.realpath(rootdir), os.path.realpath(top))).as_posix()
     if prefix.startswith(".."):
         return None
-    return [file if prefix == "." else f"{prefix}/{file}" for file in files]
+    return [file if prefix == "." else f"{prefix}/{file}" for file in files if file not in without]
 
 
 def classify(argv: Sequence[str], cwd: Path, env: Mapping[str, str], commit: str

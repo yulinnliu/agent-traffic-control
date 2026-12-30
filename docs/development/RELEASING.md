@@ -72,6 +72,9 @@ Always:
 While the version has no tag, which is from `prepare` until the Owner tags:
 
 - the version is above the last tag (`RELEASE_NOT_AHEAD`);
+- `atc_testkit.evidence.SAME_RUN_SINCE` is found and not above the testkit
+  version (`RELEASE_VERSION_MISMATCH`), since a project's verifier would then
+  find no record of `atc test` (`TESTKIT_INTERNALS.md` § Input evidence);
 - the notes hold `## Breaking`, `## atc-testkit Y` when the testkit version
   differs from the last tag's, `## Governance and skills` when a file under
   `shared/governance/` or `shared/skills/` differs from the last tag,

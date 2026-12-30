@@ -37,8 +37,21 @@ processes of a run:
   the outer run's outcomes file.
 - `atc test ID` asks the project's verifier for the commit's input set by
   running the tree's own verifier argv file with `ATC_INPUTS_OF=<commit>` in
-  that tree. The verifier prints `{"commit", "excluded", "dependency_files"}`
-  and runs no check.
+  that tree, before the tests. The verifier prints
+  `{"commit", "excluded", "dependency_files"}` and runs no check.
+- `atc_testkit.evidence.SAME_RUN_SINCE` is the oldest testkit whose `atc test`
+  starts pytest as this one does; records are filed for a project that carries
+  that version or a later one. A change to an option, a variable, the working
+  directory, the desktop, standard input, the console, a creation flag or a
+  limit of the stage's Job sets it to the next minor version after
+  `__version__` and adds an entry to `RUNS` in
+  `tests/test_testkit_run_rules.py`. Later changes before that release edit
+  the entry; after it the entry is final. The worker count, `--dist loadgroup`
+  and `--junitxml` do not count.
+- The run compares its environment with a new one from the verifier argv
+  (`atc_testkit.verifier_environment`). Skipped tests come from the junit
+  report, whose cases carry the node ID; the outcomes file is written by the
+  project's own plugin, which counts a skipped test as passed.
 - An export is no Git checkout, so for the classification it gets a Git
   directory beside it, `<scratch>/classify.git`, that reads the source
   repository's objects through `objects/info/alternates`, with `HEAD` and the

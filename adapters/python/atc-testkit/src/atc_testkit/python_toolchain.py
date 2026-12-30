@@ -91,6 +91,11 @@ def ini_options(root: Path) -> dict:
     return options if isinstance(options, dict) else {}
 
 
+def environment_python(environment: Path) -> Path:
+    """Where the interpreter of the virtual environment ``environment`` lies."""
+    return environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def _run_sync(argv: Sequence[str], cwd: Path, env: Mapping[str, str]) -> subprocess.CompletedProcess:
     return subprocess.run(list(argv), cwd=cwd, env=dict(env), capture_output=True, text=True, encoding="utf-8",
                           errors="replace", stdin=subprocess.DEVNULL, creationflags=scratch.WINDOW_HIDDEN)
@@ -153,7 +158,7 @@ class PythonToolchain:
 
     def interpreter(self, tree: Path) -> str:
         """The tree's ``.venv`` interpreter; ``VENV_MISSING`` without one."""
-        python = tree / VENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+        python = environment_python(tree / VENV)
         if not python.is_file():
             raise Refusal("VENV_MISSING", f"{tree} has no .venv")
         return str(python)

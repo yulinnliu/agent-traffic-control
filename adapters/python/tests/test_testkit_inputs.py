@@ -7,12 +7,14 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 import git_history
-from atc_testkit import evidence, inputs, scratch, stages, testrun, verifier
+import verifier_twin
+from atc_testkit import evidence, inputs, scratch, stages, testrun, timing, verifier
 from atc_testkit.project import Project
 
 ENTRIES = [("100644", "a" * 40, "src/x.py"), ("100644", "b" * 40, "docs/a.md")]
@@ -189,18 +191,24 @@ def test_a_run_that_ends_other_than_passed_or_failed_writes_no_outcomes(tmp_path
     assert not outcomes.exists()
 
 
-@pytest.mark.integration
-def test_a_run_records_each_passed_file_only_when_the_tree_is_its_commit(repository: Path, tmp_path: Path) -> None:
-    argv_file = tmp_path / "verify.json"
-    script = ("import json, os; print(json.dumps({'commit': os.environ['ATC_INPUTS_OF'], "
-              "'excluded': ['docs/notes.md'], 'dependency_files': ['uv.lock']}))")
-    argv_file.write_text(json.dumps([sys.executable, "-c", script]), encoding="utf-8")
-    outcomes = tmp_path / "outcomes.json"
+def recorded(repository: Path, tmp_path: Path, tests: Callable[[], None] = lambda: None) -> str:
+    """The evidence line of a private run in ``repository`` that passed ``tests/test_a.py``; ``tests`` is what
+    happens while its tests run."""
+    outcomes, report, argv_file = tmp_path / "outcomes.json", tmp_path / "report.xml", tmp_path / "verify.json"
     outcomes.write_text(json.dumps({"rootdir": str(repository), "files": {"tests/test_a.py": "passed"}}),
                         encoding="utf-8")
-    sha = git(repository, "rev-parse", "HEAD")
+    report.write_text("<testsuites/>", encoding="utf-8")
+    argv_file.write_text(json.dumps(verifier_twin.argv(("docs/notes.md",), ("uv.lock",))), encoding="utf-8")
     source = testrun.RunSource.of(repository, tmp_path, None)
-    line = testrun.record_inputs(source, argv_file, outcomes, True, {})
+    prepared = testrun.prepare_evidence(source, argv_file, repository, tmp_path, sys.executable, environment(), {})
+    tests()
+    return testrun.record_inputs(source, prepared, outcomes, report, True, {})
+
+
+@pytest.mark.integration
+def test_a_run_records_each_passed_file_only_when_the_tree_is_its_commit(repository: Path, tmp_path: Path) -> None:
+    sha = git(repository, "rev-parse", "HEAD")
+    line = recorded(repository, tmp_path)
     assert line.startswith(f"EVIDENCE 1 test files recorded for {sha[:12]} (inputs ")
     (record,) = [json.loads(path.read_text(encoding="utf-8"))
                  for path in inputs.store(inputs.common_directory(repository)).glob("*.json")]
@@ -208,9 +216,102 @@ def test_a_run_records_each_passed_file_only_when_the_tree_is_its_commit(reposit
     assert record["identity"]["dependency_inputs"] == {"uv.lock": "absent"} and record["ran_on"] == sha
 
     (repository / "tests/test_a.py").write_text("changed\n", encoding="utf-8")
-    dirty = testrun.RunSource.of(repository, tmp_path, None)
-    assert testrun.record_inputs(dirty, argv_file, outcomes, True, {}).startswith(
+    assert recorded(repository, tmp_path) == (
         f"{testrun.INPUTS_NOT_RECORDED} the tree is not {sha[:12]} (changed: M tests/test_a.py)")
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("moves", [False, True])
+def test_a_tree_that_changed_during_the_run_records_nothing(repository: Path, tmp_path: Path, moves: bool) -> None:
+    """An edited file, and a commit made meanwhile, which leaves a clean tree."""
+    sha = git(repository, "rev-parse", "HEAD")
+
+    def tests() -> None:
+        (repository / "tests/test_a.py").write_text("changed\n", encoding="utf-8")
+        if moves:
+            git(repository, "commit", "-q", "-am", "moved")
+    line = recorded(repository, tmp_path, tests)
+    why = f"HEAD is {git(repository, 'rev-parse', 'HEAD')[:12]}" if moves else "changed: M tests/test_a.py"
+    assert line == f"{testrun.INPUTS_NOT_RECORDED} the tree is not {sha[:12]} ({why})"
+    assert versions(repository) == []
+
+
+CARRIED = "vendor/atc-testkit.json"
+
+
+def carrying(repository: Path, text: str) -> None:
+    (repository / "vendor").mkdir()
+    commit(repository, CARRIED, text)
+
+
+def versions(repository: Path) -> list[str]:
+    return [json.loads(path.read_text(encoding="utf-8"))["identity"]["selector"]["version"]
+            for path in inputs.store(inputs.common_directory(repository)).glob("*.json")]
+
+
+UNNAMED = f"; {CARRIED} names no version, so the project may not reuse them"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("carried", "filed", "note"), [
+    pytest.param('{"version": "0.22.0"}', "0.22.0", "", id="the-oldest"),
+    pytest.param('{"version": "0.24.1"}', "0.24.1", "", id="in-the-range"),
+    pytest.param('{"version": "0.30.0"}', "0.30.0", "", id="this-one"),
+    pytest.param(None, "0.30.0", "", id="none"),
+    pytest.param('{"version": "0.21.9"}', "0.30.0", "; the project's 0.21.9 does not reuse them", id="older"),
+    pytest.param('{"version": "0.30.1"}', "0.30.0", "; the project's 0.30.1 does not reuse them", id="newer"),
+    pytest.param("no json", "0.30.0", UNNAMED, id="no-json"),
+    pytest.param("[]", "0.30.0", UNNAMED, id="no-object"),
+    pytest.param('{"wheel": "x"}', "0.30.0", UNNAMED, id="no-version"),
+    pytest.param('{"version": "0.22"}', "0.30.0", UNNAMED, id="no-release"),
+    pytest.param('{"version": 22}', "0.30.0", UNNAMED, id="a-number"),
+])
+def test_a_run_is_recorded_for_the_testkit_the_project_carries(
+        repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, carried: str | None, filed: str,
+        note: str) -> None:
+    monkeypatch.setattr(evidence, "__version__", "0.30.0")
+    monkeypatch.setattr(evidence, "SAME_RUN_SINCE", "0.22.0")
+    if carried is not None:
+        carrying(repository, carried)
+    sha = git(repository, "rev-parse", "HEAD")
+    tree = inputs.entries(inputs.git_reader(repository), sha)
+    assert recorded(repository, tmp_path) == (
+        f"EVIDENCE 1 test files recorded for {sha[:12]} (inputs {inputs.digest(tree, ['docs/notes.md'])[:12]}, "
+        f"testkit {filed}{note})")
+    assert versions(repository) == [filed]
+
+
+def found(repository: Path) -> dict | None:
+    """What a verifier of the running version finds for the run ``recorded`` wrote."""
+    identity = evidence.test_file_identity("tests/test_a.py", stages.PRIVATE_EXCLUSION, {"uv.lock": "absent"},
+                                           timing.slack({}))
+    tree = inputs.entries(inputs.git_reader(repository), git(repository, "rev-parse", "HEAD"))
+    return inputs.Finder(inputs.common_directory(repository), tree).find(identity)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("since", "reuses"), [("0.22.0", True), ("0.23.0", False)])
+def test_a_verifier_of_a_carried_version_finds_the_run_of_a_newer_one(
+        repository: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, since: str, reuses: bool) -> None:
+    carrying(repository, '{"version": "0.22.0"}')
+    monkeypatch.setattr(evidence, "SAME_RUN_SINCE", since)
+    recorded(repository, tmp_path)
+    monkeypatch.setattr(evidence, "__version__", "0.22.0")
+    monkeypatch.setattr(evidence, "SAME_RUN_SINCE", "0.22.0")
+    assert (found(repository) is not None) is reuses
+
+
+@pytest.mark.integration
+def test_a_mark_ahead_of_the_version_hides_older_records(repository: Path, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """A repository that vendors no testkit: the changed one of a task's tree has the installed one's version."""
+    monkeypatch.setattr(evidence, "__version__", "0.25.0")
+    recorded(repository, tmp_path)
+    assert found(repository) is not None and versions(repository) == ["0.25.0"]
+    monkeypatch.setattr(evidence, "SAME_RUN_SINCE", "0.26.0")
+    assert found(repository) is None
+    recorded(repository, tmp_path)
+    assert found(repository) is not None and sorted(versions(repository)) == ["0.25.0", "0.26.0"]
 
 
 @pytest.mark.integration
@@ -221,7 +322,9 @@ def test_an_export_run_is_classified_by_its_own_tree_whatever_the_source_worktre
     the export or the worktree (docs/development/TESTKIT_INTERNALS.md § Input evidence)."""
     argv_file = tmp_path / "verify.json"
     # The stand-in verifier reads the commit from Git and its classification from a file of the tree it runs in.
-    script = ("import json, os, subprocess; commit = os.environ['ATC_INPUTS_OF']; "
+    script = (f"import json, os, subprocess, sys; sys.path.insert(0, {os.path.dirname(verifier_twin.__file__)!r}); "
+              "import verifier_twin; from pathlib import Path; "
+              "verifier_twin.lay(Path(os.environ['UV_PROJECT_ENVIRONMENT'])); commit = os.environ['ATC_INPUTS_OF']; "
               "subprocess.run(['git', 'cat-file', '-e', commit], check=True); "
               "excluded = open('classify.txt', encoding='utf-8').read().split(); "
               "print(json.dumps({'commit': commit, 'excluded': excluded, 'dependency_files': []}))")
@@ -240,7 +343,10 @@ def test_an_export_run_is_classified_by_its_own_tree_whatever_the_source_worktre
     row = scratch.Row("p", str(place), str(export), "2026-11-17T00:00:00Z", "ATC-0001", str(repository), sha)
     source = testrun.RunSource.of(export, place, row)
     assert source is not None and not source.worktree
-    line = testrun.record_inputs(source, argv_file, outcomes, False, environment())
+    report = tmp_path / "report.xml"
+    report.write_text("<testsuites/>", encoding="utf-8")
+    prepared = testrun.prepare_evidence(source, argv_file, export, place, sys.executable, environment(), {})
+    line = testrun.record_inputs(source, prepared, outcomes, report, False, environment())
     assert line.startswith(f"EVIDENCE 1 test files recorded for {sha[:12]} (inputs "), line
     common = inputs.common_directory(repository)
     (record,) = [json.loads(path.read_text(encoding="utf-8")) for path in inputs.store(common).glob("*.json")]

@@ -21,6 +21,9 @@ REPORT_ENV = "ATC_VERIFICATION_REPORT"
 SELECTOR_NAME = "atc-testkit"
 ABSENT = "absent"
 EVIDENCE_DIR = inputs.EVIDENCE_DIR
+# The oldest testkit whose `atc test` starts pytest as this one does. A change to that start makes it the next minor
+# version after __version__ (docs/development/TESTKIT_INTERNALS.md § Input evidence).
+SAME_RUN_SINCE = "0.22.0"
 
 
 @dataclass(frozen=True)
@@ -80,10 +83,49 @@ def selector_record() -> dict[str, str]:
     return {"name": SELECTOR_NAME, "version": __version__}
 
 
-def test_file_identity(file: str, marker: str, dependency_inputs: Mapping[str, str], time_slack: float) -> dict:
+@dataclass(frozen=True)
+class Filed:
+    """The version records are filed under, and what the evidence line adds to it: empty, or why the project's
+    verifier does not reuse them."""
+    version: str
+    note: str = ""
+
+
+def _parts(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def identity_version() -> str:
+    """The version this testkit's own runs are recorded under and looked up by: its own, or ``SAME_RUN_SINCE``
+    while that names the release being developed."""
+    return max(__version__, SAME_RUN_SINCE, key=_parts)
+
+
+def recorded_version(top: Path) -> Filed:
+    """The version the records of an ``atc test`` run in the repository ``top`` are filed under: the one its
+    ``vendor/atc-testkit.json`` names, when that lies from ``SAME_RUN_SINCE`` up to ``identity_version()``; else
+    ``identity_version()``."""
+    from . import check
+    own = identity_version()
+    try:
+        carried = json.loads((top / check.RECORD).read_text(encoding="utf-8"))["version"]
+        parts = check.release_version(carried)
+    except FileNotFoundError:
+        return Filed(own)
+    except (OSError, ValueError, KeyError, TypeError):
+        return Filed(own, f"; {check.RECORD} names no version, so the project may not reuse them")
+    if _parts(SAME_RUN_SINCE) <= parts <= _parts(own):
+        return Filed(carried)
+    return Filed(own, f"; the project's {carried} does not reuse them")
+
+
+def test_file_identity(file: str, marker: str, dependency_inputs: Mapping[str, str], time_slack: float,
+                       version: str | None = None) -> dict:
     """The identity of one test file's run: the file by its path from the repository's top, the category
-    expression it ran under, the selector, the platform, the time slack and the dependency files."""
-    return {"kind": inputs.KIND, "file": file, "marker": marker, "selector": selector_record(),
+    expression it ran under, the selector, the platform, the time slack and the dependency files. ``version`` is
+    ``identity_version()`` when not given."""
+    return {"kind": inputs.KIND, "file": file, "marker": marker,
+            "selector": {"name": SELECTOR_NAME, "version": identity_version() if version is None else version},
             "platform": platform_record(), "time_slack": time_slack,
             "dependency_inputs": dict(dependency_inputs)}
 

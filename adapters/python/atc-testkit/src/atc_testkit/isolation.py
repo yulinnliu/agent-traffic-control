@@ -48,7 +48,7 @@ def create_working_directory(environ: MutableMapping[str, str] | None = None) ->
         return work
 
 
-def _removed(name: str, credentials: frozenset[str]) -> bool:
+def removed(name: str, credentials: frozenset[str]) -> bool:
     """Whether the caller's ``name`` stays out of a child's environment; an outer run's outcomes file is never a
     child's, which gets one only from the run that records its input evidence (docs/development/TESTKIT_INTERNALS.md
     § Input evidence)."""
@@ -92,7 +92,7 @@ class IsolatedRun:
             path.mkdir(parents=True, exist_ok=True)
         replaced = {name.upper() for name in pointed} if os.name == "nt" else set(pointed)
         env = {name: value for name, value in self.caller.items()
-               if not _removed(name, self.credentials)
+               if not removed(name, self.credentials)
                and (name.upper() if os.name == "nt" else name) not in replaced}
         env.update({name: str(path) for name, path in pointed.items()})
         env.update(locations.cache_directories(self.caller))

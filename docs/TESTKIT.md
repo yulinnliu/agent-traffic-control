@@ -621,8 +621,9 @@ place.
   | the pre-push gate | `checks` (the static checks together), then each stage it runs, or `reused` when evidence covers the push | as for the verifier | as for the verifier |
 
 - `atc test ID` times its tests alone. Its own classification of the input set
-  (§ Input evidence) runs after them, has no line and no record, and ends with
-  the `EVIDENCE` or `NOTE input evidence` line.
+  and the comparison of the environments (§ Input evidence) run before them
+  and have no line and no record; the `EVIDENCE` or `NOTE input evidence` line
+  follows the tests.
 - `atc test ID` prints its line just before the summary line. A mutant run
   prints its line just before the verdict line. The verifier prints its
   lines on its stdout, which `atc integrate` and
@@ -990,6 +991,11 @@ scans files in its own code must keep the result between its calls.
   expression selects every test the run's expression selects. Its format and
   lookup are `shared/conformance/verification-evidence/README.md` § Input
   evidence.
+- The installed `atc` and a project's vendored testkit may have different
+  versions. `atc test` files its records for the vendored one, back to the
+  oldest version whose `atc test` starts pytest in the same way; the worker
+  options and the report file do not count. For a project outside that range
+  the evidence line says that it does not reuse the records.
 - Records older than 14 days are deleted. A failure while reading or writing
   evidence never changes a verdict: the files run.
 
@@ -1004,14 +1010,31 @@ verification report's `inputs` is `null`.
 
 `atc test ID` records too, when it runs the related tests or `--all`, not an
 explicit run of pytest arguments, and the tree equals its commit before and
-after the run: the worktree's `HEAD` with a clean status, or an export still
-equal to its commit. The tree's own verifier argv file classifies the
-commit's input set (`ATC_INPUTS_OF=<commit>`), for an export as well, and no
+after the run: the worktree with that commit at `HEAD` and a clean status, or an
+export still equal to its commit.
+
+Before the tests, the tree's own verifier argv file runs with
+`ATC_INPUTS_OF=<commit>`, for an export as well: it classifies the commit's
+input set, and it builds the environment the verifier would have, at
+`<scratch>/reference` (`UV_PROJECT_ENVIRONMENT`), which is removed again. The
+run is recorded only when its own environment has the same interpreter
+version, the same distributions and the same import path, and when every
+module of the source roots, those in directories without `__init__.py`
+included, is found at its own file there without `PYTHONPATH`; none is
+imported for that. The import path is read outside pytest, so a project that
+puts a source root on it by pytest's `pythonpath` alone is told that the run
+needs `PYTHONPATH` and gets no record. When something differs, the argv first
+runs once in the tree, so uv can complete the tree's `.venv`; a `.venv` left
+without an interpreter ends the command with `VENV_MISSING`. The argv gets the
+caller's environment without the variables § Isolated environment removes. No
 code runs in the source checkout; an export that already holds a `.git`
 records nothing, and neither does a run whose classification takes more than
-600 seconds. The run records each file whose every test passed under the
+600 seconds.
+
+The run records each file whose every test passed, none skipped, under the
 expression it used, and prints `EVIDENCE <n> test files recorded for <sha12>
-(inputs <digest12>)` or `NOTE input evidence: not recorded: <reason>`.
+(inputs <digest12>, testkit <version>)` or `NOTE input evidence: not recorded:
+<reason>`. The tests run and count either way.
 
 ## Documentation check
 
