@@ -195,7 +195,7 @@ def test_the_installed_release_is_the_recorded_commit_and_tag(ws: Ws) -> None:
     by_sha = release_pin.installed(record(ws.new, revision=ws.new[:12]))
     assert (by_sha.tag, by_sha.name) == (None, ws.new[:12])
     assert release_pin.reinstall_command(record(ws.new)) == (
-        f'uv tool install --force --python 3.12.14 "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
+        f'uv tool install --force --python {release_pin.PYTHON} "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
 
 
 def test_the_running_atc_reads_its_own_direct_url(monkeypatch: pytest.MonkeyPatch, ws: Ws) -> None:
@@ -232,7 +232,7 @@ def test_a_project_ahead_of_the_installed_release_names_the_install(ws: Ws) -> N
     git(ws.root, "tag", "v0.7.0")
     assert ws.check("integrate", "DEMO-0001").hint == (
         "the project is ahead of the installed release; the Owner runs "
-        f'uv tool install --force --python 3.12.14 "git+{SOURCE}@v0.7.0#subdirectory=adapters/python"')
+        f'uv tool install --force --python {release_pin.PYTHON} "git+{SOURCE}@v0.7.0#subdirectory=adapters/python"')
 
 
 def test_a_host_reads_the_release_history_of_its_governance_checkout(ws: Ws, tmp_path: Path) -> None:
@@ -305,7 +305,7 @@ def test_doctor_reports_the_installed_commit_a_development_install_or_neither(ws
     check, state = doctor.skew_check(ws.root, {"url": "file:///C:/wheel.whl", "archive_info": {}})
     assert state is None
     assert check.status == "WARN" and "records no installed commit" in check.detail
-    assert check.detail.endswith('uv tool install --force --python 3.12.14 "git+<source>@<tag>#subdirectory=adapters/python"')
+    assert check.detail.endswith(f'uv tool install --force --python {release_pin.PYTHON} "git+<source>@<tag>#subdirectory=adapters/python"')
 
 
 # Version skew first (docs/WORKFLOW.md § Installing a release)
@@ -318,7 +318,7 @@ def test_g65_an_installed_commit_off_main_is_an_error(ws: Ws) -> None:
     put(ws.root, {"main.txt": "x\n"})
     check, state = doctor.skew_check(ws.root, record(side))
     assert (check.status, state) == ("ERROR", "RELEASE_NOT_ON_MAIN")
-    assert check.detail.endswith(f'uv tool install --force --python 3.12.14 "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
+    assert check.detail.endswith(f'uv tool install --force --python {release_pin.PYTHON} "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
 
 
 @pytest.mark.parametrize("tagged", [True, False])
@@ -348,7 +348,7 @@ def test_a_content_cache_behind_the_installed_release_is_fetched_by_sync(ws: Ws,
 def test_g62_an_installed_release_older_than_mains_latest_is_one_error(ws: Ws) -> None:
     check, state = doctor.skew_check(ws.root, record(ws.old, "v0.5.0"))
     assert (check.status, state) == ("ERROR", "ATC_BEHIND_RELEASE")
-    assert check.detail.endswith(f'uv tool install --force --python 3.12.14 "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
+    assert check.detail.endswith(f'uv tool install --force --python {release_pin.PYTHON} "git+{SOURCE}@v0.6.0#subdirectory=adapters/python"')
 
 
 def test_without_a_source_to_install_from_the_owner_is_told_which_release(ws: Ws) -> None:
@@ -422,13 +422,13 @@ def test_an_index_install_without_its_tag_or_repository_is_not_guarded(ws: Ws, m
 
 def test_an_index_release_names_the_index_in_its_install_command(ws: Ws, monkeypatch: pytest.MonkeyPatch) -> None:
     index_install(monkeypatch, "0.6.0")
-    assert release_pin.reinstall_command() == 'uv tool install --force --python 3.12.14 "agent-traffic-control==0.6.0"'
+    assert release_pin.reinstall_command() == f'uv tool install --force --python {release_pin.PYTHON} "agent-traffic-control==0.6.0"'
     other = put(ws.root, {"README.md": "next\n"})
     git(ws.root, "tag", "v0.7.0")
     ws.pin(other)
     refusal = ws.check("integrate", "DEMO-0001", release=release_pin.installed(repo=lambda: ws.root))
     assert refusal.hint == ('the project is ahead of the installed release; the Owner runs '
-                            'uv tool install --force --python 3.12.14 "agent-traffic-control==0.7.0"')
+                            f'uv tool install --force --python {release_pin.PYTHON} "agent-traffic-control==0.7.0"')
 
 
 def test_the_dispatcher_stops_an_index_install_on_a_project_pinned_elsewhere(

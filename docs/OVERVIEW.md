@@ -155,7 +155,8 @@ uv installs the distribution `agent-traffic-control`, whose command is `atc`,
 in its own tool environment (`docs/WORKFLOW.md` § Installing a release). It
 needs uv 0.12.5 or later. The command names `--python 3.12.14` because `atc`
 runs on Python 3.12 only, and the exact patch keeps uv off its `3.12` directory
-link, which on Windows loses kernel memory at each start.
+link, which on Windows loses kernel memory at each start by a desktop agent's
+hook or shell tool.
 
 ## More on installing the workspace
 

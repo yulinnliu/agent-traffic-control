@@ -11,6 +11,7 @@ import yaml
 
 import bootstrap
 import json_fields
+import release_pin
 import sync_project
 import validate_workspace as validator
 from test_tooling import VERIFICATION_SECTION, make_workspace, release_workspace, run_git, user_home, write  # noqa: F401  (user_home: autouse)
@@ -91,7 +92,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     assert bootstrap.init(root, "owner/repo", force=False) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
-        f'uv tool install --force --python 3.12.14 "git+{source}@TAG#subdirectory=adapters/python"')
+        f'uv tool install --force --python {release_pin.PYTHON} "git+{source}@TAG#subdirectory=adapters/python"')
     run_git(root, "init", "-q", "-b", "main")
     write(root / "README.md", "x\n")
     run_git(root, "add", "-A")
@@ -101,7 +102,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     assert bootstrap.init(root, "owner/repo", force=True) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
-        f'uv tool install --force --python 3.12.14 "git+{source}@v0.10.0#subdirectory=adapters/python"')
+        f'uv tool install --force --python {release_pin.PYTHON} "git+{source}@v0.10.0#subdirectory=adapters/python"')
 
 
 def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

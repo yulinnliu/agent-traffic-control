@@ -158,8 +158,8 @@ atc guard --install                         # 安裝 hook，每台機器一次
 ```
 
 安裝指令寫明 `--python 3.12.14`，因為 `atc` 只支援 Python 3.12，而指定到完整的
-修訂版號，uv 才不會走它的 `3.12` 目錄連結；在 Windows 上，每次經由那個連結啟動
-都會流失核心記憶體。
+修訂版號，uv 才不會走它的 `3.12` 目錄連結；在 Windows 上，桌面版 agent 的 hook 或
+shell 工具每次經由那個連結啟動，都會流失核心記憶體。
 
 `atc init` 會在 `agent_write_roots` 列出 workspace 以外 agent 可以寫入的
 資料夾：暫存目錄、`~/.claude`，以及存放報告和審查的 `~/.atc`。

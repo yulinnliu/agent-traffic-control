@@ -20,7 +20,7 @@ runs until the Owner installs the next tag (`docs/WORKFLOW.md` § Installing a
 release). The host whose workspace is the ATC checkout installs from it, any
 other host from GitHub. Each line needs uv 0.12.5 or later and names an exact
 Python patch, which keeps uv off its `3.12` directory link: on Windows that link
-loses kernel memory at each start.
+loses kernel memory at each start by a desktop agent's hook or shell tool.
 
 ```sh
 uv tool install --force --python 3.12.14 "git+file:///<checkout>@vX.Y.Z#subdirectory=adapters/python"

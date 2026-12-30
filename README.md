@@ -187,7 +187,7 @@ atc guard --install                         # the hook, once per machine
 
 The install names `--python 3.12.14` because `atc` runs on Python 3.12 only, and
 the exact patch keeps uv off its `3.12` directory link, which on Windows loses
-kernel memory at each start.
+kernel memory at each start by a desktop agent's hook or shell tool.
 
 `atc init` lists in `agent_write_roots` the folders outside the workspace an
 agent may write to: the temporary directory, `~/.claude` and `~/.atc`, where

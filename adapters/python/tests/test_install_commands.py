@@ -34,9 +34,9 @@ def test_every_documented_install_names_that_python() -> None:
     option = f" --python {release_pin.PYTHON} "
     found = {name: installs(CHECKOUT / name) for name in DOCUMENTS}
     assert all(found.values()), found
-    # A release's notes are held to the index line alone: their Git lines stay as that release published them.
+    # The Git lines of the 1.0.0 notes stay as that release published them.
     notes = [line for path in sorted((CHECKOUT / "docs/releases").glob("*.md")) for line in installs(path)
-             if "git+" not in line]
+             if not (path.name == "v1.0.0.md" and "git+" in line)]
     assert not [line for line in [*sum(found.values(), []), *notes] if option not in line]
 
 

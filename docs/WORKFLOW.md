@@ -564,7 +564,7 @@ succeeds. `ATC_ENV_IN_USE` lists each such process with its PID and command.
 
 Each install command below needs uv 0.12.5 or later and names an exact Python
 patch, which keeps uv off its `3.12` directory link: on Windows that link loses
-kernel memory at each start.
+kernel memory at each start by a desktop agent's hook or shell tool.
 
 On the host whose workspace directory is the ATC checkout, the source is
 that checkout:

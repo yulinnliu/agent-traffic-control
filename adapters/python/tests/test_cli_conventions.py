@@ -20,6 +20,7 @@ import integration_target
 import json_fields
 import leftovers  # noqa: F401  (loaded for conftest's _no_host_leftovers)
 import pytest
+import release_pin
 import sync_project
 from test_atc_cli import (  # noqa: F401  (fixtures)
     LEAVES, NOT_CANONICAL, PARSERS, SUBCOMMANDS, _a_workspace_above_nothing, ascii_stdout, call, parsers)
@@ -247,7 +248,7 @@ def test_init_prints_its_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert call(["--root", str(tmp_path), "init", "--governance-source", "owner/repo", "--force", "--json"]) == 0
     source = tmp_path.resolve().as_uri()
     assert json.loads(capsys.readouterr().out)["install"] == (
-        f'uv tool install --force --python 3.12.14 "git+{source}@TAG#subdirectory=adapters/python"')
+        f'uv tool install --force --python {release_pin.PYTHON} "git+{source}@TAG#subdirectory=adapters/python"')
 
 
 @pytest.mark.parametrize(("reply", "code"), [("y\n", 0), ("n\n", 1), ("", 1)], ids=["yes", "no", "end of input"])
