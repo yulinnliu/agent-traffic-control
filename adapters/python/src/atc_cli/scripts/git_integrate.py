@@ -264,7 +264,8 @@ def _removals_main_made(repo: Path, sha: str, main_tip: str) -> tuple[str, ...]:
 
 def _same_change(repo: Path, old: str, new: str, id_old: str, id_new: str, main_tip: str) -> bool:
     """Whether the rebased commit ``new`` makes the change of ``old``: their patch-ids are equal, or are once the
-    removals of task records and designs that ``main_tip`` already made are left out of ``old``."""
+    removals of task records and designs that ``main_tip`` already made are left out of ``old``. A ``new`` that
+    changes nothing never does."""
     if not id_new:
         return False
     return id_old == id_new or _patch_ids(repo, [old], _removals_main_made(repo, old, main_tip)) == [id_new]
