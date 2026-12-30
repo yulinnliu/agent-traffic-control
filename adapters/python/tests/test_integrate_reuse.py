@@ -334,6 +334,7 @@ def test_a_verify_under_another_worker_grant_is_still_reused(
     script = tmp_path / "granting.py"
     script.write_text(
         "import json, os, pathlib, sys\nfrom atc_testkit import workers\n"
+        "workers.available_memory = lambda: None\n"  # as conftest.py sets it in the test's own process
         "budget = workers.Budget(workers.Pool(pathlib.Path(os.environ[workers.POOL_DIRECTORY]), 4), label='verifier',"
         " per_worker=1)\n"
         "grant = budget.acquire('parallel', 4, 1)\n"

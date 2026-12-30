@@ -62,8 +62,9 @@ def _test_worker_pool(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def _no_host_worker_pool(monkeypatch: pytest.MonkeyPatch, _test_worker_pool: Path) -> None:
-    """Code a test runs, in process or in a child, takes tokens from a pool of the session, never the host's, and
-    sizes workers without the host's free memory; a test that needs either supplies it."""
+    """Code a test runs, in process or in a child, takes tokens from a pool of the session, never the host's. In
+    process it sizes workers without the host's free memory; a child reads that memory unless its script replaces
+    ``workers.available_memory`` too. A test that needs either supplies it."""
     monkeypatch.setattr(workers, "available_memory", lambda: None)
     monkeypatch.setenv(workers.POOL_DIRECTORY, str(_test_worker_pool))
     named = stages.pool_directory
