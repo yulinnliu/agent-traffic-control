@@ -538,8 +538,15 @@ HELD = "a session or process has its working directory or an open file there"
 
 
 def sleeper(cwd: Path) -> subprocess.Popen:
-    """A child process whose working directory is ``cwd``, alive until the test kills it."""
-    return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], cwd=cwd)
+    """A running child process whose working directory is ``cwd``, alive until the test kills it. A process holds its
+    working directory before its first line of code runs, so the line it writes shows that it does."""
+    child = subprocess.Popen([sys.executable, "-c", "import time; print('up', flush=True); time.sleep(60)"], cwd=cwd,
+                             stdout=subprocess.PIPE, text=True)
+    if child.stdout.readline() != "up\n":
+        child.kill()
+        child.communicate()
+        pytest.fail(f"the child in {cwd} ended before it ran")
+    return child
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a held entry")
@@ -554,7 +561,7 @@ def test_a_worktree_a_process_works_in_is_held_open(ws: Workspace) -> None:
         assert removed.detail == f"held open: sub; {HELD}" and ws.locked(path) == LOCK and path.is_dir()
     finally:
         child.kill()
-        child.wait()
+        child.communicate()
     assert hw.assess(ws.ctx(), f"claude+{TASK}", task_id=TASK)[0] is None
 
 
@@ -577,7 +584,7 @@ def test_nothing_is_held_off_windows(ws: Workspace) -> None:
         assert hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK).code == "OK"
     finally:
         child.kill()
-        child.wait()
+        child.communicate()
 
 
 # removal: restoration of the lock and the refusal kinds
