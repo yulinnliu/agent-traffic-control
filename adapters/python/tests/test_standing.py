@@ -418,8 +418,20 @@ def test_a_stop_that_cannot_be_written_says_so(tmp_path, reports, capsys, monkey
 # This repository's own list
 
 
+def exported(path: str) -> bool:
+    """Whether an export, which has no `.git` and no empty folder, holds a file ``path`` names, in this spelling: a
+    file, or `<folder>/**`. No folder is listed, so the guard of declared readers (`root_reads.py`) has nothing to see."""
+    place = ROOT / path.removesuffix("/**")
+    there = place.is_dir() if path.endswith("/**") else place.is_file()
+    return there and place.resolve().as_posix() == f"{ROOT.as_posix()}/{path.removesuffix('/**')}"
+
+
 def test_each_owner_path_of_this_repository_names_a_file_of_the_tree():
     text = (ROOT / "docs/development/OWNER_PATHS.md").read_text(encoding="utf-8")
     listed = re.findall(r'- path: "([^"]+)"', text)
+    if not (ROOT / ".git").exists():
+        assert listed and [path for path in listed if not exported(path)] == []
+        return
     files = run_git(ROOT, "ls-files", "--cached", "--others", "--exclude-standard").splitlines()
     assert listed and [path for path in listed if not any(globs.matches(name, path) for name in files)] == []
+    assert [path for path in listed if not exported(path)] == []  # the form an export runs agrees
