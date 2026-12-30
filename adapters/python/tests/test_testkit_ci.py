@@ -13,7 +13,7 @@ from atc_testkit import ci, python_toolchain, stages, stall
 import host_setup
 
 CONFTEST = 'pytest_plugins = ("atc_testkit.plugin",)\n'
-# A worker counted at 1 MiB: the runner a test starts sizes its workers without the host's free memory.
+# A worker counted at 1 MiB: only a host with about 1 GiB free or less cuts the workers of a runner a test starts.
 PYPROJECT = ('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n[tool.atc-testkit]\nci_init = "setup_hook:prepare"\n'
              'worker_memory_mib = 1\n')
 SETUP = 'def prepare():\n    print("PROJECT_INIT", flush=True)\n'
