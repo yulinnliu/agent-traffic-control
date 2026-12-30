@@ -22,7 +22,7 @@ OUTCOMES = ("DELETED", "SKIPPED", "REFUSED")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="atc scratch", allow_abbrev=False, **cli_conventions.form(
+    parser = cli_conventions.Parser(prog="atc scratch", allow_abbrev=False, **cli_conventions.form(
         "List the registered scratches, or delete a task's.",
         exit="0 OK; 1 STOP; 2 ERROR; 3 PARTIAL (clean: a scratch refused after another was deleted)",
         see="docs/ATC_HOME.md § Scratch registry, § Deleting"))

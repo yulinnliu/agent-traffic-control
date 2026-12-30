@@ -108,7 +108,8 @@ option takes is named by its type in capitals:
 An option with fixed choices shows the choices instead.
 
 An argument error prints the usage line and the error, and a `hint:` line when
-another command does what the call asked for, and exits 2.
+another command does what the call asked for or has a name close to the
+mistyped one, and exits 2.
 
 ## Exit codes
 

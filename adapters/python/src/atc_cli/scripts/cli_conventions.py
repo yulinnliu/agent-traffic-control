@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import contextmanager
 from datetime import datetime
+import difflib
 import json
 import os
 from pathlib import Path
@@ -233,17 +234,23 @@ HINTS: dict[str, dict[str, str]] = {
 TASK_ID = re.compile(r"[A-Z][A-Z0-9]*-[0-9]+")
 
 
-def usage_hint(program: str, argv: Sequence[str]) -> str | None:
-    """The hint for the first word of ``argv``, a word ``program`` refused; ``{id}`` is its first task ID, else the
-    letters ID."""
+CLOSE = 0.7  # how alike a mistyped word and a command are: `crate` finds `create`, `remove` does not find `resume`
+
+
+def usage_hint(program: str, argv: Sequence[str], commands: Iterable[str]) -> str | None:
+    """The hint for the first word of ``argv``, a word ``program`` refused: what ``HINTS`` says of it, with ``{id}`` as
+    the first task ID of ``argv``, else the letters ID; else the closest of ``commands``, when one is close enough."""
     word = next((arg for arg in argv if not arg.startswith("-")), "")
-    hint = HINTS[program].get(word)
+    hint = HINTS.get(program, {}).get(word)
+    if hint is None:
+        close = difflib.get_close_matches(word, commands, 1, CLOSE)
+        return f"the closest command: {program} {close[0]}" if close else None
     named = next((arg for arg in argv if TASK_ID.fullmatch(arg)), "ID")
-    return None if hint is None else hint.replace("{id}", named)
+    return hint.replace("{id}", named)
 
 
 class Parser(argparse.ArgumentParser):
-    """An argument parser that adds the `hint:` line of a subcommand ``HINTS`` knows (CLI.md § Help)."""
+    """An argument parser that adds the `hint:` line of a refused subcommand (`usage_hint`, CLI.md § Help)."""
 
     argv: Sequence[str] = ()
 
@@ -254,7 +261,9 @@ class Parser(argparse.ArgumentParser):
     def error(self, message: str):
         self.print_usage(sys.stderr)
         print(f"{self.prog}: error: {message}", file=sys.stderr)
-        hint = usage_hint(self.prog, self.argv) if self.prog in HINTS and "invalid choice" in message else None
+        commands = [name for action in self._actions if isinstance(action, argparse._SubParsersAction)
+                    for name in action.choices]
+        hint = usage_hint(self.prog, self.argv, commands) if commands and "invalid choice" in message else None
         if hint:
             print(f"hint: {hint}", file=sys.stderr)
         self.exit(ERROR)

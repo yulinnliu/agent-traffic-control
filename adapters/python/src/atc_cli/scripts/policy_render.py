@@ -150,7 +150,7 @@ def worktree_of(root: Path, environ: dict[str, str], task_id: str) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="atc policy", allow_abbrev=False, **cli_conventions.form(
+    parser = cli_conventions.Parser(prog="atc policy", allow_abbrev=False, **cli_conventions.form(
         "Render a project's enforcement files from its hard-deny policy.",
         exit="0 rendered or current; 1 STOP or drift under --check; 2 ERROR", see=SEE))
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")

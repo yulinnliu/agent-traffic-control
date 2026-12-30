@@ -115,6 +115,11 @@ HINTED = [
     (["policies", "check"], "in an ATC worktree only: atc-maintain policies"),
     (["release"], "in an ATC worktree only: atc-maintain release"),
     (["tmp"], "the registered scratches: atc scratch list"),
+    (["taks", "list"], "the closest command: atc task"),
+    (["hok"], "the closest command: atc hook"),
+    (["task", "crate", "A title"], "the closest command: atc task create"),
+    (["scratch", "clen", "DEMO-0001"], "the closest command: atc scratch clean"),
+    (["policy", "rendr", "DEMO-0001"], "the closest command: atc policy render"),
 ]
 
 
@@ -123,12 +128,13 @@ def test_a_command_that_does_not_exist_names_the_one_that_does_it(arguments: lis
                                                                   capsys: pytest.CaptureFixture[str]) -> None:
     assert call(arguments) == 2
     lines = capsys.readouterr().err.splitlines()
-    error = "atc task: error: argument COMMAND: invalid choice: " if arguments[0] == "task" else "atc: error: unknown command: "
+    grouped = arguments[0] in atc_cli.GROUPED
+    error = f"atc {arguments[0]}: error: argument COMMAND: invalid choice: " if grouped else "atc: error: unknown command: "
     assert lines[0].startswith("usage: atc ") and any(line.startswith(error) for line in lines)
     assert lines[-1] == f"hint: {hint}"
 
 
-@pytest.mark.parametrize("arguments", [["bogus"], ["task", "bogus"], ["task", "update", "DEMO-0001", "--tests", "show"]])
+@pytest.mark.parametrize("arguments", [["bogus"], ["task", "bogus"], ["task", "remove"], ["scratch", "bogus"], ["task", "update", "DEMO-0001", "--tests", "show"]])
 def test_an_unknown_word_without_a_known_counterpart_has_no_hint(arguments: list[str],
                                                                  capsys: pytest.CaptureFixture[str]) -> None:
     assert call(arguments) == 2

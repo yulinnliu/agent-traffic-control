@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None, checkout: Path | None = None) -> int:
         usage_error(f"unknown command: {command}")
         scripts_on_path()
         import cli_conventions
-        hint = cli_conventions.usage_hint("atc", args)
+        hint = cli_conventions.usage_hint("atc", args, [*COMMANDS, HOOK])
         if hint:
             print(f"hint: {hint}", file=sys.stderr)
         return 2
