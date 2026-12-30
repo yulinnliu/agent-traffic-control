@@ -986,7 +986,7 @@ def test_doctor_requires_the_atc_command(tmp_path: Path, tmp_path_factory: pytes
     by_name = {check.name: check for check in doctor.diagnose(root, {"PATH": str(tmp_path / "empty")})}
     detail = by_name["atc command"].detail
     assert by_name["atc command"].status == "ERROR"
-    assert detail.endswith('uv tool install --force "git+<source>@<tag>#subdirectory=adapters/python"')
+    assert detail.endswith('uv tool install --force --python 3.12.14 "git+<source>@<tag>#subdirectory=adapters/python"')
 
 
 def test_validator_fails_on_mismatched_atc_root(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:

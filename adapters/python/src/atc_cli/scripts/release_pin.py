@@ -30,8 +30,9 @@ import cli_conventions
 
 DISTRIBUTION = "agent-traffic-control"
 SUBDIRECTORY = "adapters/python"
-# The Python `requires-python` declares, named in an install from the package index, where uv may pick another one.
-PYTHON = "3.12"
+# The Python every install command names: a patch of the minor version `requires-python` declares. An exact patch
+# keeps uv off the directory link it holds for the minor version (docs/development/RELEASING.md § Prepare).
+PYTHON = "3.12.14"
 ROOT_NAME = "root"
 TASK_GUARDED = ("create", "update", "resume", "report", "close")
 TEST_EXEMPT = ("--timings", "--private")
@@ -118,7 +119,7 @@ def editable(record: object = READ) -> Path | None:
 
 def install_command(source: str, revision: str, subdirectory: str = SUBDIRECTORY) -> str:
     """The Owner's command that installs ``revision`` of the `atc` at ``source`` as this host's `atc`."""
-    return f'uv tool install --force "git+{source}@{revision}#subdirectory={subdirectory}"'
+    return f'uv tool install --force --python {PYTHON} "git+{source}@{revision}#subdirectory={subdirectory}"'
 
 
 def index_install_command(version: str) -> str:

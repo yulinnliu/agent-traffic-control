@@ -91,7 +91,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     assert bootstrap.init(root, "owner/repo", force=False) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
-        f'uv tool install --force "git+{source}@TAG#subdirectory=adapters/python"')
+        f'uv tool install --force --python 3.12.14 "git+{source}@TAG#subdirectory=adapters/python"')
     run_git(root, "init", "-q", "-b", "main")
     write(root / "README.md", "x\n")
     run_git(root, "add", "-A")
@@ -101,7 +101,7 @@ def test_init_without_atc_on_path_names_the_first_install(tmp_path: Path, capsys
     assert bootstrap.init(root, "owner/repo", force=True) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         f"  put atc on PATH, from the Owner's terminal: "
-        f'uv tool install --force "git+{source}@v0.10.0#subdirectory=adapters/python"')
+        f'uv tool install --force --python 3.12.14 "git+{source}@v0.10.0#subdirectory=adapters/python"')
 
 
 def test_init_refuses_to_overwrite_without_force(tmp_path: Path) -> None:

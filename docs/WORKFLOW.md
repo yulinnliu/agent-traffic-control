@@ -562,17 +562,21 @@ from the installed environment, `uv tool install --force` cannot replace it
 cannot start, so every session's PreToolUse hook fails closed until an install
 succeeds. `ATC_ENV_IN_USE` lists each such process with its PID and command.
 
+Each install command below needs uv 0.12.5 or later and names an exact Python
+patch, which keeps uv off its `3.12` directory link: on Windows that link loses
+kernel memory at each start.
+
 On the host whose workspace directory is the ATC checkout, the source is
 that checkout:
 
 ```text
-uv tool install --force "git+file:///<checkout>@<tag>#subdirectory=adapters/python"
+uv tool install --force --python 3.12.14 "git+file:///<checkout>@<tag>#subdirectory=adapters/python"
 ```
 
 Every other host installs the same tag from GitHub:
 
 ```text
-uv tool install --force "git+https://github.com/<owner>/<repo>@<tag>#subdirectory=adapters/python"
+uv tool install --force --python 3.12.14 "git+https://github.com/<owner>/<repo>@<tag>#subdirectory=adapters/python"
 ```
 
 Or the same release from PyPI, where the distribution is
@@ -580,7 +584,7 @@ Or the same release from PyPI, where the distribution is
 `v<version>`:
 
 ```text
-uv tool install --force --python 3.12 "agent-traffic-control==<version>"
+uv tool install --force --python 3.12.14 "agent-traffic-control==<version>"
 ```
 
 An install from PyPI records no commit. `atc` takes its release from its

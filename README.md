@@ -172,20 +172,22 @@ integration check for `atc integrate`, and its tasks take only the level
 ## Installation
 
 You need git, with `user.name` and `user.email` in its global configuration,
-and [uv](https://docs.astral.sh/uv/). Run these from your own terminal while no
-agent session runs: an install replaces the program every session's hook runs,
-and the hook refuses installing `atc` or the hook to an agent.
+and [uv](https://docs.astral.sh/uv/) 0.12.5 or later. Run these from your own
+terminal while no agent session runs: an install replaces the program every
+session's hook runs, and the hook refuses installing `atc` or the hook to an
+agent.
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install --python 3.12 agent-traffic-control
+uv tool install --python 3.12.14 agent-traffic-control
 cd atc
 atc init                                    # workspace.yaml, projects/ worktrees/ state/
 atc guard --install                         # the hook, once per machine
 ```
 
-The install names `--python 3.12` because `atc` runs on Python 3.12 only and
-uv may otherwise pick another version.
+The install names `--python 3.12.14` because `atc` runs on Python 3.12 only, and
+the exact patch keeps uv off its `3.12` directory link, which on Windows loses
+kernel memory at each start.
 
 `atc init` lists in `agent_write_roots` the folders outside the workspace an
 agent may write to: the temporary directory, `~/.claude` and `~/.atc`, where

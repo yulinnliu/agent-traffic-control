@@ -145,20 +145,21 @@ atc-testkit 只支援 pytest。其他語言的專案用自己的整合檢查給
 ## 安裝
 
 需要 git（全域設定裡要有 `user.name` 和 `user.email`）和
-[uv](https://docs.astral.sh/uv/)。下面的指令請在你自己的終端機執行，而且當下
+[uv](https://docs.astral.sh/uv/) 0.12.5 以上版本。下面的指令請在你自己的終端機執行，而且當下
 沒有 agent session 在跑：安裝會替換每個 session 的 hook 所執行的程式，hook 也會
 拒絕 agent 安裝 `atc` 或 hook。
 
 ```sh
 git clone https://github.com/yulinnliu/agent-traffic-control.git atc
-uv tool install --python 3.12 agent-traffic-control
+uv tool install --python 3.12.14 agent-traffic-control
 cd atc
 atc init                                    # 建立 workspace.yaml 和 projects/ worktrees/ state/
 atc guard --install                         # 安裝 hook，每台機器一次
 ```
 
-安裝指令寫明 `--python 3.12`，因為 `atc` 只支援 Python 3.12，不寫的話 uv
-可能挑到別的版本。
+安裝指令寫明 `--python 3.12.14`，因為 `atc` 只支援 Python 3.12，而指定到完整的
+修訂版號，uv 才不會走它的 `3.12` 目錄連結；在 Windows 上，每次經由那個連結啟動
+都會流失核心記憶體。
 
 `atc init` 會在 `agent_write_roots` 列出 workspace 以外 agent 可以寫入的
 資料夾：暫存目錄、`~/.claude`，以及存放報告和審查的 `~/.atc`。

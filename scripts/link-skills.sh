@@ -221,6 +221,6 @@ fi
 
 if ! command -v atc >/dev/null 2>&1; then
   echo "note: skills that run a tool call the atc command; the Owner puts it on PATH by installing a release tag:"
-  echo "  uv tool install --force \"git+<source>@<tag>#subdirectory=adapters/python\""
+  echo "  uv tool install --force --python 3.12.14 \"git+<source>@<tag>#subdirectory=adapters/python\""
 fi
 exit $status

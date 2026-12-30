@@ -93,7 +93,7 @@ selector = ["scripts/select_tests.py", "--json", "--paths"]
 "tests/test_bootstrap.py" = ["workspace.yaml.example"]
 "tests/test_install_commands.py" = [
     "README.md", "README.zh-TW.md", "docs/OVERVIEW.md", "docs/WORKFLOW.md", "docs/releases",
-    "adapters/python/README.md", "adapters/python/PYPI.md",
+    "adapters/python/README.md", "adapters/python/PYPI.md", "scripts/link-skills.sh",
 ]
 # Reads the token list and the strings of every module, imported or not.
 "tests/test_token_list.py" = [

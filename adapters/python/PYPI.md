@@ -7,11 +7,12 @@ commit and your project's check on the result `main` would get, and the
 agent's own tool refuses a forbidden command before it runs.
 
 ```sh
-uv tool install --python 3.12 agent-traffic-control
+uv tool install --python 3.12.14 agent-traffic-control
 ```
 
-`--python 3.12` is there because `atc` runs on Python 3.12 only and uv may
-otherwise pick another version.
+This needs uv 0.12.5 or later. `--python 3.12.14` is there because `atc` runs on
+Python 3.12 only, and the exact patch keeps uv off its `3.12` directory link,
+which on Windows loses kernel memory at each start.
 
 The command is `atc`. The PyPI project named `atc` is an unrelated package.
 

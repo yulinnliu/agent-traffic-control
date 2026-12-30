@@ -247,7 +247,7 @@ def test_init_prints_its_result(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
     assert call(["--root", str(tmp_path), "init", "--governance-source", "owner/repo", "--force", "--json"]) == 0
     source = tmp_path.resolve().as_uri()
     assert json.loads(capsys.readouterr().out)["install"] == (
-        f'uv tool install --force "git+{source}@TAG#subdirectory=adapters/python"')
+        f'uv tool install --force --python 3.12.14 "git+{source}@TAG#subdirectory=adapters/python"')
 
 
 @pytest.mark.parametrize(("reply", "code"), [("y\n", 0), ("n\n", 1), ("", 1)], ids=["yes", "no", "end of input"])

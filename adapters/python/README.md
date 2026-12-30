@@ -18,12 +18,14 @@ builds the wheel at the tag into its own tool environment and records the
 commit in `direct_url.json`. Integrating into `main` changes nothing a host
 runs until the Owner installs the next tag (`docs/WORKFLOW.md` § Installing a
 release). The host whose workspace is the ATC checkout installs from it, any
-other host from GitHub:
+other host from GitHub. Each line needs uv 0.12.5 or later and names an exact
+Python patch, which keeps uv off its `3.12` directory link: on Windows that link
+loses kernel memory at each start.
 
 ```sh
-uv tool install --force "git+file:///<checkout>@vX.Y.Z#subdirectory=adapters/python"
-uv tool install --force "git+https://github.com/yulinnliu/agent-traffic-control@vX.Y.Z#subdirectory=adapters/python"
-uv tool install --force --python 3.12 "agent-traffic-control==X.Y.Z"
+uv tool install --force --python 3.12.14 "git+file:///<checkout>@vX.Y.Z#subdirectory=adapters/python"
+uv tool install --force --python 3.12.14 "git+https://github.com/yulinnliu/agent-traffic-control@vX.Y.Z#subdirectory=adapters/python"
+uv tool install --force --python 3.12.14 "agent-traffic-control==X.Y.Z"
 ```
 
 From PyPI the release is the tag `vX.Y.Z` the version names.

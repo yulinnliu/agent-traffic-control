@@ -47,6 +47,11 @@ It changes the working tree and commits nothing:
   § Closed records), so a clone at the tag shows a user none of them. The
   release's own task stays: it closes after the tag.
 
+`prepare` leaves the Python patch of the install commands: raise
+`release_pin.PYTHON` by hand in a release task when a newer 3.12 patch fixes
+something a user of `atc` needs, with each command and the uv version the
+documents state.
+
 It refuses a version that is not above the last tag, a `min_atc` above the
 new version and notes that exist, and then writes nothing.
 

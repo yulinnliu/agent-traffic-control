@@ -148,13 +148,14 @@ The skills that run a tool (`atc-worktree`, `atc-review`, `atc-coordinator`,
 machine:
 
 ```sh
-uv tool install --python 3.12 agent-traffic-control
+uv tool install --python 3.12.14 agent-traffic-control
 ```
 
 uv installs the distribution `agent-traffic-control`, whose command is `atc`,
-in its own tool environment (`docs/WORKFLOW.md` § Installing a release). The
-command names `--python 3.12` because `atc` runs on Python 3.12 only and uv
-may otherwise pick another version.
+in its own tool environment (`docs/WORKFLOW.md` § Installing a release). It
+needs uv 0.12.5 or later. The command names `--python 3.12.14` because `atc`
+runs on Python 3.12 only, and the exact patch keeps uv off its `3.12` directory
+link, which on Windows loses kernel memory at each start.
 
 ## More on installing the workspace
 
