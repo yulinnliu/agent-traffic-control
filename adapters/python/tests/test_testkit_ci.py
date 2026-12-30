@@ -59,11 +59,11 @@ def project(tmp_path: Path) -> Path:
     return root
 
 
-def runner(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def runner(root: Path, *args: str, module: str = "atc_testkit.ci") -> subprocess.CompletedProcess[str]:
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTEST_")}
     env.update(CI="1", PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, "-m", "atc_testkit.ci", "-p", "no:cacheprovider", *args] if not args or not args[0].startswith("--s")
-                          else [sys.executable, "-m", "atc_testkit.ci", *args],
+                          else [sys.executable, "-m", module, *args],
                           cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
 
 
@@ -134,7 +134,10 @@ def test_a_failing_context_function_keeps_the_result(project: Path) -> None:
 
 def test_the_stages_run_through_the_runner_with_its_worker_count(project: Path) -> None:
     (project / "tests/test_a.py").write_text(PASSING, encoding="utf-8")
-    run = runner(project, "--stages", "--workers", "2")
+    # the runner under another name, without the host's free memory, which cuts a flag too
+    (project / "sized.py").write_text("from atc_testkit import ci, workers\nworkers.available_memory = lambda: None\n"
+                                      "raise SystemExit(ci.main())\n", encoding="utf-8")
+    run = runner(project, "--stages", "--workers", "2", module="sized")
     assert run.returncode == 0, run.stdout + run.stderr
     text = (project / ".tmp/ci-parallel.log").read_text(encoding="utf-8")
     assert "-n 2 --dist loadgroup" in text and "workers: 2 (flag)" in run.stdout
