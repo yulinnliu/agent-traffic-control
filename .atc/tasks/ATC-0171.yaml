@@ -1,0 +1,25 @@
+task_id: ATC-0171
+title: Make tasks close on Linux and macOS, accept edits in the temporary directory there, and turn the full CI green
+repository: yulinnliu/agent-traffic-control
+base_sha: 789a2cb7fc6b480370cbd0538d7a8b756fd72671
+scope: 'The first run of `published-install.yml` (run 52976562869, version 1.0.0, Linux and macOS, same result on both) and the full CI on `36b84ed` (run 52976606480) found faults that Windows does not show. - `atc task close` refuses the task''s worktree (`PATH_UNSAFE: reparse`) and its scratch (`3 unexpected links`), so no task can be closed. Find which links these are, and let close remove what the task''s own tools made there, without entering or following any link and without weakening what protects a link the task does not own. - `%TEMP%`, which `atc init` writes into `agent_write_roots`, stays unexpanded where TEMP is not set, so the hook refuses an edit in the temporary directory. A workspace `atc init` already made must work too. - Paths in that refusal are shown in lower case with backslashes on these systems; show them as the system writes them, and check that the comparison of paths there is right for a file system that tells upper from lower case. - Eight tests of unreleased
+  work fail on Linux: three in `test_integrate_worker_wait.py`, two in `test_testkit_testrun.py`, one each in `test_testkit_stall.py`, `test_run_command.py` and `test_verification_start.py`. For each, say whether the product or the test is wrong, and fix that one; a skip needs a documented limit of the product as its reason. - In `validate.yml` a failure on one system no longer cancels the other. - A test that would have shown the close fault, with the links a real virtual environment has. - A `cd` inside the session''s own worktree is refused on Linux and macOS when `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR` is absent, because the hook reads directories by a path with backslashes; read them by the system''s own path wherever the hook does so. Not in scope: `atc doctor` on an unsupported Python (already fixed on `main`), the README''s statement that macOS is not tested, a release.'
+tests: strict
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 36b84edeb587dfdce001892c167e26b3cab18b35
+branch: claude+ATC-0171
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-31, on the results of both runs and the proposal of one task for them: 「開 task 修」'
+- 'Design first, short: the rule for links on close, how the temporary directory is resolved, and the cause of each of the eight failures.'
+- 'Owner 2026-12-31, design choice 1, what %TEMP% allows on macOS: 「兩個都開（建議）」: the user''s own TMPDIR and /tmp'
+- 'Owner 2026-12-31, design choice 2, a workspace atc init already made: 「使用者重設一次（建議）」: one atc guard --reset after the upgrade'
+- 'Owner 2026-12-31, scope added: a cd inside the session''s own worktree that is refused on Linux and macOS without CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: 「一起修（建議）」'
+- 'Scope before this update: The first run of `published-install.yml` (run 52976562869, version 1.0.0, Linux and macOS, same result on both) and the full CI on `36b84ed` (run 52976606480) found faults that Windows does not show. - `atc task close` refuses the task''s worktree (`PATH_UNSAFE: reparse`) and its scratch (`3 unexpected links`), so no task can be closed. Find which links these are, and let close remove what the task''s own tools made there, without entering or following any link and without weakening what protects a link the task does not own. - `%TEMP%`, which `atc init` writes into `agent_write_roots`, stays unexpanded where TEMP is not set, so the hook refuses an edit in the temporary directory. A workspace `atc init` already made must work too. - Paths in that refusal are shown in lower case with backslashes on these systems; show them as the system writes them, and check that the comparison of paths there is right for a file system that tells upper from lower case. - Eight
+  tests of unreleased work fail on Linux: three in `test_integrate_worker_wait.py`, two in `test_testkit_testrun.py`, one each in `test_testkit_stall.py`, `test_run_command.py` and `test_verification_start.py`. For each, say whether the product or the test is wrong, and fix that one; a skip needs a documented limit of the product as its reason. - In `validate.yml` a failure on one system no longer cancels the other. - A test that would have shown the close fault, with the links a real virtual environment has. Not in scope: `atc doctor` on an unsupported Python (already fixed on `main`), the README''s statement that macOS is not tested, a release.'
