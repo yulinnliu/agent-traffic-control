@@ -280,7 +280,7 @@ def write_roots_check(write_roots: list[str], reports: Path) -> Check:
     leave ``reports`` out."""
     import generate_enforcement as ge
     import shell_words
-    if any(shell_words.within(ge._norm(reports, reports), root) for root in write_roots):
+    if any(shell_words.inside(ge._norm(reports, reports), root) for root in write_roots):
         return Check("pretooluse write roots", "READY", f"agents can write {reports}")
     return Check("pretooluse write roots", "WARN",
                  f"agents cannot write {reports}, where a review is saved; add agent_write_roots with ~/.atc to "

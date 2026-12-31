@@ -138,19 +138,19 @@ PIPELINE = g.EXPAND + "_"  # the target of a writing cmdlet fed only by the pipe
 
 
 def long_form(path: str) -> str:
-    """Expand 8.3 short names in the longest existing prefix of an absolute path, case-folded."""
+    """Expand 8.3 short names in the longest existing prefix of an absolute path, in the hook's form."""
     head, tail = path, []
     while not os.path.exists(head):
         head, part = ntpath.split(head)
         if not part:
-            return ntpath.normcase(path)
+            return g.folded(path)
         tail.append(part)
     if os.name == "nt":
         import ctypes
         buffer = ctypes.create_unicode_buffer(32768)
         if ctypes.windll.kernel32.GetLongPathNameW(head, buffer, len(buffer)):
             head = buffer.value
-    return ntpath.normcase(ntpath.join(head, *reversed(tail)))
+    return g.folded(ntpath.join(head, *reversed(tail)))
 
 
 SEVERAL = unresolved("a value that may split")
@@ -161,8 +161,10 @@ def marked(word: str) -> bool:
 
 
 def steady(path: str) -> bool:
-    """Whether an absolute path names a directory that exists and that no link leads to."""
-    return os.path.isdir(path) and ntpath.normcase(os.path.realpath(path)) == long_form(path)
+    """Whether an absolute path names a directory that exists, that no link leads to and, outside Windows, that a `cd`
+    may enter."""
+    place = g.on_disk(path)
+    return os.path.isdir(place) and (g.WINDOWS or os.access(place, os.X_OK)) and g.folded(os.path.realpath(place)) == long_form(path)
 
 
 def unquote(word: str) -> str:
@@ -190,7 +192,7 @@ class Shell:
                  tainted: bool = False, cwds: list[str | None] | None = None, environment_tainted: bool = False,
                  settled: bool = True, reads: list[int] | None = None, named: list[Named] | None = None,
                  background: bool = False, opaque: bool = False, sets_git: bool = False,
-                 replaced: list[str | None] | None = None):
+                 replaced: list[str | None] | None = None, bare: bool = False):
         self.home = home
         self.pwsh = pwsh
         self.variables: dict[tuple[int, ...], dict[str, str | None]] = {(): {}}
@@ -201,6 +203,8 @@ class Shell:
         self.shadowed = shadowed
         self.tainted = tainted  # an indirect rebinding happened: no variable is known any more
         self.environment_tainted = environment_tainted  # a write to the environment that names no one variable
+        self.bare = bare  # a wrapper started the shell with another environment than the hook's
+        self.spellings: dict[str, set[str]] = {}  # PowerShell's `env:` names the call gave a value, as it wrote them
         self.programs: dict[tuple[int, ...], dict[str, str]] = {}  # variables that hold a program's path: its name
         # Bash variables, each with the scope that holds it: given by a loop or a substitution, and not sure to hold
         # the value read last.
@@ -240,6 +244,8 @@ class Shell:
                 value = values[key]
                 if self.pwsh and level and (self.opaque or self.adrift and not (value and rooted(value))):
                     return None
+                if not g.WINDOWS and self.spellings.get(key, set()) - {name[4:]}:  # another variable there
+                    return None
                 return value
         directories = self.cwds(scope)
         if key in ("pwd", "PWD"):
@@ -247,10 +253,12 @@ class Shell:
         if self.pwsh and key == "home":
             return self.home
         environment = key.lower() if self.pwsh else "env:" + key.lower()
-        if self.environment_tainted or key in self.shadowed or environment in self.shadowed:
+        if self.environment_tainted or self.bare or key in self.shadowed or environment in self.shadowed:
             return None
         if self.pwsh:
             return os.environ.get(name[4:]) if key.startswith("env:") and name[4:] else None
+        if not g.WINDOWS:  # the shell puts nothing in place of an unset variable, so the text does not tell the path
+            return os.environ.get(name)
         if name == "HOME":
             return os.environ.get("HOME") or self.home
         if name in ("TMPDIR", "TMP", "TEMP"):  # Git Bash maps /tmp and $TMPDIR to the Windows temporary directory
@@ -263,6 +271,8 @@ class Shell:
             for level in self.chain(scope)[1:]:
                 self.variables.setdefault(level, {})[key] = None
                 self.programs.get(level, {}).pop(key, None)
+        if self.pwsh and key.startswith("env:"):
+            self.spellings.setdefault(key, set()).add(name[4:])
         self.variables.setdefault(scope, {})[key] = value
         self.programs.get(scope, {}).pop(key, None)
         if program is not None:
@@ -589,12 +599,14 @@ def skip_options(words: list[str], valued: set[str], glued: frozenset[str] = fro
     return words
 
 
-def unwrap_bash(words: list[str]) -> list[str]:
+def unwrap_bash(words: list[str], passed: list[list[str]] | None = None) -> list[str]:
     """The command a chain of wrappers (env, sudo, nice, timeout, nohup, ...) and leading assignments runs; the command
-    rules and the write targets both read it here."""
+    rules and the write targets both read it here. ``passed`` takes each wrapper with its options and each assignment."""
+    passed = [] if passed is None else passed
     while words:
         head = g.program(words[0])
         if (head in g.BASH_PREFIX and head != "time") or g.ASSIGNMENT.match(words[0]):  # `time` takes options
+            passed.append(words[:1])
             words = words[1:]
             continue
         if head not in BASH_WRAPPERS:
@@ -604,28 +616,64 @@ def unwrap_bash(words: list[str]) -> list[str]:
             rest = rest[1:]  # the duration
         if head in ("taskset", "flock") and rest or head == "chrt" and rest and re.fullmatch(r"\d+", rest[0]):
             rest = rest[1:]  # the CPU mask or list, the lock file, the priority, which some policies leave out
+        passed.append(words[:len(words) - len(rest)])
         words = rest
     return words
 
 
-def innermost(words: list[str]) -> list[str]:
-    """The command behind every wrapper and every `atc test --private --` and `atc run ... --`."""
-    words = unwrap_bash(words)
+def innermost(words: list[str], passed: list[list[str]] | None = None) -> list[str]:
+    """The command behind every wrapper and every `atc test --private --` and `atc run ... --`; ``passed``: as for
+    `unwrap_bash`."""
+    words = unwrap_bash(words, passed)
     while (behind := g.carried_command(words)) is not None:
-        words = unwrap_bash(behind)
+        words = unwrap_bash(behind, passed)
     return words
 
 
-def carried_writes(words: list[str], parent: Shell, scope: tuple[int, ...], plainly: bool) -> list[str] | None:
+ENV_VALUED = {"-u", "-C", "-S", "-a", "-P", "-L", "-U"}  # the short options of `env` that take a value
+# Options of `env` that change no variable: those that take the next word, and the others.
+ENV_NEXT = {"-C", "--chdir", "-a", "--argv0"}
+ENV_PLAIN = {"-v", "--debug", "-0", "--null", "--", "--chdir", "--argv0", "--block-signal", "--default-signal",
+             "--ignore-signal", "--list-signal-handling"}
+
+
+def withheld(passed: list[list[str]]) -> set[str] | None:
+    """The variables of the hook's own environment that wrappers and assignments keep from the command behind them or
+    give another value; None for every one: behind `env -i`, `exec -c`, `sudo`, `doas` and an option of `env` that is
+    not known to leave them alone."""
+    names: set[str] = set()
+    for head, *options in passed:
+        program = g.program(head)
+        if program in ("sudo", "doas") or program == "exec" and "-c" in expand_short([head, *options], {"-a"}):
+            return None
+        names |= set(prefixed([head]))
+        words = iter(expand_short([head, *options], ENV_VALUED)[1:] if program == "env" else ())
+        for word in words:
+            option, _, value = word.partition("=")
+            if word in ENV_NEXT:
+                next(words, None)
+            elif option == "--unset" or word == "-u":
+                name = value if "=" in word else next(words, "")
+                if not re.fullmatch(r"\w+", name):
+                    return None
+                names.add(name)
+            elif option not in ENV_PLAIN:
+                return None
+    return names
+
+
+def carried_writes(words: list[str], parent: Shell, scope: tuple[int, ...], plainly: bool,
+                   passed: list[list[str]] | None = None) -> list[str] | None:
     """Anchored write targets of the command behind `atc test --private --` or `atc run ... --`; None for any other
     call. Both start a program, so its words are read as Bash's in both shells, and its `cd` moves no later command.
-    ``plainly``: as for `nested_writes`."""
+    ``plainly``: as for `nested_writes`; ``passed``: the wrappers and assignments before the `atc`."""
     if g.carried_command(unwrap_bash(words)) is None:
         return None
-    words = innermost(words)
+    passed = list(passed or [])
+    words = innermost(words, passed)
     script = g.shell_script([code(w) for w in words])
     if script is not None:
-        return nested_writes(script, parent, scope, plainly)
+        return nested_writes(script, parent, scope, plainly, passed=passed)
     return anchor(bash_command_writes(words, not plainly or parent.opaque or parent.sets_git or parent.tainted), parent.cwds(scope))
 
 
@@ -1196,7 +1244,8 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
         if rest and all(g.ASSIGNMENT.match(w) for w in rest):
             bash_assign(shell, scope, rest, lookup, not conditional)
             return
-        rest = unwrap_bash(words)
+        passed: list[list[str]] = []
+        rest = unwrap_bash(words, passed)
         if not rest:
             return
         before = words[:len(words) - len(rest)]
@@ -1241,14 +1290,14 @@ def bash_writes(text: str, cwd: str = "", home: str = "", shell: Shell | None = 
             return
         plainly = plainly_started(innermost(g.operands(item.words))) and not any(
             BASH_OWN.match(word) or word == "-u" for word in before)
-        carried = carried_writes(resolved, shell, scope, plainly)
+        carried = carried_writes(resolved, shell, scope, plainly, passed)
         if carried is not None:
             targets += carried
             return
         script = g.shell_script(plain)
         if script is not None:
             shell.settled = settled and not any(w.startswith("CDPATH=") for w in before)
-            targets += nested_writes(script, shell, scope, plainly, item.background or parsed.backgrounds, prefixed(before))
+            targets += nested_writes(script, shell, scope, plainly, item.background or parsed.backgrounds, prefixed(before), passed)
             shell.settled = False
             return
         # Which directory a quoted `-C` value names does not change that it is one word and what the arguments do.
@@ -1290,22 +1339,29 @@ def plainly_started(words: list[str]) -> bool:
 
 
 def nested_writes(script: tuple[str, str | None], parent: Shell, scope: tuple[int, ...], plainly: bool,
-                  background: bool = False, given: list[str] | None = None) -> list[str]:
-    """The targets of a shell's code; ``given``: the variables assigned before the shell's own command; ``plainly``:
-    whether the shell is `plainly_started`. Else its loops and substitutions give no value."""
+                  background: bool = False, given: list[str] | None = None,
+                  passed: list[list[str]] | None = None) -> list[str]:
+    """The targets of a shell's code; ``given``: the variables assigned before the shell's own command; ``passed``: the
+    wrappers and assignments before it, which count outside Windows; ``plainly``: whether the shell is
+    `plainly_started`. Else its loops and substitutions give no value."""
     dialect, text = script
     if text is None:
         return [unresolved("script read from stdin or not decodable")]
     if marked(text):
         return [unresolved("script holding values the call does not spell out")]
+    kept_out = set() if g.WINDOWS else withheld(passed or [])
+    given = [*(given or ()), *(kept_out or ())]
     child = Shell("", parent.home, pwsh=dialect == "pwsh", tainted=parent.tainted,
-                  shadowed=parent.assigned() | {key for name in given or () for key in (name, "env:" + name.lower())},
+                  shadowed=parent.assigned() | {key for name in given for key in (name, "env:" + name.lower())},
                   cwds=list(parent.cwds(scope)), environment_tainted=parent.environment_tainted, settled=parent.settled,
                   reads=parent.reads, named=parent.named, background=parent.background or background,
-                  opaque=not plainly or parent.opaque or parent.drifts(scope), sets_git=parent.sets_git, replaced=list(parent.replaced))
+                  opaque=not plainly or parent.opaque or parent.drifts(scope), sets_git=parent.sets_git, replaced=list(parent.replaced),
+                  bare=parent.bare or kept_out is None)
     if dialect == "bash":
         return bash_writes(text, shell=child)
-    return pwsh_writes(text, parent.home, shell=child)
+    known = g.WINDOWS or not (child.bare or child.tainted or child.environment_tainted or "env:tmpdir" in child.shadowed)
+    return [target if known or not target.lower().startswith("temp:") else unresolved("Temp: of another environment")
+            for target in pwsh_writes(text, parent.home, shell=child)]
 
 
 # PowerShell
@@ -2104,7 +2160,7 @@ def no_files(target: str) -> bool:
 
 
 def resolve(target: str, cwd: str) -> str | None:
-    """The case-folded long absolute path a target names, or None for a device or a provider that holds no files.
+    """The long absolute path, in the hook's form, a target names, or None for a device or a provider that holds no files.
 
     Raises Unresolved for a target that still holds a variable, an expression or a command's output.
     """
@@ -2128,7 +2184,8 @@ def resolve(target: str, cwd: str) -> str | None:
             return None
         if name != "temp":
             raise Unresolved(target)
-        target = tempfile.gettempdir() + "\\" + target[drive.end():].lstrip("\\/")
+        temporary = tempfile.gettempdir() if g.WINDOWS else os.environ.get("TMPDIR") or "/tmp"  # as .NET reads it
+        target = temporary + "\\" + target[drive.end():].lstrip("\\/")
     lower = target.lower()
     if not target or lower.startswith("/dev/") or lower in ("nul", "nul:"):
         return None

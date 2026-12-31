@@ -682,6 +682,13 @@ docs site is `docs/development/DOCS_SITE.md`.
 
 Upgrading from 0.x: `MIGRATION.md`.
 
+**From 1.0.0 on Linux or macOS**, run `atc guard --reset` once after the
+install, from your own terminal: it puts the temporary directory in effect for
+agents. The reset takes the temporary directory of the terminal it runs in.
+`workspace.yaml` needs no edit. **Back to 1.0.0** there, run it once more after
+that install; without it the hook can refuse every edit in a workspace whose
+path has a capital letter.
+
 On a host whose workspace directory is itself the ATC checkout, its
 `workspace.yaml` names it with `governance_checkout: .`. Without that line
 `atc sync` and `atc add` stop with `GOVERNANCE_CHECKOUT_UNSET`, and the

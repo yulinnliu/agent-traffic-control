@@ -16,6 +16,7 @@ from pathlib import Path
 import cli_conventions
 import generate_enforcement as ge
 import hook_state
+import shell_words
 import workspace_files
 from pretooluse_hook import MAINTAIN, returns
 
@@ -218,13 +219,20 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
         failure = dict(result["failure"])
         found["table"] = {"composes": False, "reason": failure.pop("token"), **failure}
     else:
-        found["write_roots"] = result["table"]["write_roots"]
+        found["write_roots"] = shell_words.write_roots(result["table"])
         found["table"] = {"composes": True, "rules": len(result["table"]["commands"]) + len(result["table"]["filesystem"]),
                           "inputs": result.get("inputs"), "cached": bool(cached and record.get("table"))}
     found.setdefault("write_roots", None)
     found["retained"] = (hook_state.ratchet(baseline["table"], result["table"])[1]
                          if baseline is not None and "table" in result else {"rules": [], "write_roots": []})
     return found
+
+
+def shown(found: dict) -> dict:
+    """A report as `--json` prints it: its write roots as the system writes them."""
+    retained = found["retained"]
+    return {**found, "write_roots": found["write_roots"] and [*map(shell_words.on_disk, found["write_roots"])],
+            "retained": {**retained, "write_roots": [*map(shell_words.on_disk, retained["write_roots"])]}}
 
 
 ENTRY_TOKENS = {"missing": "ENTRY_MISSING", "outdated": "ENTRY_OUTDATED"}
@@ -264,6 +272,6 @@ def warnings(found: dict) -> list[str]:
         lines.append(f"{len(retained['rules'])} rules that the policies no longer have still deny "
                      f"({', '.join(retained['rules'])}); to drop them, the Owner runs: atc guard --reset")
     if retained["write_roots"]:
-        lines.append(f"write roots not in effect: {', '.join(retained['write_roots'])}; to put them in effect, "
-                     "the Owner runs: atc guard --reset")
+        roots = ", ".join(map(shell_words.on_disk, retained["write_roots"]))
+        lines.append(f"write roots not in effect: {roots}; to put them in effect, the Owner runs: atc guard --reset")
     return lines

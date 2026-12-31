@@ -142,13 +142,14 @@ def _absolute(path: str) -> bool:
 
 
 def _norm(path: str | Path, base: Path) -> str:
-    """The hook's form of a path: absolute, long, case-folded Windows form (shell_words.native)."""
+    """The hook's form of a path: absolute, long, as `shell_words.folded` writes it."""
     import shell_words
     import write_targets
     return write_targets.long_form(shell_words.native(str(path), str(base)))
 
 
 ENV_REFERENCE = re.compile(r"%(\w+)%|\$\{(\w+)\}|\$(\w+)")
+TEMPORARY = ("TEMP", "TMP", "TMPDIR")  # the variables that name the temporary directory
 ROOT_LABEL = "policies/hard-deny.yaml"
 SKEW_HINT = (" If the installed atc is older than main (see atc doctor), installing the latest release may be "
              "the fix; otherwise fix the policy in a topic and integrate it, and if this main is not the reviewed "
@@ -165,15 +166,60 @@ def _expand_root(entry: str, home: Path, environ: dict[str, str] | os._Environ) 
     return str(home) + entry[1:] if entry.startswith("~") else entry
 
 
+def _named(entry: str) -> list[str]:
+    """The variables an `agent_write_roots` entry names, in order."""
+    return [next(group for group in match.groups() if group) for match in ENV_REFERENCE.finditer(entry)]
+
+
+def is_temporary(entry: str) -> bool:
+    """Whether an entry stands for the temporary directory, whose value the baseline keeps; never on Windows."""
+    import shell_words
+    return not shell_words.WINDOWS and any(name in TEMPORARY for name in _named(entry))
+
+
+def _place(path: str | None) -> bool:
+    """Whether a value names one directory from wherever it is read: it is neither empty nor relative."""
+    return bool(path) and (os.path.isabs(path) or path.startswith("/"))
+
+
+def temporary_roots(entry: str, home: Path, environ: dict[str, str] | os._Environ) -> list[str]:
+    """The directories an entry that `is_temporary` stands for: for `TEMP` and `TMP` its own value, that of `TMPDIR`
+    and `/tmp`, for `TMPDIR` its own; each also with its links resolved. A value that is no `_place` gives none."""
+    names = [name for name in _named(entry) if name in ("TEMP", "TMP")]
+    if "TMPDIR" in _named(entry) and not _place(environ.get("TMPDIR")):
+        return []
+    values = [*(environ.get(name) for name in (*names, "TMPDIR")), "/tmp"] if names else [environ["TMPDIR"]]
+    found: list[str] = []
+    for value in filter(_place, values):
+        path = _expand_root(entry, home, {**environ, **dict.fromkeys(names, value)})
+        if _place(path):
+            found += [path, os.path.realpath(path)]
+    return list(dict.fromkeys(found))
+
+
+def temporary_notes(doc: dict, environ: dict[str, str] | os._Environ) -> list[str]:
+    """A line for each variable whose value gives an entry that `is_temporary` no directory; one that is not set
+    counts only where the entry names nothing else."""
+    notes = []
+    for entry in filter(is_temporary, doc.get("agent_write_roots") or []):
+        named = [name for name in _named(entry) if name in TEMPORARY]
+        for name in dict.fromkeys([*named, "TMPDIR"]):
+            value = environ.get(name)
+            if not _place(value) and (value is not None or name == "TMPDIR" and name in named):
+                why = "is not set" if value is None else f"is relative ({value})" if value else "is empty"
+                notes.append(f"  {entry} in agent_write_roots: {name} {why}, so it gives no write root")
+    return notes
+
+
 def env_names(doc: dict) -> list[str]:
-    """The environment variables the map's `agent_write_roots` name, in order: inputs of the table's key."""
+    """The environment variables the map's `agent_write_roots` name, in order: inputs of the table's key. Those of an
+    entry that `is_temporary` are none, since the baseline keeps its roots."""
     names: list[str] = []
     for root in doc.get("agent_write_roots") or []:
         if isinstance(root, str):
-            for match in ENV_REFERENCE.finditer(root):
-                name = next(group for group in match.groups() if group)
-                if name not in names:
-                    names.append(name)
+            keep = is_temporary(root)
+            names += [name for name in dict.fromkeys(_named(root))
+                      if name not in names and not (keep and name in TEMPORARY)]
     return names
 
 
@@ -372,6 +418,7 @@ def _table(workspace: Path, base: Path, doc: dict, loaded: list[tuple[dict, dict
     It protects its state directory, the map, a workspace's own policies, the engine's files and the installed
     `atc`'s uv tool environment."""
     import hook_state
+    import shell_words
     commands: list[dict] = []
     filesystem: list[dict] = []
     seen: set[str] = set()
@@ -419,7 +466,11 @@ def _table(workspace: Path, base: Path, doc: dict, loaded: list[tuple[dict, dict
             if not any(path == root or path.startswith(root + "\\") for root in worktrees):
                 worktrees.append(path)
     write_roots = [_norm(base, base)]
+    temporary: dict[str, list[str]] = {}
     for root in doc.get("agent_write_roots") or []:
+        if is_temporary(root):
+            temporary[root] = list(dict.fromkeys(_norm(path, base) for path in temporary_roots(root, home, os.environ)))
+            continue
         path = _norm(_expand_root(root, home, os.environ), base)
         if path not in write_roots:
             write_roots.append(path)
@@ -429,7 +480,8 @@ def _table(workspace: Path, base: Path, doc: dict, loaded: list[tuple[dict, dict
                  + [_norm(ENGINE_DIR / name, base) for name in ENGINE_FILES]
                  + ([_norm(tool, base)] if tool is not None else []))
     return {"version": HOOK_TABLE_VERSION, "commands": commands, "filesystem": filesystem,
-            "worktrees": worktrees, "write_roots": write_roots, "protected": protected}
+            "worktrees": worktrees, "write_roots": write_roots, "protected": protected,
+            **({} if shell_words.WINDOWS else {"temporary": temporary})}
 
 
 def project_state(doc: dict, label: str) -> str | None:

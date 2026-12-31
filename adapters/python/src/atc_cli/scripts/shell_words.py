@@ -13,8 +13,12 @@ import binascii
 import ntpath
 import os
 import re
+import sys
 from pathlib import Path
 from typing import NamedTuple
+
+WINDOWS = os.name == "nt"
+CASELESS = sys.platform == "darwin"  # file names ignore case unless set otherwise; on Windows `folded` settles it
 
 BASH_CD = {"cd", "pushd"}
 BASH_PREFIX = {"then", "do", "else", "elif", "if", "while", "until", "!", "{", "time", "builtin", "command"}
@@ -577,10 +581,14 @@ def certain_change(command: Command, earlier: bool, backgrounds: bool, pwsh: boo
 
 def entered(target: str, pwsh: bool) -> bool:
     """Whether a location change goes where ``target`` reads: no `..` behind a name, which needs that name to exist, and
-    no path from the root of a drive or a mount the text does not name."""
+    no path from the root of a drive or a mount the text does not name. Outside Windows `/x` names its place, and a
+    backslash is part of a name in Bash."""
     parts = re.split(r"[\\/]+", target)
     climbs = [k for k, part in enumerate(parts) if part == ".."]
-    rooted = re.match(r"[\\/]", target) and (pwsh or not re.match(r"/[A-Za-z](/|$)", target))
+    if WINDOWS:
+        rooted = re.match(r"[\\/]", target) and (pwsh or not re.match(r"/[A-Za-z](/|$)", target))
+    else:
+        rooted = re.match(r"\\|//", target) or not pwsh and "\\" in target
     return bool(target) and climbs == list(range(len(climbs))) and not rooted
 
 
@@ -1112,16 +1120,51 @@ def windows(path: str) -> str:
     return path
 
 
+def folded(path: str) -> str:
+    """The hook's form of an absolute path: its separators `\\`, and its case folded where its system ignores it for
+    certain, on Windows and for a path with a drive."""
+    if WINDOWS or ntpath.splitdrive(path)[0]:
+        return ntpath.normcase(path)
+    return path.replace("/", "\\")
+
+
+def on_disk(path: str) -> str:
+    """A path in the hook's form as its system writes it, to open or to show it."""
+    return path if WINDOWS or ntpath.splitdrive(path)[0] else path.replace("\\", "/")
+
+
 def native(path: str, cwd: str) -> str:
-    """Normalise a path, relative ones against `cwd`, to a case-folded absolute Windows path."""
+    """Normalise a path, relative ones against `cwd`, to the hook's form (`folded`)."""
     path = windows(path)
     if not ntpath.isabs(path):
         path = ntpath.join(windows(cwd), path)
-    return ntpath.normcase(ntpath.normpath(path))
+    return folded(ntpath.normpath(path))
+
+
+def _below(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("\\") + "\\")
+
+
+def lowered(path: str) -> str:
+    """A path or a glob in the hook's form without its case, for what refuses. On Windows as it is: `folded` took the
+    case there, and Python's lower case would join names that Windows keeps apart."""
+    return path if WINDOWS else path.lower()
 
 
 def within(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip("\\") + "\\")
+    """Whether ``path`` lies in ``root``, in any case: for what refuses."""
+    return _below(lowered(path), lowered(root))
+
+
+def inside(path: str, root: str) -> bool:
+    """Whether ``path`` lies in ``root`` as the system tells names apart: for what allows."""
+    return within(path, root) if CASELESS else _below(path, root)
+
+
+def write_roots(table: dict) -> list[str]:
+    """Every directory a table lets an agent write to, the temporary ones included."""
+    return list(dict.fromkeys([*table["write_roots"], *(root for roots in table.get("temporary", {}).values()
+                                                        for root in roots)]))
 
 
 # Commands that start another one

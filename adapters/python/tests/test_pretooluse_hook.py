@@ -23,6 +23,11 @@ pytestmark = pytest.mark.unit
 CWD = "C:\\hami\\projects\\x"
 
 
+def own_form(path: Path) -> str:
+    """A path as the hook's table holds it."""
+    return hook.w.long_form(hook.g.native(str(path), str(path)))
+
+
 def table(**overrides) -> dict:
     base = {
         "version": 1,
@@ -140,7 +145,7 @@ def git_repo(path: Path, branch: str) -> Path:
 def test_a_push_without_a_refspec_reads_the_checked_out_branch(tmp_path, command):
     main = git_repo(tmp_path / "main", "main")
     topic = git_repo(tmp_path / "topic", "topic")
-    rules = table(write_roots=[str(tmp_path).lower()])
+    rules = table(write_roots=[own_form(tmp_path)])
     assert "`git-push-main`" in decide("Bash", cwd=str(main), rules=rules, command=command)
     assert decide("Bash", cwd=str(topic), rules=rules, command=command) is None
     assert "`git-push-main`" in decide("Bash", cwd=str(topic), rules=rules, command=f"git -C '{main}' {command[4:]}")
@@ -185,7 +190,9 @@ def test_a_push_from_an_unresolvable_directory_counts_as_main(tmp_path):
 def test_a_file_tool_outside_the_roots_is_refused(path):
     reason = decide("Write", file_path=path)
     assert "outside the directories" in reason
-    assert reason.endswith("The Owner adds a folder under agent_write_roots in workspace.yaml, then runs atc guard --reset.")
+    assert reason.endswith("The Owner adds a folder under agent_write_roots in workspace.yaml, then runs atc guard --reset; a folder that "
+                           "file already covers, such as the temporary directory after an upgrade, needs only the reset, "
+                           "which takes the temporary directory of the terminal it runs in.")
 
 
 @pytest.mark.parametrize("path", ["C:\\hami\\a.py", "/c/hami/a.py", "rel\\a.py", "C:\\TmpOK\\q\\a"])
@@ -1049,8 +1056,11 @@ def test_ordinary_spellings_of_an_outside_write_are_refused(tool, command):
     ("Bash", "ln -s /c/hami/x /c/hami/l"),
 ])
 def test_ordinary_spellings_inside_the_roots_stay_allowed(monkeypatch, tool, command):
-    monkeypatch.delenv("TMPDIR", raising=False)
-    monkeypatch.delenv("TMP", raising=False)
+    for name in ("TMPDIR", "TMP"):  # Git Bash gives them a value; elsewhere only one that is set names a place
+        if hook.g.WINDOWS:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, "C:\\tmpok")
     assert decide(tool, command=command, cwd="C:\\hami\\repo") is None
 
 
@@ -1677,8 +1687,6 @@ def test_ordinary_forms_with_literal_targets_pass(tool, command):
 def folders(tmp_path, monkeypatch):
     """A write root with the session's directory one level down and <D>/a/b two levels below its scratch, so that
     `../../n.txt` lands outside from the first and inside from the second."""
-    if os.name != "nt":
-        pytest.skip("the hook reads the directories of a call as Windows paths")
     monkeypatch.delenv("CDPATH", raising=False)
     root = Path(os.path.realpath(tmp_path)) / "root"
     (root / "d" / "a" / "b").mkdir(parents=True)
@@ -1686,8 +1694,8 @@ def folders(tmp_path, monkeypatch):
 
     def judge(tool: str, command: str) -> str | None:
         windows = str(root / "d")
-        posix = "/" + windows[0].lower() + windows[2:].replace("\\", "/")
-        return decide(tool, cwd=str(root / "session"), rules=table(write_roots=[str(root).lower()]),
+        posix = "/" + windows[0].lower() + windows[2:].replace("\\", "/") if os.name == "nt" else windows
+        return decide(tool, cwd=str(root / "session"), rules=table(write_roots=[own_form(root)]),
                       command=command.replace("<D>", windows).replace("<B>", posix))
     judge.root = root
     return judge
@@ -1748,6 +1756,17 @@ def test_an_uncertain_location_change_keeps_the_directories(folders, tool, comma
     (hook.g.pwsh_targets, "\\x", False), (hook.g.pwsh_targets, "/x", False), (hook.g.pwsh_targets, "C:\\x", True)])
 def test_a_change_to_a_path_from_a_bare_root_is_uncertain(monkeypatch, read, path, certain):
     monkeypatch.delenv("CDPATH", raising=False)
+    monkeypatch.setattr(hook.g, "WINDOWS", True)
+    assert read(f"cd '{path}'") == [(path, certain)]
+
+
+@pytest.mark.parametrize("read, path, certain", [
+    (hook.g.bash_targets, "/tmp/x", True), (hook.g.bash_targets, "//x/y", False), (hook.g.bash_targets, "\\x", False),
+    (hook.g.bash_targets, "/x/a\\b", False), (hook.g.bash_targets, "/x/../y", False), (hook.g.pwsh_targets, "/x", True),
+    (hook.g.pwsh_targets, "/x\\a", True), (hook.g.pwsh_targets, "\\x", False), (hook.g.pwsh_targets, "//x/y", False)])
+def test_outside_windows_a_path_from_the_root_names_its_place(monkeypatch, read, path, certain):
+    monkeypatch.delenv("CDPATH", raising=False)
+    monkeypatch.setattr(hook.g, "WINDOWS", False)
     assert read(f"cd '{path}'") == [(path, certain)]
 
 
@@ -1774,8 +1793,11 @@ def test_cdpath_of_the_session_makes_a_bash_change_uncertain(folders, monkeypatc
 
 def test_a_location_change_through_a_link_is_uncertain(folders):
     link = folders.root / "d" / "a" / "link"
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(folders.root / "d" / "a" / "b")], check=True,
-                   capture_output=True)
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(folders.root / "d" / "a" / "b")], check=True,
+                       capture_output=True)
+    else:
+        link.symlink_to(folders.root / "d" / "a" / "b", target_is_directory=True)
     assert folders("Bash", 'cd "<B>/a/link"; ls > ../../n.txt') is not None
     assert folders("PowerShell", "Set-Location '<D>\\a\\link'; npm ci > ..\\..\\n.txt") is not None
 

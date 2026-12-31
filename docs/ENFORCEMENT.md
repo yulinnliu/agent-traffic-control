@@ -144,7 +144,12 @@ environment variable for them. It composes its table from, in order:
    `agent_write_roots` entry, with `%VAR%`, `$VAR` and `~` expanded.
    `atc init` writes the entries `%TEMP%`, `~/.claude` and `~/.atc`; without
    the last one agents cannot save a report or a review under
-   `~/.atc/reports/`, and `atc doctor` warns.
+   `~/.atc/reports/`, and `atc doctor` warns. On Linux and macOS `%TEMP%`
+   stands for its own value, that of `TMPDIR` and `/tmp`, each also in its
+   resolved form, as they were at the first `atc guard --install` or the last
+   `--reset`. A reset takes them from the terminal it runs in. A value that is
+   empty or a relative path gives no root, as an unset `TMPDIR` gives an entry
+   that names it, and the reset's text output says so.
 
 Edits in a worktree, uncommitted edits and topic branches never reach the
 table. Policy files are read from the Git objects of the commit the key names
@@ -154,7 +159,9 @@ without anchors or aliases. Git runs with an environment built from scratch
 
 Command rules apply to every session, whatever their source; `~`-rooted globs
 apply everywhere. A rule already composed from an earlier source is not
-repeated. Paths are stored absolute, long-form and case-folded. The engine
+repeated. Paths are stored absolute and long-form, on Windows case-folded.
+What refuses is compared without case; a write root is compared as the
+system's file names are, so on Linux with case. The engine
 files, the state directory `<atc-home>/enforcement/`, the map, a workspace
 policy read from a file, and uv's tool environment of the running `atc` (its
 `sys.prefix` when it holds `uv-receipt.toml`) are write-protected in every
@@ -172,7 +179,7 @@ first 16 hex digits `<m>` of the sha256 of the map's absolute path:
 
 The key holds the map's sha256, each Git input's `main` SHA, a workspace
 policy file's sha256, the values of the variables `agent_write_roots`
-names, and a fingerprint of the composing code (size and mtime of its files),
+names, on Linux and macOS without `TEMP`, `TMP` and `TMPDIR`, and a fingerprint of the composing code (size and mtime of its files),
 so a new install, a commit on a `main` or a map change recomposes on the next
 call. On a hit the hook reads the refs and stats the files, about 1 ms, without
 starting Git. On a miss it takes the lock, rereads the cache, reads the
@@ -183,7 +190,15 @@ reaches its own timeout. The child process tree is killed at the deadline.
 **Ratchet.** A composition never loosens the effective table. On success the
 hook writes baseline ⊕ fresh: the union of `commands`, `filesystem`,
 `worktrees` and `protected`, and the intersection of `write_roots` (a root is
-kept when it lies within a root of the other side). A command rule of the
+kept when it lies within a root of the other side). On Linux and macOS the
+roots of an entry that names `TEMP`, `TMP` or `TMPDIR` stay those of the
+baseline while the map holds the entry: a session's variables neither add nor
+remove one. An entry edited in the map takes its roots from the session that
+composes first, and only those the baseline already covers; a reset from the
+Owner's terminal corrects them. Globs, scopes, `worktrees` and `protected` are
+matched without case, command rules exactly. A baseline of 1.0.0 is in lower
+case; its write roots take the map's spelling once, at the first composition.
+A command rule of the
 baseline is left out when a fresh one covers it, that is, denies every call it
 does: the same `argv_prefix`, and no condition that lets through a call the old
 one denied. What only the baseline
@@ -398,11 +413,19 @@ other than a quoted `-C` value that holds a variable which is not sure (below).
 A target substitutes the variables assigned earlier in the same call from a
 string, another variable or `Join-Path` of those; environment variables
 (`$NAME` in Bash, `$env:NAME` in PowerShell, `%NAME%`); `$HOME`, `$PWD`,
-`$TMPDIR` (the Windows temporary directory, as Git Bash sets it) and a
-`Join-Path` group. A PowerShell backtick at a line's end continues the
+`$TMPDIR` (on Windows its temporary directory, as Git Bash sets it) and a
+`Join-Path` group. On Linux and macOS an unset variable, `$TMPDIR`, `$TEMP`,
+`$TMP` and `$HOME` included, is unknown, so a target that needs it is refused: the
+shell puts nothing in its place, and `rm -rf "$TEMP"/*` would name the root. A
+PowerShell `env:` name counts there only in the case the call gave it. A PowerShell backtick at a line's end continues the
 command on the next line. Bash variables follow subshell scope; a nested shell
-does not see the calling shell's assignments. A variable becomes unknown when
-the call rebinds it any other way: a scope-qualified or compound assignment, a
+does not see the calling shell's assignments. On Linux and macOS it does not
+see either what its wrappers take away: a name given to `env -u` or assigned
+before the shell is unknown in it, and every environment variable is behind
+`env -i`, `exec -c`, `sudo`, `doas` and an option of `env` the hook does not
+know. A target that names PowerShell's `Temp:` drive is unknown there with
+`TMPDIR`. What the nested code assigns itself stays known. A variable becomes
+unknown when the call rebinds it any other way: a scope-qualified or compound assignment, a
 `for`/`foreach`/`read`/`mapfile`/`printf -v` variable,
 `Set-Variable`/`New-Variable`/`Clear-Variable`/`Remove-Variable`, or
 `-OutVariable`, `-PipelineVariable`, `-ErrorVariable`, `Tee-Object -Variable`
@@ -496,8 +519,10 @@ It is certain when
   with `;`, a new line or the end after it, or with `&&` or `||` in a call where
   no lone `&` runs anything in the background;
 - it has one operand and no redirection. The operand holds no glob and no `..`
-  but at its start, and does not start at the root of an unnamed drive;
-- it names a directory that exists and that no link leads to.
+  but at its start, and does not start at the root of an unnamed drive; on
+  Linux and macOS it does not start with `//` or `\`, and in Bash holds no `\`;
+- it names a directory that exists and that no link leads to, and on Linux and
+  macOS one that may be entered.
 
 After such a change, a loop that may run again and changes directory itself
 brings the replaced directories back.
@@ -602,6 +627,15 @@ Known limits, which the hook allows:
 - A command that runs its own code, or its relative targets, in another
   directory or in a way of its own: `Start-Job -WorkingDirectory`,
   `find -execdir`, `mapfile -C`, `$PSDefaultParameterValues`.
+- The code of a shell behind `env -S`, `xargs`, `find -exec`, `su -c` or
+  `runuser`, and in PowerShell behind `env` or `sudo`: what it writes is not read.
+- `Set-Location Temp:/` is read as a folder of the directory the call is in, so a
+  relative target after it is checked there, also where the drive is unknown.
+- `~` in a shell behind `sudo`, `doas` or `env HOME=...` is read as the home
+  directory of the user who runs the call.
+- On Linux too, a path whose first folder has a name of one letter (`/c/Work`) is
+  read as one on that drive, so its case does not count: with `/c/Work` a write
+  root, a write to `/c/work/x` passes.
 - A program or a function of the profile that changes the shell's directory, its
   commands or its variables under a name of its own.
 - A `cd` inside a `cmd /c` line, or `-WorkingDirectory` beside a list of

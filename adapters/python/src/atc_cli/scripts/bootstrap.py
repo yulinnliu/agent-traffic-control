@@ -47,7 +47,7 @@ WRITE_ROOTS = """# Directories outside workspace_root an agent may write to; %VA
 # expand when the PreToolUse hook composes its table (docs/ENFORCEMENT.md).
 # Optional; workspace_root is always one.
 agent_write_roots:
-  - "%TEMP%"
+  - "%TEMP%"  # the temporary directory on every system
   - ~/.claude
   - ~/.atc
 """

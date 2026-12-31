@@ -20,6 +20,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import shell_words
+
 FORMAT = 2
 # Below the harness entries' timeout (10 s): a hook still composing then would let a Codex call run unchecked.
 DEADLINE = 6.0
@@ -225,7 +227,9 @@ def command_key(rule: dict) -> str:
 
 
 def filesystem_key(rule: dict) -> str:
-    return json.dumps([rule["glob"], rule["modes"], rule["scope"]])
+    """Outside Windows two rules that differ only in case are one: the hook matches a glob and its scope in any case."""
+    scope = rule["scope"] and [{**place, "base": shell_words.lowered(place["base"])} for place in rule["scope"]]
+    return json.dumps([shell_words.lowered(rule["glob"]), rule["modes"], scope])
 
 
 def covers(new: dict, old: dict) -> bool:
@@ -244,14 +248,21 @@ def covers(new: dict, old: dict) -> bool:
     return not new.get("background") or bool(old.get("background"))
 
 
-def _within(path: str, root: str) -> bool:
-    return path == root or path.startswith(root.rstrip("\\") + "\\")
+def _under(root: str, others: list[str]) -> bool:
+    return any(shell_words.inside(root, other) for other in others)
+
+
+def _spelled(roots: list[str], fresh: list[str]) -> list[str]:
+    """The write roots of a baseline atc 1.0.0 wrote, which folded every path: each takes the spelling of a fresh one
+    it equals but for case."""
+    return [root for old in roots for root in ([new for new in fresh if new.lower() == old] or [old])]
 
 
 def ratchet(base: dict | None, fresh: dict) -> tuple[dict, dict]:
     """``base`` ⊕ ``fresh`` and what ``base`` keeps that ``fresh`` lacks. Rule lists and the cd and protected roots
     are unions (fresh first), a command rule that a fresh one covers left out; the write roots, an allowlist, are an
-    intersection. With no ``base``, ``fresh``."""
+    intersection. The `temporary` roots of an entry both hold stay those of ``base``, whatever the variables of this
+    session. With no ``base``, ``fresh``."""
     if base is None:
         return fresh, {"rules": [], "write_roots": []}
     merged = dict(fresh)
@@ -263,11 +274,22 @@ def ratchet(base: dict | None, fresh: dict) -> tuple[dict, dict]:
         merged[field] = [*fresh[field], *kept]
         retained += [f"{rule['id']} ({rule.get('source', 'policy')})" for rule in kept]
     for field in ("worktrees", "protected"):
-        merged[field] = [*fresh[field], *(p for p in base[field] if p not in fresh[field])]
-    roots = [r for r in fresh["write_roots"] if any(_within(r, b) for b in base["write_roots"])]
-    roots += [b for b in base["write_roots"] if b not in roots and any(_within(b, r) for r in fresh["write_roots"])]
+        known = {shell_words.lowered(path) for path in fresh[field]}
+        merged[field] = [*fresh[field], *(p for p in base[field] if shell_words.lowered(p) not in known)]
+    offered, allowed = shell_words.write_roots(fresh), shell_words.write_roots(base)
+    held, named = base.get("temporary", {}), fresh.get("temporary", {})
+    own = [*base["write_roots"], *(root for entry, roots in held.items() if entry not in named for root in roots)]
+    if "temporary" in fresh and "temporary" not in base:
+        allowed = own = _spelled(allowed, offered)
+    roots = [r for r in fresh["write_roots"] if _under(r, allowed)]
+    # The entries both hold count with the baseline's roots, so this session's variables keep no root of another entry.
+    present = [*fresh["write_roots"], *(root for entry, found in named.items() for root in held.get(entry, found))]
+    roots += [b for b in own if b not in roots and _under(b, present)]
     merged["write_roots"] = roots
-    waiting = [r for r in fresh["write_roots"] if r not in roots]
+    if "temporary" in fresh:
+        merged["temporary"] = {entry: held[entry] if entry in held else [r for r in found if _under(r, allowed)]
+                               for entry, found in named.items()}
+    waiting = [r for r in offered if not _under(r, shell_words.write_roots(merged))]
     return merged, {"rules": retained, "write_roots": waiting}
 
 

@@ -141,7 +141,9 @@ link to a file of this repository is its full address at the version's tag.
   While a process runs from the installed environment, `uv tool install
   --force` fails to replace it with os error 5 or `WinError 32` and can leave
   an `atc.exe` that cannot start, which fails every session's PreToolUse hook
-  closed until a rerun succeeds.
+  closed until a rerun succeeds. It repeats each step that `docs/WORKFLOW.md`
+  § Installing a release gives for an upgrade from the last tag, and for the
+  way back.
 - **Projects.** Only this version's delta for projects, and a link to
   `docs/TESTKIT.md` § Upgrading a project's testkit for the steps.
 

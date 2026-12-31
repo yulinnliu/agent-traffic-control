@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,8 +20,9 @@ import cli_conventions
 import generate_enforcement as ge
 import git_preflight as gp
 import hook_state
+import shell_words
 from hook_report import (ENTRY_TOKENS, NAMES, _table_of, codex_trust, compose, directory_warning, entries, groups, harnesses,
-                         presence_warning, report, settings_files, stop_of, table_refusal, trust_warning, warnings)
+                         presence_warning, report, settings_files, shown, stop_of, table_refusal, trust_warning, warnings)
 from pretooluse_hook import MAINTAIN
 import workspace_files
 
@@ -119,9 +121,9 @@ def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path
         if hint:
             refusal.detail = f"{refusal.detail}; {hint}"
     if refusal is not None:
-        return cli_conventions.refuse(refusal, as_json, **found)
+        return cli_conventions.refuse(refusal, as_json, **shown(found))
     if as_json:
-        print(json.dumps({"verdict": "CURRENT", **found}, indent=2))
+        print(json.dumps({"verdict": "CURRENT", **shown(found)}, indent=2))
     else:
         print("CURRENT guard")
         for line in [*warnings(found), *filter(None, [presence_warning(found), trust_warning(found),
@@ -149,7 +151,7 @@ def _composed(workspace: Path, home: Path, atc_home: Path, as_json: bool, comman
             steps.append("fix the others" if steps else "fix them")
         return _refuse(refusals[0][0], "; ".join(detail for _, detail, _ in refusals),
                        f"{'; '.join(steps)}, then run atc guard {command} again", as_json)
-    result["lines"] = lines
+    result["lines"] = [*lines, *ge.temporary_notes(workspace_files.read_map(workspace), os.environ)]
     return result
 
 
@@ -294,8 +296,9 @@ def reset(workspace: Path, home: Path, atc_home: Path, as_json: bool, yes: bool,
         if before is None:
             against = "no baseline: compared with nothing"
     dropped = hook_state.ratchet(before, fresh)[1]["rules"] if before else []
-    dropped_roots = [r for r in (before or {}).get("write_roots", []) if r not in fresh["write_roots"]]
-    added_roots = [r for r in fresh["write_roots"] if before and r not in before["write_roots"]]
+    old, new = shell_words.write_roots(before) if before else [], shell_words.write_roots(fresh)
+    dropped_roots = [shell_words.on_disk(r) for r in old if r not in new]
+    added_roots = [shell_words.on_disk(r) for r in new if before and r not in old]
     plan = {"inputs": result.get("inputs"), "against": against, "drops_rules": dropped, "drops_write_roots": dropped_roots,
             "adds_write_roots": added_roots}
     if as_json and not yes:

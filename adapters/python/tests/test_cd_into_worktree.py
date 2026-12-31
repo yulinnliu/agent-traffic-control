@@ -1,7 +1,6 @@
 """The engine refuses a top-level directory change into a worktrees root (the cd rule of docs/ENFORCEMENT.md § PreToolUse hook)."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
@@ -208,12 +207,15 @@ def test_the_setting_allows_a_location_change(monkeypatch, tool, change, value, 
     assert (check(tool, f'{change} "{FWD}"') is None) is passes
 
 
+def own_form(path: Path) -> str:
+    """A path as the hook's table holds it."""
+    return hook.w.long_form(hook.g.native(str(path), str(path)))
+
+
 @pytest.fixture
 def trees(tmp_path, monkeypatch) -> tuple[Path, dict]:
     """A worktrees root with the worktrees `x/one` and `x/one-more`, the first on a topic branch and the second on
     `main`, under a checkout on a topic branch, and a table for it."""
-    if os.name != "nt":
-        pytest.skip("the hook reads the directories of a call as Windows paths")
     monkeypatch.setenv("TEMP", "C:\\tmpok")
     base = tmp_path.resolve() / "ws"
     one = base / "worktrees" / "x" / "one"
@@ -224,8 +226,8 @@ def trees(tmp_path, monkeypatch) -> tuple[Path, dict]:
     (base / "worktrees" / "scratch" / "sub").mkdir(parents=True)
     push = {"id": "git-push-main", "argv_prefix": ["git", "push"], "push_targets": ["main"]}
     guard = {"id": "atc-integrate", "argv_prefix": ["atc", "integrate"]}
-    return base, {**TABLE, "commands": [push, guard], "worktrees": [str(base / "worktrees").lower()],
-                  "write_roots": [str(base).lower()]}
+    return base, {**TABLE, "commands": [push, guard], "worktrees": [own_form(base / "worktrees")],
+                  "write_roots": [own_form(base)]}
 
 
 @BOTH

@@ -160,7 +160,7 @@ def has_arg(args: list[str], names: list[str]) -> bool:
 
 
 def git_dir(directory: str) -> Path | None:
-    path = Path(g.native(directory, directory) if os.name == "nt" else directory)
+    path = Path(g.native(directory, directory) if os.name == "nt" else g.on_disk(directory))
     for candidate in (path, *path.parents):
         dot = candidate / ".git"
         if dot.is_dir():
@@ -317,7 +317,8 @@ def _rule_regex(glob: str) -> re.Pattern[str]:
 
 
 def rule_denial(table: dict, target: str, path: str, modes: set[str]) -> str | None:
-    """Why `path` (case-folded, long, absolute) is refused by a filesystem rule denying one of ``modes``, or None."""
+    """Why `path` (long, absolute, in the hook's form) is refused by a filesystem rule denying one of ``modes``, or None."""
+    path = g.lowered(path)  # as the glob; lower case can change a name's length
     slash = path.replace("\\", "/")
     for rule in table["filesystem"]:
         if not modes & set(rule.get("modes", [])):
@@ -329,7 +330,7 @@ def rule_denial(table: dict, target: str, path: str, modes: set[str]) -> str | N
         else:
             hit = False
             for scope in scopes:
-                base = scope["base"]
+                base = g.lowered(scope["base"])
                 if path != base and g.within(path, base):
                     parts = path[len(base.rstrip("\\")) + 1:].split("\\")[scope.get("depth", 0):]
                     if parts and regex.match("/".join(parts)):
@@ -341,8 +342,12 @@ def rule_denial(table: dict, target: str, path: str, modes: set[str]) -> str | N
     return None
 
 
+def shown_roots(table: dict) -> str:
+    return ", ".join(map(g.on_disk, g.write_roots(table)))
+
+
 def path_denial(table: dict, target: str, path: str) -> str | None:
-    """Why writing `path` (case-folded, long, absolute) is refused, or None."""
+    """Why writing `path` (long, absolute, in the hook's form) is refused, or None."""
     for protected in table["protected"]:
         if g.within(path, protected):
             return (f"Refused: {target} is part of the PreToolUse hook (its state, its engine, its harness "
@@ -351,11 +356,13 @@ def path_denial(table: dict, target: str, path: str) -> str | None:
     reason = rule_denial(table, target, path, WRITE_MODES)
     if reason:
         return reason
-    if not any(g.within(path, root) for root in table["write_roots"]):
+    if not any(g.inside(path, root) for root in g.write_roots(table)):
         return (f"Refused: {target} is outside the directories an agent may write to "
-                f"({', '.join(table['write_roots'])}). Put scratch copies, basetemps and test output under "
+                f"({shown_roots(table)}). Put scratch copies, basetemps and test output under "
                 f"one of them. Any other location is the Owner's decision: stop and ask. The Owner adds a "
-                f"folder under agent_write_roots in workspace.yaml, then runs atc guard --reset.")
+                f"folder under agent_write_roots in workspace.yaml, then runs atc guard --reset; a folder that file "
+                f"already covers, such as the temporary directory after an upgrade, needs only the reset, which takes "
+                f"the temporary directory of the terminal it runs in.")
     return None
 
 
@@ -367,7 +374,7 @@ def write_denial(table: dict, targets: list[str], cwd: str) -> str | None:
             return (f"Refused: the write target `{g.plain(target)}` holds a variable, expression, command output "
                     f"or pipeline input that the hook cannot resolve from the call's text, so it cannot tell "
                     f"whether the write stays inside the directories an agent may write to "
-                    f"({', '.join(table['write_roots'])}). Name the path literally, or assign it earlier in the "
+                    f"({shown_roots(table)}). Name the path literally, or assign it earlier in the "
                     f"same call from a literal, an environment variable or `Join-Path` of those.")
         if path is not None:
             reason = path_denial(table, g.plain(target), path)
@@ -440,13 +447,13 @@ def worktree_targets(table: dict, tool: str, text: str, cwd: str) -> list[tuple[
 
 def tree_of(path: str, root: str) -> str | None:
     """The worktree under ``root`` that holds ``path``: the first directory below the root with a `.git` entry."""
-    path = w.long_form(os.path.realpath(path))
-    if not g.within(path, root):
+    path = w.long_form(os.path.realpath(g.on_disk(path)))
+    if not g.inside(path, root):
         return None
     tree = root.rstrip("\\")
-    for part in path[len(tree) + 1:].split("\\"):
+    for part in path.split("\\")[tree.count("\\") + 1:] or [""]:  # by parts: names that differ in case can differ in length
         tree = f"{tree}\\{part}"
-        if os.path.exists(f"{tree}\\.git"):
+        if os.path.exists(g.on_disk(f"{tree}\\.git")):
             return tree
     return None
 
@@ -455,7 +462,7 @@ def cd_denial(tool: str, targets: list[tuple[str, str, str]], cwd: str) -> str |
     """Why a location change that stays with the session is refused: it enters a worktree the session is not in."""
     for target, path, root in targets:
         tree = tree_of(path, root) if "$" not in target else None
-        if tree is None or tree != tree_of(cwd, root):
+        if tree is None or not g.inside(tree_of(cwd, root) or "", tree):
             return g.cd_reason(tool, target)
     return None
 
@@ -485,7 +492,7 @@ def decide(payload: dict, table: dict, harness: str) -> str | None:
     stays = cd_denial(tool, changes, cwd) if carries_over(payload, os.environ) else None
     directories = [cwd]  # where the call's commands may run, for the rules that read a repository's branch
     if stays is None:
-        directories += [place for _, path, _ in changes for place in (path, os.path.realpath(path))]
+        directories += [place for _, path, _ in changes for place in (path, os.path.realpath(g.on_disk(path)))]
     directories = list(dict.fromkeys(directories))
     for directory in directories:
         reason = command_denial(table, tool, text, harness, directory, background)

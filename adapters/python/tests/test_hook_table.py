@@ -589,7 +589,7 @@ def test_g18_a_write_root_added_to_the_map_waits_for_a_reset(workspace, home, tm
     assert verdict(workspace, home, f'touch "{(extra / "f").as_posix()}"') is not None
     assert norm(extra) in guard.report(workspace, home, atc_home(home))["retained"]["write_roots"]
     lines = [c for c in doctor.hook_checks(workspace, home) if c.name == "pretooluse retained"]
-    assert lines and norm(extra) in lines[0].detail
+    assert lines and hook.g.on_disk(norm(extra)) in lines[0].detail
 
 
 def test_g19_a_failure_leaves_the_baseline(workspace, home):
@@ -1472,7 +1472,7 @@ def test_g49_g51_reset_lists_what_it_drops_and_writes_fresh(workspace, home, cap
     capsys.readouterr()
     assert guard.main(["--reset"], root=workspace.parent, home=home, answer=lambda _: "y") == 0
     out = capsys.readouterr().out
-    assert "drop rule gh-secret" in out and f"drop write root {norm(home / '.atc')}" in out
+    assert "drop rule gh-secret" in out and f"drop write root {hook.g.on_disk(norm(home / '.atc'))}" in out
     assert f"{p}@{sha}" in out and "1 commits ahead of origin/main" in out and "drop gh-secret" in out
     baseline = hook_state.read_baseline(paths(workspace, home)["baseline"])
     fresh = guard.compose(workspace, home, atc_home(home))["table"]

@@ -39,7 +39,7 @@ workspace_root: /absolute/path/to/this/workspace
 # expand when the PreToolUse hook composes its table (docs/ENFORCEMENT.md).
 # Optional; workspace_root is always one.
 agent_write_roots:
-  - "%TEMP%"
+  - "%TEMP%"  # the temporary directory on every system
   - ~/.claude
   - ~/.atc
 
