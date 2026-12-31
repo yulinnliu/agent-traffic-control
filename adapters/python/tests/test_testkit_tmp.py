@@ -97,6 +97,7 @@ def test_expected_links_are_unlinked_and_their_targets_survive(tmp_path: Path, a
     link_directory(tree_venv / "tree/.venv", target(tmp_path, "treevenv"))
     bt = scratch_dir(atc_tmp, "bt")
     link_directory(bt / "bt/test_x0/link", target(tmp_path, "bt"))
+    link_directory(bt / "bts/test_x0/link", target(tmp_path, "bts"))
     write(bt / "bt/test_x0/file.txt")
     other = atc_tmp / "other"
     add(atc_tmp, real, venv, tree_venv, bt, other)
@@ -104,7 +105,7 @@ def test_expected_links_are_unlinked_and_their_targets_survive(tmp_path: Path, a
     assert code == 0, lines
     assert lines == [f"DELETED {d}" for d in (real, venv, tree_venv, bt)]
     assert not real.exists() and not venv.exists() and not tree_venv.exists() and not bt.exists()
-    for name in ("venv", "treevenv", "bt"):
+    for name in ("venv", "treevenv", "bt", "bts"):
         assert (tmp_path / "outer" / name / "keep.txt").read_text(encoding="utf-8") == name
     assert registered_names(atc_tmp) == ["other"]
 

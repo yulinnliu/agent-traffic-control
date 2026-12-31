@@ -17,7 +17,7 @@ import time
 
 from . import checkout, config, dependents, desktop, elapsed, evidence, import_edge, inputs, isolation, lines, lint, \
     locations, pace, python_toolchain, scratch, stages, stall
-from . import timing, verifier_environment
+from . import private_directory, timing, verifier_environment
 from . import toolchain as toolchains
 from . import workers as host_workers
 from .git import git_env
@@ -236,13 +236,15 @@ def xdist_installed(python: str, tree: Path, environ: Mapping[str, str]) -> bool
 def pytest_command(python: str, tree: Path, place: Path, environ: Mapping[str, str], private: bool,
                    pytest_arguments: Sequence[str], junit: Path | None = None,
                    xdist: bool | None = None) -> list[str]:
-    """The run's pytest command; a private run adds ``not interactive_desktop`` to the caller's ``-m``."""
+    """The run's pytest command; a private run adds ``not interactive_desktop`` to the caller's ``-m``. In a sandbox
+    that restricts the token the base directory is ``bts``: such a run cannot delete the ``bt`` of a run outside."""
     has_xdist = xdist_installed(python, tree, environ) if xdist is None else xdist
     expression, rest = python_toolchain.split_marker(pytest_arguments)
     if private:
         expression = python_toolchain.combine(expression, INTERACTIVE_EXCLUSION)
+    base = place / ("bts" if private_directory.sandbox_sids() else "bt")
     options = python_toolchain.pytest_arguments(select=expression, xdist=has_xdist, no_cache=True,
-                                                basetemp=place / "bt", junit=junit)
+                                                basetemp=base, junit=junit)
     options += python_toolchain.stall_options(stall.seconds(environ))
     return [python, "-m", "pytest", *options, *rest]
 

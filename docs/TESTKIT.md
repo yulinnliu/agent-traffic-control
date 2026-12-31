@@ -22,7 +22,8 @@ execution commands, parallelism, platform initialization and diagnostics.
   nothing else of its own for the concerns below. The plugin registers the
   markers, enforces the marker contract, moves the temporary directory
   (`ATC_HOME.md` § Resolving the locations), ends child processes
-  (§ Child processes) and, on Windows, sets how its process uses the
+  (§ Child processes), makes Python's private directories readable in a sandbox
+  (§ Isolated environment) and, on Windows, sets how its process uses the
   processor (§ Processor use).
 - `[tool.atc-testkit]` in `pyproject.toml` holds the project's data under the
   keys listed in § What a project supplies. The selection policy and the
@@ -489,6 +490,13 @@ The run's working directory is created under `<tmp>/systmp`, removed after a
 passing run, and kept with its path printed after a failing one. Every
 stage's pytest base directory lies in it (`ATC_HOME.md` § Integration and
 the pre-push gate).
+
+In a Windows sandbox that restricts the process's token, such as Codex's, a
+directory Python makes with mode `0o700` cannot be read by the process that
+made it, and pytest makes all its temporary directories so. There the plugin
+creates them with an ACL of SYSTEM, Administrators, the user and the sandbox's
+own SIDs; no other user gets access. A Python program that a test starts is not
+covered.
 
 ## Git Bash's /tmp
 
@@ -1332,8 +1340,9 @@ scratch entries. In order:
    The lint stage then runs over every file of the tree (§ Lint stage); a
    failure ends the command with exit 1 before any test.
 6. Run pytest with `PYTHONUNBUFFERED=1`, `-q`, `-p no:cacheprovider`,
-   `--basetemp <scratch>/bt` and, when xdist is installed, the run's worker
-   option, its output written as it arrives to
+   `--basetemp <scratch>/bt` (`<scratch>/bts` in a sandbox that restricts the
+   process's token, § Isolated environment) and, when xdist is installed, the
+   run's worker option, its output written as it arrives to
    `<scratch>/runs/<UTC time>-<label>.log` after the § Running and logging
    header. With xdist installed, pytest arguments without `-n` run the
    default count of § Stages, as `-n auto` and `-n logical` do: in the host

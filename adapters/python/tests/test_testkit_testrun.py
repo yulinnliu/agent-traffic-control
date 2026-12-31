@@ -958,6 +958,14 @@ def test_a_mutant_run_exports_the_host_limit_to_its_pytest_runs(tree: Path, tmp_
     assert "faulthandler_timeout=60" in command
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(("sids", "name"), [((), "bt"), (("S-1-5-21-1-2-3-4",), "bts")])
+def test_a_run_in_a_sandbox_has_a_base_directory_of_its_own(monkeypatch, tmp_path: Path, sids, name: str) -> None:
+    monkeypatch.setattr(testrun.private_directory, "sandbox_sids", lambda: sids)
+    command = testrun.pytest_command(sys.executable, tmp_path, tmp_path / "place", {}, False, ["tests"], xdist=False)
+    assert command[command.index("--basetemp") + 1] == str(tmp_path / "place" / name)
+
+
 @pytest.mark.integration
 def test_a_run_on_the_same_key_reuses_the_baseline_and_judges_alike(lines_export: Export, tmp_path: Path) -> None:
     first = lines_export.run(tmp_path, BY_LINES, "--lines")

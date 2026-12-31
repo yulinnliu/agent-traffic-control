@@ -53,6 +53,7 @@ installed `atc` lives in uv's tool environment, outside it. Persistent state liv
     <scratch>/                  one per isolated test run; the run's temporary directory
       tree/                     exported copy of the tree under review
       bt/                       pytest basetemp
+      bts/                      the same for a run in a sandbox that restricts the token
       qdr/                      data root
     systmp/                     stand-in for the system temporary directory
       pytest-of-<user>/         pytest runs started without a scratch
@@ -156,10 +157,11 @@ A scratch is the working directory of one isolated test run made through
   `candidates` are refused as scratch names.
 - The absolute long-name form of `<tmp>/<scratch>` is at most 64 characters;
   a longer one is refused with `SCRATCH_PATH_TOO_LONG` (exit 9).
-- The scratch is the run's temporary directory. `bt` inside it is pytest's
-  basetemp, so state a test builds in its temporary path lies below the
-  temporary directory, which product code that requires isolated state
-  checks. `qdr` inside it is the data root.
+- The scratch is the run's temporary directory. `bt` inside it, or `bts` in a
+  sandbox that restricts the process's token, is pytest's basetemp, so state a
+  test builds in its temporary path lies below the temporary directory, which
+  product code that requires isolated state checks. `qdr` inside it is the data
+  root.
 - An exported copy of a tree (`git archive <sha>`) that a review runs against
   is placed at `<tmp>/<scratch>/tree`; `atc test ID --sha SHA` makes one
   (§ Checkout).
@@ -290,11 +292,11 @@ the same checks, and the single recursive delete in ATC's temporary tooling runs
 4. Links found in the tree are sorted. Expected ones are `<dir>\.venv`,
    `<dir>\tree\.venv`, a `.venv` below `<dir>\tree` whose directory holds a
    `pyproject.toml` that is a regular file, such as a whole repository's
-   `tree\adapters\python\.venv`, any link inside `<dir>\bt`, and any link
-   whose target, resolved through every link on its way, lies inside `<dir>`,
-   such as the junctions a test fixture leaves. They are removed as links,
-   deepest first, and never entered, also when their target is gone. Any other
-   link prints `ANOMALY` with its path, the `<dir>` prints `REFUSED` and is
+   `tree\adapters\python\.venv`, any link inside `<dir>\bt` or
+   `<dir>\bts`, and any link whose target, resolved through every link on
+   its way, lies inside `<dir>`, such as the junctions a test fixture leaves.
+   They are removed as links, deepest first, and never entered, also when their
+   target is gone. Any other link prints `ANOMALY` with its path, the `<dir>` prints `REFUSED` and is
    left as it is, every link in it untouched.
 5. The tree is scanned again and deleted recursively only when the scan finds
    no link. A link that remains prints `LEFT` and the `<dir>` prints
