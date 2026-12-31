@@ -1,6 +1,7 @@
 name: published install
 
-# Installs a published release from PyPI as its own README.md says and takes a first task through it
+# Installs a published release from PyPI as its own README.md says and takes a first task through it; with `build`, the
+# selected branch in place of the release
 # (docs/development/TESTING.md § The published install). Started by hand only.
 on:
   workflow_dispatch:
@@ -9,6 +10,10 @@ on:
         description: Published version to test, such as 1.0.0
         required: true
         default: '1.0.0'
+      build:
+        description: Test the selected branch, whose atc has that version, by wheels built from it
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # Above the sum of the steps' limits in the script, which writes the summary after the last step.
+    # Above the build's limit and the sum of the steps' limits in the script, which writes the summary after the last step.
     timeout-minutes: 90
     steps:
       # The script of the selected branch; the tags hold the documents of the version under test.
@@ -31,9 +36,20 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+      - name: build both wheels of the selected branch, as a release does
+        if: inputs.build
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -eu
+          dist="$RUNNER_TEMP/w"
+          mkdir -p "$dist"
+          ( cd adapters/python && uv run --locked python scripts/build_testkit_release.py --output-dir "$dist" )
+          ( cd adapters/python && SOURCE_DATE_EPOCH=315532800 uv build --wheel --out-dir "$dist" )
       # The folder's name is short: `atc` refuses a temporary root, `h/.atc/tmp` in it, of over 40 characters.
       - name: from the README's installation to a first closed task, and out again
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
-        run: python3 adapters/python/scripts/published_install.py -- "$VERSION" "$RUNNER_TEMP/i"
+          WHEELS: ${{ inputs.build && format('{0}/w', runner.temp) || '' }}
+        run: python3 adapters/python/scripts/published_install.py ${WHEELS:+--wheels "$WHEELS"} -- "$VERSION" "$RUNNER_TEMP/i"

@@ -1,12 +1,14 @@
 """The install test of a published release: from the README's installation to a first closed task, and out again.
 
-usage: published_install.py VERSION FOLDER [--atc PROGRAM]
+usage: published_install.py VERSION FOLDER [--wheels DIR] [--atc PROGRAM]
 
 `.github/workflows/published-install.yml` runs it (docs/development/TESTING.md § The published install). It reads each
 command from the documents of the tag `vVERSION`, so a wrong document fails the step, and names on a `DIFFERENCE` line
 what it does otherwise. FOLDER, new or empty, holds the home directory and everything the tools write. Each step prints
 one `RESULT` line; a step runs when the steps it needs passed. With GITHUB_STEP_SUMMARY set the results go there too.
 
+`--wheels` tests a branch before its release: it installs the two wheels of VERSION in DIR, built from this checkout, and
+takes the documents and the workspace's `main` from the checkout's commit instead of the tag.
 `--atc` tries the script itself: it takes an `atc` that is already there and leaves the install and its removal out.
 Exit 0 all passed, 1 a step failed, 2 usage error. Standard library only.
 """
@@ -88,8 +90,9 @@ def block(text: str, pattern: str) -> list[str]:
 
 
 class Install:
-    def __init__(self, version: str, folder: Path, atc: Path | None):
-        self.tag, self.version, self.atc = f"v{version}", version, atc
+    def __init__(self, version: str, folder: Path, atc: Path | None, wheels: Path | None = None):
+        self.version, self.atc, self.wheels = version, atc, wheels
+        self.revision = self.head() if wheels else f"v{version}"
         self.folder, self.home, self.bin = folder, folder / "h", folder / "bin"
         self.workspace = folder / "atc"
         self.project = self.workspace / "projects" / "my-project"
@@ -102,10 +105,14 @@ class Install:
         self.worktree = folder
         self.env = self.environment()
 
+    def head(self) -> str:
+        return subprocess.run(["git", "-C", str(CHECKOUT), "rev-parse", "HEAD"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
     def document(self, name: str) -> str:
-        shown = subprocess.run(["git", "-C", str(CHECKOUT), "show", f"{self.tag}:{name}"], capture_output=True)
+        shown = subprocess.run(["git", "-C", str(CHECKOUT), "show", f"{self.revision}:{name}"], capture_output=True)
         if shown.returncode:
-            raise Failure(f"cannot read {name} at {self.tag}: {shown.stderr.decode(errors='replace').strip()}")
+            raise Failure(f"cannot read {name} at {self.revision}: {shown.stderr.decode(errors='replace').strip()}")
         return shown.stdout.decode("utf-8")
 
     def environment(self) -> dict[str, str]:
@@ -177,22 +184,35 @@ class Install:
 
     def clone(self) -> None:
         self.run(self.read(r"git clone \S+ atc"), self.folder)
-        self.differs(f"the clone's main is set to {self.tag}")
-        self.git(self.workspace, "checkout", "-q", "-B", "main", self.tag)
+        self.differs(f"the clone's main is set to {self.revision}")
+        if self.wheels:  # a commit no branch of the clone may hold
+            self.git(self.workspace, "fetch", "-q", str(CHECKOUT), "HEAD")
+        self.git(self.workspace, "checkout", "-q", "-B", "main", self.revision)
 
     def install(self) -> None:
         command = self.read(r"uv tool install .*agent-traffic-control")
-        self.differs(f"the install names the version under test, agent-traffic-control=={self.version}")
-        self.run(f"{command}=={self.version}", self.folder)
+        if self.wheels:
+            atc, testkit = self.wheel("agent_traffic_control", self.version), self.wheel("atc_testkit", "*")
+            self.differs(f"the install takes {atc.name} and, by --with, {testkit.name}, both built from {self.revision}")
+            self.run([*shlex.split(command)[:-1], str(atc), "--with", str(testkit)], self.folder)
+        else:
+            self.differs(f"the install names the version under test, agent-traffic-control=={self.version}")
+            self.run(f"{command}=={self.version}", self.folder)
         shown = self.run("atc --version", self.folder)
         if not shown.startswith(f"atc {self.version} "):
             raise Failure(f"the installed atc is not {self.version}: {shown.strip()}")
+
+    def wheel(self, name: str, version: str) -> Path:
+        found = [*self.wheels.glob(f"{name}-{version}-*.whl")]
+        if len(found) != 1:
+            raise Failure(f"{self.wheels} holds {len(found)} wheels {name}-{version}, not one")
+        return found[0]
 
     def init(self) -> None:
         self.run(self.read(r"atc init"), self.workspace)
 
     def guard(self) -> None:
-        self.differs(f"the clone's origin is from here on a mirror in FOLDER whose main is {self.tag}: the command "
+        self.differs(f"the clone's origin is from here on a mirror in FOLDER whose main is {self.revision}: the command "
                      "refuses a main behind origin/main")
         mirror = self.folder / "atc.git"
         self.git(self.folder, "init", "-q", "--bare", "-b", "main", str(mirror))
@@ -240,11 +260,12 @@ class Install:
         groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
         [command] = [hook["command"] for group in groups for hook in group["hooks"] if hook["command"].startswith("atc ")]
         tool, given, refusal = self.call(agent, case)
+        where = self.worktree if case == "inside" else self.workspace
         payload = {"session_id": SESSION, "transcript_path": str(self.home / "transcript.jsonl"),
-                   "cwd": str(self.workspace), "permission_mode": "bypassPermissions", "hook_event_name": "PreToolUse",
+                   "cwd": str(where), "permission_mode": "bypassPermissions", "hook_event_name": "PreToolUse",
                    "tool_name": tool, "tool_input": given, "tool_use_id": "call-1"}
         print(f"stdin: {json.dumps(payload)}")
-        answer = self.run(command, self.workspace, agent, json.dumps(payload))
+        answer = self.run(command, where, agent, json.dumps(payload))
         if refusal is None and "permissionDecision" in answer:
             raise Failure(f"refused: {answer.strip()}")
         if refusal and not ('"permissionDecision": "deny"' in answer and refusal in answer):
@@ -256,9 +277,15 @@ class Install:
         if case in shell:
             words, refusal = shell[case]
             return "Bash", {"command": f"git -C projects/my-project {words}"}, refusal
+        if case in ("inside", "enter"):
+            command, refusal = {"inside": ("cd src", None), "enter": (
+                f"cd {shlex.quote(self.worktree.as_posix())}", "makes the worktree the session's working directory")}[case]
+            return "Bash", {"command": command}, refusal
         temporary = self.env.get("TMPDIR") or self.env.get("TEMP") or "/tmp"
         path, refusal = {"outside": (self.folder / "outside.txt", "outside the directories an agent may write to"),
-                         "temporary": (Path(temporary) / "note.txt", None)}[case]
+                         "temporary": (Path(temporary) / "note.txt", None),
+                         "resolved": (Path(os.path.realpath(temporary if os.name == "nt" else "/tmp")) / "note.txt", None),
+                         }[case]
         if agent == "claude":
             return "Write", {"file_path": str(path), "content": "probe\n"}, refusal
         return "apply_patch", {"command": f"*** Begin Patch\n*** Add File: {path}\n+probe\n*** End Patch"}, refusal
@@ -354,8 +381,8 @@ class Step(NamedTuple):
     minutes: int = 2  # the job's own limit lies above their sum, so the summary is always written
 
 
-def hook_step(agent: str, case: str, name: str) -> Step:
-    return Step(f"hook, {agent}: {name}", ("guard --install",), lambda install: install.hook(agent, case), 1)
+def hook_step(agent: str, case: str, name: str, *needs: str) -> Step:
+    return Step(f"hook, {agent}: {name}", ("guard --install", *needs), lambda install: install.hook(agent, case), 1)
 
 
 STEPS = (
@@ -370,8 +397,12 @@ STEPS = (
     *(hook_step(agent, case, name) for agent in AGENTS for case, name in (
         ("allowed", "a read-only command passes"), ("push", "a push to main is refused"),
         ("outside", "an edit outside the write roots is refused"),
-        ("temporary", "an edit in the temporary directory passes"))),
+        ("temporary", "an edit in the temporary directory passes"),
+        ("resolved", "an edit in the resolved form of /tmp passes"))),
     Step("task create", ("atc add",), Install.create),
+    # Claude Code alone keeps the directory a `cd` of a session leaves it in, so the rule is not for Codex.
+    hook_step("claude", "inside", "a cd inside the task's own worktree passes", "task create"),
+    hook_step("claude", "enter", "a cd from the workspace into a worktree is refused", "task create"),
     Step("the change", ("task create",), Install.work),
     Step("atc test", ("the change",), Install.test, 5),
     Step("task report", ("the change",), Install.report),
@@ -421,6 +452,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version")
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--wheels", type=Path)
     parser.add_argument("--atc", type=Path)
     args = parser.parse_args(argv)
     if not VERSION.fullmatch(args.version):
@@ -430,7 +462,8 @@ def main(argv: list[str]) -> int:
         parser.error(f"{folder} is not empty")
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     try:
-        install = Install(args.version, folder, args.atc and args.atc.absolute())
+        install = Install(args.version, folder, args.atc and args.atc.absolute(),
+                          args.wheels and args.wheels.absolute())
         install.deadline = time.monotonic() + 60
         for name, value in (("user.name", "Owner"), ("user.email", "owner@example.invalid")):
             install.git(folder, "config", "--global", name, value)

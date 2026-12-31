@@ -89,6 +89,12 @@ secret.
   `RESULT` line. A failed step skips only the steps that need it; the job's
   summary lists them all, with a line for each thing done otherwise than the
   documents say.
+- The input `build` tests the selected branch before its release: the job builds
+  both wheels as a release does, and `--wheels <dir>` installs them by the
+  README's command, with the `atc` wheel in place of the name and the testkit's
+  by `--with`. The documents and the workspace's `main` are then the branch's
+  commit, and `version` is the one its `atc` has. The minimal project still
+  vendors the published testkit its document names.
 - `--atc <program>` tries a change of the script on any machine: it takes an
   `atc` already present and leaves the install and its removal out. The folder
   is new or empty, with a short path, outside every repository.

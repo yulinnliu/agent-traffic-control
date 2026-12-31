@@ -66,6 +66,13 @@ def test_a_pull_request_run_validates_and_never_releases():
     assert document["jobs"]["release-draft"]["needs"] == ["release-build", "release-install"]
 
 
+def test_a_job_that_fails_on_one_system_leaves_the_others_running():
+    for name in ("validate.yml", "published-install.yml"):
+        jobs = workflow(name)[0]["jobs"]
+        strategies = {job: spec["strategy"] for job, spec in jobs.items() if "strategy" in spec}
+        assert strategies and all(strategy["fail-fast"] is False for strategy in strategies.values()), name
+
+
 def test_no_release_is_drafted_before_the_built_wheels_install_on_linux_and_windows():
     document, _ = workflow("validate.yml")
     job = document["jobs"]["release-install"]
