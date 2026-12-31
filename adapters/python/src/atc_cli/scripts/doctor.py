@@ -312,6 +312,10 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     checks = [Check("pretooluse entries", "ERROR", "; ".join(
         f"{hook_report.ENTRY_TOKENS[s]}: the {h} entry in {found['settings'][h]} is {s}" for h, s in bad.items()) + f"; {hook_report.INSTALL_HINT}")
               if bad else entries_check(entries, hook_report.NAMES, hook_report.presence_warning(found))]
+    if found["codex_trust"] is not None:
+        distrust = hook_report.trust_warning(found)
+        checks.append(Check("pretooluse trust", "WARN" if distrust else "READY",
+                            distrust or f"trust recorded in {hook_report.codex_config(found)}"))
     checks.append(Check("pretooluse baseline", "READY", f"written by {baseline['written_by']} at {baseline['at']}")
                   if baseline["status"] == "READY" else
                   Check("pretooluse baseline", "ERROR", f"{baseline['status']}: {baseline['detail']}"))

@@ -5,8 +5,11 @@ memory; writes nothing."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -71,6 +74,89 @@ def entries(workspace: Path, home: Path, atc_home: Path) -> dict[str, str]:
     return {h: ge.entry_state(path, wanted[h]) if h in here else "absent" for h, path in settings_files(home).items()}
 
 
+def codex_hash(group: dict) -> str:
+    """The hash Codex 0.153 records as trust for a PreToolUse entry with one hook (docs/ENFORCEMENT.md § PreToolUse
+    hook, Trust in Codex)."""
+    [hook] = group["hooks"]
+    normal = {"event_name": "pre_tool_use",
+              "hooks": [{"async": hook.get("async", False), **{name: hook[name] for name in ("command", "timeout", "type")}}]}
+    if "matcher" in group:
+        normal["matcher"] = group["matcher"]
+    text = json.dumps(normal, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _table(parent: dict, name: str) -> dict:
+    value = parent.get(name, {})
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} is not a table")
+    return value
+
+
+def _trust_under(states: dict, key: str, wanted: str) -> str:
+    """What ``states``, the table `hooks.state` of Codex's `config.toml`, says of the entry with the hash ``wanted``
+    under ``key``."""
+    if key not in states:
+        return "unknown" if key.casefold() in {name.casefold() for name in states} else "missing"
+    state = _table(states, key)
+    recorded, enabled = state.get("trusted_hash"), state.get("enabled", True)
+    if recorded is None:
+        return "missing"
+    if not isinstance(recorded, str) or not isinstance(enabled, bool):
+        return "unknown"
+    if not enabled:
+        return "disabled"
+    return "recorded" if recorded == wanted else "changed"
+
+
+def codex_trust(home: Path, group: dict, environ: Mapping[str, str] | None = None) -> str:
+    """Whether Codex's `config.toml` records trust for ``group``, the current entry of its `hooks.json`: `recorded`,
+    `missing`, `changed`, `disabled` (this hook switched off), `hooks_off` (all of them) or `unknown`.
+
+    Codex keys the trust by the path of `hooks.json` and the hook's place in it. It resolves the folder `CODEX_HOME`
+    names; how it spells `~/.codex` is not known, so where that folder and its real path differ, both have to agree."""
+    environ = os.environ if environ is None else environ
+    hooks = settings_files(home, environ)["codex"]
+    try:
+        config = tomllib.loads((hooks.parent / "config.toml").read_text(encoding="utf-8-sig"))
+        enabled = _table(config, "features").get("hooks", True)
+        if not isinstance(enabled, bool):
+            return "unknown"
+        if not enabled:
+            return "hooks_off"
+        states = _table(_table(config, "hooks"), "state")
+        place = ge._settings(hooks)["hooks"]["PreToolUse"].index(group)
+        folders = [os.path.realpath(hooks.parent)]
+        if not environ.get("CODEX_HOME"):
+            folders.append(str(hooks.parent))
+        found = {_trust_under(states, f"{os.path.join(folder, hooks.name)}:pre_tool_use:{place}:0", codex_hash(group))
+                 for folder in folders}
+    except FileNotFoundError:
+        return "missing"
+    except (OSError, ValueError):
+        return "unknown"
+    return found.pop() if len(found) == 1 else "unknown"
+
+
+def codex_config(found: dict) -> Path:
+    return Path(found["settings"]["codex"]).parent / "config.toml"
+
+
+def trust_warning(found: dict) -> str | None:
+    """What a report's `codex_trust` asks the Owner to do; None when trust is recorded or there is no current entry."""
+    config = codex_config(found)
+    skips = "so {} the hook, under codex exec without a word; open codex, run /hooks and trust the entry of atc"
+    return {
+        "missing": f"Codex has no trust recorded for the hook in {config}, {skips.format('it skips')}",
+        "changed": f"the trust recorded in {config} is not for the hook's entry as it is now, "
+                   f"{skips.format('Codex skips')}",
+        "hooks_off": f"all hooks are switched off in {config}, so Codex skips the hook; remove hooks = false under "
+                     "[features]",
+        "disabled": f"the hook is switched off in {config}; open codex, run /hooks and switch the entry of atc on",
+        "unknown": f"{config} does not tell whether Codex trusts the hook; look in codex, /hooks",
+    }.get(found["codex_trust"])
+
+
 def working_directory(settings: Path) -> str:
     """What Claude Code's settings say of a main session's `cd`: `reset` after each call, `carried` (the entry has
     another value) or `unset`."""
@@ -117,6 +203,8 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
                    "settings": {harness: str(path) for harness, path in settings_files(home).items()}}
     found["working_directory"] = (None if found["entries"]["claude"] == "absent"
                                   else working_directory(settings_files(home)["claude"]))
+    found["codex_trust"] = (codex_trust(home, groups(workspace, home, atc_home)["codex"])
+                            if found["entries"]["codex"] == "current" else None)
     try:
         baseline = hook_state.read_baseline(paths["baseline"])
         found["baseline"] = {"status": "READY", "written_by": baseline.get("written_by"), "at": baseline.get("at")}

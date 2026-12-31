@@ -1737,3 +1737,179 @@ def test_a_state_glob_in_the_workspace_policy_fails_closed(workspace, home):
         compose(workspace, home)
     assert failure.value.token == "POLICY_INVALID"
     assert "only a project policy's glob may start with ${state}/" in failure.value.detail
+
+
+# Trust in Codex
+
+
+HOME_A, HOME_B = "C:/Users/dev", "C:/Users/zoë/工作"
+
+
+def documented_entry(home: str) -> dict:
+    return {"matcher": "Bash|apply_patch", "hooks": [{"type": "command", "command": (
+        f'atc hook --harness codex --workspace "C:/work/atc/workspace.yaml" --home "{home}" --atc-home "{home}/.atc"'),
+        "timeout": 10}]}
+
+
+@pytest.mark.parametrize("group, expected", [
+    (documented_entry(HOME_A), "951249102e335bdbe60a1e5809f3597d683cb4ff0d5e9dc3aeccec62f426c74e"),
+    (documented_entry(HOME_B), "8fe05d20f2dacf6b11fd5fb8566cfd54d43f21f2e0c38a2675c3340228d61ad8"),
+    ({"hooks": [{"type": "command", "command": "my-own-hook", "timeout": 5}]},
+     "5577f540955ebe357fc16f2a5159a2c1df317682c9d7e897a4f298baf1fb0e29"),
+], ids=["ascii", "not ascii", "no matcher"])
+def test_the_hash_is_the_one_codex_reported(group, expected):
+    assert hook_report.codex_hash(group) == f"sha256:{expected}"
+
+
+GROUP = documented_entry(HOME_A)
+HASH = hook_report.codex_hash(GROUP)
+
+
+def trust_file(folder: Path, states: dict[str, str], extra: str = "", place: int = 0) -> None:
+    """`hooks.json` with atc's entry behind ``place`` others, and `config.toml` with ``states``: the text of each
+    folder's table."""
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [
+        *(entry(f"mine {i}") for i in range(place)), GROUP]}}), encoding="utf-8")
+    tables = [f"[hooks.state.{json.dumps(os.path.join(where, 'hooks.json') + f':pre_tool_use:{place}:0')}]\n{text}\n"
+              for where, text in states.items()]
+    (folder / "config.toml").write_text("\n".join([extra, *tables]), encoding="utf-8")
+
+
+def recorded(value: str = HASH, more: str = "") -> str:
+    return f'trusted_hash = "{value}"\n{more}'
+
+
+@pytest.mark.parametrize("state, extra, expected", [
+    (None, "[broken", "unknown"),
+    (None, 'features = "x"', "unknown"),
+    (None, 'hooks = "x"', "unknown"),
+    (recorded(), '[features]\nhooks = "x"\n', "unknown"),
+    (recorded(), "\ufeff", "recorded"),
+    ("trusted_hash = 3", "", "unknown"),
+    (recorded(more="enabled = 3"), "", "unknown"),
+    (recorded(), "[features]\nhooks = false\n", "hooks_off"),
+    (recorded(), "[features]\nhooks = true\n", "recorded"),
+    (None, "", "missing"),
+    ("enabled = false", "", "missing"),
+    (recorded(more="enabled = false"), "", "disabled"),
+    (recorded(), "", "recorded"),
+    (recorded(more="enabled = true"), "", "recorded"),
+    (recorded("sha256:00"), "", "changed"),
+])
+@pytest.mark.parametrize("place", [0, 2])
+def test_the_trust_codex_recorded(home, state, extra, expected, place):
+    folder = Path(os.path.realpath(home)) / ".codex"
+    trust_file(folder, {} if state is None else {str(folder): state}, extra, place)
+    assert hook_report.codex_trust(folder.parent, GROUP, {}) == expected
+
+
+def test_trust_without_a_config_file_or_at_another_place_is_missing(home):
+    folder = Path(os.path.realpath(home)) / ".codex"
+    trust_file(folder, {str(folder): recorded()}, place=1)
+    (folder / "hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [GROUP]}}), encoding="utf-8")
+    assert hook_report.codex_trust(folder.parent, GROUP, {}) == "missing"
+    (folder / "config.toml").unlink()
+    assert hook_report.codex_trust(folder.parent, GROUP, {}) == "missing"
+
+
+def test_a_key_in_another_letter_case_is_unknown(home):
+    folder = Path(os.path.realpath(home)) / ".codex"
+    trust_file(folder, {str(folder).swapcase(): recorded()})
+    assert hook_report.codex_trust(folder.parent, GROUP, {}) == "unknown"
+
+
+def linked(link: Path, target: Path) -> None:
+    target.mkdir(parents=True)
+    if os.name == "nt":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True,
+                       stdin=subprocess.DEVNULL)
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.parametrize("spelling", ["link", pytest.param("case", marks=pytest.mark.skipif(
+    os.name != "nt", reason="a folder in another letter case is the same one on Windows"))])
+def test_under_codex_home_only_the_real_path_counts(home, tmp_path, spelling):
+    real = Path(os.path.realpath(tmp_path)) / "real"
+    if spelling == "link":
+        named = tmp_path / "named"
+        linked(named, real)
+    else:
+        real.mkdir()
+        named = real.with_name("REAL")
+    environ = {"CODEX_HOME": str(named)}
+    right, given = str(real), str(named)  # as text: two Windows paths that differ in letter case are equal
+    for states, expected in (({right: recorded()}, "recorded"),
+                             ({given: recorded()}, "missing" if spelling == "link" else "unknown"),
+                             ({right: recorded(), given: recorded("sha256:00")}, "recorded"),
+                             ({right: recorded("sha256:00"), given: recorded()}, "changed")):
+        trust_file(real, states)
+        assert hook_report.codex_trust(home, GROUP, environ) == expected, states
+
+
+def test_a_linked_home_folder_is_known_only_when_both_spellings_agree(home, tmp_path):
+    real = Path(os.path.realpath(tmp_path)) / "real"
+    linked(home / ".codex", real)
+    given = home / ".codex"
+    for states, expected in (({real: recorded(), given: recorded()}, "recorded"), ({}, "missing"),
+                             ({real: recorded()}, "unknown"), ({given: recorded()}, "unknown"),
+                             ({real: recorded(), given: recorded("sha256:00")}, "unknown")):
+        trust_file(real, {str(path): text for path, text in states.items()})
+        assert hook_report.codex_trust(home, GROUP, {}) == expected, states
+
+
+@pytest.mark.parametrize("value, starts", [
+    ("missing", "Codex has no trust recorded for the hook in {}, so it skips the hook, under codex exec without a word; "
+                "open codex, run /hooks and trust the entry of atc"),
+    ("changed", "the trust recorded in {} is not for the hook's entry as it is now, so Codex skips the hook, under codex "
+                "exec without a word; open codex, run /hooks and trust the entry of atc"),
+    ("hooks_off", "all hooks are switched off in {}, so Codex skips the hook; remove hooks = false under [features]"),
+    ("disabled", "the hook is switched off in {}; open codex, run /hooks and switch the entry of atc on"),
+    ("unknown", "{} does not tell whether Codex trusts the hook; look in codex, /hooks"),
+    ("recorded", None), (None, None)])
+def test_the_text_of_each_trust(tmp_path, value, starts):
+    found = {"settings": {"codex": str(tmp_path / "hooks.json")}, "codex_trust": value}
+    assert hook_report.trust_warning(found) == (starts and starts.format(tmp_path / "config.toml"))
+
+
+def test_guard_and_doctor_warn_until_codex_trusts_the_entry(workspace, home, monkeypatch, capsys):
+    folder = home / ".codex"
+    config = folder / "config.toml"
+    warning = f"  WARN Codex has no trust recorded for the hook in {config}, so it skips the hook"
+
+    def trust(*args: str) -> str | None:
+        capsys.readouterr()
+        assert guard.main([*args, "--json"], root=workspace.parent, home=home) == 0
+        return json.loads(capsys.readouterr().out)["codex_trust"]
+
+    assert install(workspace, home) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[2] == f"  codex {folder / 'hooks.json'}" and lines[3].startswith(warning)
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    assert warning in capsys.readouterr().out
+    assert trust() == trust("--install") == "missing"
+    line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse trust"]
+    assert line.status == "WARN" and line.detail == lines[3].removeprefix("  WARN ")
+    assert not config.exists()
+
+    [group] = json.loads((folder / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    keys = {str(folder), os.path.realpath(folder)}
+    config.write_text("\n".join(
+        f"[hooks.state.{json.dumps(os.path.join(where, 'hooks.json') + ':pre_tool_use:0:0')}]\n"
+        + recorded(hook_report.codex_hash(group)) for where in keys), encoding="utf-8")
+    before = config.read_bytes()
+    assert install(workspace, home) == 0
+    assert "WARN" not in capsys.readouterr().out
+    assert trust() == trust("--install") == "recorded"
+    line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse trust"]
+    assert (line.status, line.detail) == ("READY", f"trust recorded in {config}")
+
+    ge.install_hook(folder / "hooks.json", ge.hook_group("codex", "atc hook --harness codex"))
+    capsys.readouterr()
+    assert guard.main(["--json"], root=workspace.parent, home=home) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert (result["refusal"]["reason"], result["codex_trust"]) == ("ENTRY_OUTDATED", None)
+    assert "pretooluse trust" not in {c.name for c in doctor.hook_checks(workspace, home)}
+    assert install(workspace, home) == 0 and uninstall(home) == 0
+    assert config.read_bytes() == before

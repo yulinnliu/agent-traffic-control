@@ -263,6 +263,7 @@ read it, and any version may change it. Among them:
 | `sync` | `target.named`, `target.stops`, `checkouts[].summary`, `checkouts[].items[].detail`, `checkouts[].items[].hint` | text, or a repeat of `refusal` |
 | `guard` | `settings` of the check, `table` and `baseline` but the two fields above, `write_roots`, `retained`, `inputs`, `against` | the table's sources |
 | `guard`, `guard --install` | `working_directory`, `environment` | the working directory setting of Claude Code's file |
+| `guard`, `guard --install`, `guard --uninstall` | `codex_trust`, `moved_hooks` | read from Codex's own files, whose format Codex may change |
 | `scratch list` | `scratches[].source` | the checkout a tree was copied from |
 
 ## Tokens

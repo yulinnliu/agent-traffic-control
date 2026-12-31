@@ -19,8 +19,8 @@ import cli_conventions
 import generate_enforcement as ge
 import git_preflight as gp
 import hook_state
-from hook_report import (ENTRY_TOKENS, NAMES, _table_of, compose, directory_warning, entries, groups, harnesses,
-                         presence_warning, report, settings_files, stop_of, table_refusal, warnings)
+from hook_report import (ENTRY_TOKENS, NAMES, _table_of, codex_trust, compose, directory_warning, entries, groups, harnesses,
+                         presence_warning, report, settings_files, stop_of, table_refusal, trust_warning, warnings)
 from pretooluse_hook import MAINTAIN
 import workspace_files
 
@@ -124,7 +124,8 @@ def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path
         print(json.dumps({"verdict": "CURRENT", **found}, indent=2))
     else:
         print("CURRENT guard")
-        for line in [*warnings(found), *filter(None, [presence_warning(found), directory_warning(found)])]:
+        for line in [*warnings(found), *filter(None, [presence_warning(found), trust_warning(found),
+                                                               directory_warning(found)])]:
             print(f"  WARN {line}")
     return cli_conventions.OK
 
@@ -211,13 +212,16 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
         installed[harness] = str(path)
         if harness == "claude":
             environment = {"path": str(path), "added": added}
+    trust = codex_trust(home, wanted["codex"]) if "codex" in installed else None
+    distrust = trust_warning({"settings": {"codex": installed.get("codex", "")}, "codex_trust": trust})
     if as_json:
         print(json.dumps({"verdict": "INSTALLED", "baseline_path": str(paths["baseline"]), "settings": installed,
-                          "environment": environment, "moved_hooks": moved, "inputs": result.get("inputs")}, indent=2))
+                          "environment": environment, "codex_trust": trust, "moved_hooks": moved,
+                          "inputs": result.get("inputs")}, indent=2))
     else:
         print(f"INSTALLED guard (baseline and {len(installed)} hook {'entry' if len(installed) == 1 else 'entries'})",
               *(f"  {harness} {path}" for harness, path in installed.items()),
-              *moved_line(moved, settings_files(home)["codex"]),
+              *([f"  WARN {distrust}"] if distrust else []), *moved_line(moved, settings_files(home)["codex"]),
               *(f"  no {name} on this host, so nothing is written for it; after installing {name}, run atc guard "
                 "--install again" for harness, name in NAMES.items() if harness not in installed), sep="\n")
         for name, value in environment["added"].items():
