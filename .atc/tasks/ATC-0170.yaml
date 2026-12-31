@@ -1,0 +1,20 @@
+task_id: ATC-0170
+title: Test the published install on Linux and macOS with a workflow started by hand
+repository: yulinnliu/agent-traffic-control
+base_sha: 41f24eb6a4e50133b21b99354add95dd1fcbf61d
+scope: 'The install test of a published release has run only on Windows. CI runs the test suite on Linux and Windows, and nothing runs on macOS. In scope: - A workflow of its own, started by hand (`workflow_dispatch`), with the version to test as input, 1.0.0 as the first one, on GitHub''s Linux and macOS machines, with a read-only token and no secret. - It installs the published package from PyPI the way the release''s README says, then goes from `atc init` to a first integrated, pushed and closed task on a small sample project whose remote is a bare repository on the same machine, runs `atc guard --install` and `atc doctor`, and leaves again as the documents say. - The hook is checked with recorded payloads of Claude Code and Codex on its standard input: an allowed command passes, a push to `main` and an edit outside the write roots are refused. Real agent sessions need a login and stay out. - Every step reports its own result, and a failed step does not hide the later ones that can still
+  run. The job''s summary lists them. - `docs/development/RELEASING.md` and `docs/development/TESTING.md` say what the workflow covers and when it is run. Out of scope: fixing what the runs find, a claim that macOS is supported, and a change of `validate.yml` or `publish.yml`.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 41f24eb6a4e50133b21b99354add95dd1fcbf61d
+branch: claude+ATC-0170
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-31: 「補測 1.0.0 沒測過的環境：Codex、macOS、Linux」, and on the proposal of two tasks, this one on GitHub''s machines and one for Codex: 「兩個都開」'
+- The workflow can start only once it is on the published `main`; the Owner pushes and starts it.
