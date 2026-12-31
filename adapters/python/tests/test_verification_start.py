@@ -471,9 +471,11 @@ OUTCOMES = {
 
 @pytest.mark.parametrize("outcome", list(OUTCOMES))
 def test_a_run_with_a_verdict_adds_its_figures(repo: Path, pool: Path, config: Path, outcome: str,  # noqa: F811
+                                               monkeypatch: pytest.MonkeyPatch,
                                                capsys: pytest.CaptureFixture[str]) -> None:
     script, timeout, code, ended, counts = OUTCOMES[outcome]
-    declare(repo, script, timeout)
+    monkeypatch.setattr(host, "SAMPLE_SECONDS", 0.05)  # a verifier that ends between two readings has no peak
+    declare(repo, f"import time; time.sleep(0.5); {script}", timeout)
     tip = topic(repo, {"a.txt": "a2\n"})
     assert candidate(repo, tip) == code
     [line] = own(pool)

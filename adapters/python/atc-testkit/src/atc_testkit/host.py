@@ -742,8 +742,9 @@ def used_memory(tree: Tree) -> int | None:
 
 
 def _group_memory(group: int, proc: Path, page: int) -> int | None:
-    """The resident memory of the process group ``group``, as Linux lists it."""
-    total = None
+    """The resident memory of the process group ``group``, as Linux lists it; ``None`` for a group without any, whose
+    processes have only started or have ended and are not collected yet."""
+    total = 0
     for entry in proc.iterdir():
         if not entry.name.isdigit():
             continue
@@ -752,8 +753,8 @@ def _group_memory(group: int, proc: Path, page: int) -> int | None:
         except OSError:  # it ended
             continue
         if int(fields[2]) == group:
-            total = (total or 0) + int(fields[21]) * page
-    return total
+            total += int(fields[21]) * page
+    return total or None
 
 
 @dataclass

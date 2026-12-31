@@ -383,11 +383,12 @@ def test_the_memory_of_a_process_group_is_read_from_proc(tmp_path: Path) -> None
     process(10, 10, 3)
     process(11, 10, 4)
     process(12, 12, 50)
+    process(14, 14, 0)  # it ended and is not collected yet
     (tmp_path / "13").mkdir()  # it ended
     (tmp_path / "self").mkdir()  # the reader once more
     (tmp_path / "self" / "stat").write_text((tmp_path / "10" / "stat").read_text(encoding="utf-8"), encoding="utf-8")
     assert host._group_memory(10, tmp_path, 4096) == 7 * 4096
-    assert host._group_memory(99, tmp_path, 4096) is None
+    assert host._group_memory(99, tmp_path, 4096) is None and host._group_memory(14, tmp_path, 4096) is None
 
 
 # A server that stays up outside the work

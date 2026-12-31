@@ -351,7 +351,8 @@ def test_an_interrupt_ends_the_wait_or_the_command_and_leaves_no_process(root: P
         assert lines[0].startswith("WAIT host: ") and lines[-2] == "STOP INTERRUPTED: the command did not start"
         assert not named.exists() and found["seconds"] is None
     else:
-        assert lines[1].startswith("END host: exit ") and lines[-2] == "STOP INTERRUPTED: the command was ended"
+        # behind what the command itself wrote: elsewhere than on Windows the interrupt reaches it too
+        assert lines[-3].startswith("END host: exit ") and lines[-2] == "STOP INTERRUPTED: the command was ended"
         assert gone(int(named.read_text())) and found["seconds"] >= 0
     # the holder of the wait case may outlive its killed launcher for a moment, so only this command's row counts
     left = [json.loads(path.read_bytes()[:workers.ROW_BYTES])["project"] for path in (pool / workers.ROWS).glob("*.json")]

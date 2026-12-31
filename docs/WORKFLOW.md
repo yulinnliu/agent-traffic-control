@@ -502,7 +502,9 @@ running work, tests included, moves to the processor's efficiency cores (without
 such cores, the last third of its cores) and goes on there. It moves back within
 5 seconds after the program ended. Nothing is stopped or started again. What a
 program uses does not matter, only that it runs: name one that suffers beside
-test runs. Programs are looked for on Windows only. The settings (`ATC_HOME.md`
+test runs. Programs are looked for on Windows only. On Linux and macOS
+running work is not moved, so its limits count in full; new test runs still
+start with fewer workers. The settings (`ATC_HOME.md`
 § Host settings) are read when a run starts: a program added to the list later
 counts from the next run on, and `atc host --pace low` helps meanwhile. With a
 bad value in them the pre-push gate and the verifier's stages, and a test run
