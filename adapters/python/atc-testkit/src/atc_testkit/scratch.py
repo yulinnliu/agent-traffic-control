@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 import fnmatch
 import json
@@ -31,6 +31,7 @@ HEADER_START = "project\tscratch\t"
 PRUNE_AGE = timedelta(days=7)
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 LOCK_SECONDS = 60.0
+SYMLINKS = os.name != "nt"  # links are symbolic links, and a virtual environment holds some
 WINDOW_HIDDEN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 
@@ -325,10 +326,29 @@ def remove_tree(directory: str | os.PathLike[str], expected: Callable[[str], boo
     return None
 
 
+def environment_link(link: str, tops: tuple[str, ...]) -> bool:
+    """Whether ``link`` lies in a virtual environment: a directory above it and below the nearest of ``tops`` holds the
+    regular file ``pyvenv.cfg``, which the tool that makes one writes (PEP 405). Never on Windows, where uv makes no
+    link in one."""
+    if not SYMLINKS:
+        return False
+    place = os.path.dirname(link)
+    while place not in tops:
+        with suppress(OSError):
+            if stat.S_ISREG(os.lstat(os.path.join(place, "pyvenv.cfg")).st_mode):
+                return True
+        above = os.path.dirname(place)
+        if above == place:
+            return False
+        place = above
+    return False
+
+
 def scratch_links(directory: str) -> Callable[[str], bool]:
     """The links a scratch may hold: a toolchain's environment directory (``.venv`` for Python) in the scratch, in
     ``tree`` or beside a ``pyproject.toml`` below ``tree``, any inside ``bt`` or ``bts``, and any whose target
-    resolves inside the scratch, such as a test fixture's junction."""
+    resolves inside the scratch, such as a test fixture's junction; outside Windows also any in a virtual
+    environment."""
     names = {os.path.normcase(name) for name in toolchain.environment_directories()}
     tree = os.path.normcase(os.path.join(directory, "tree"))
     tops = {os.path.normcase(os.path.join(place, name)) for place in (directory, tree) for name in names}
@@ -339,7 +359,8 @@ def scratch_links(directory: str) -> Callable[[str], bool]:
         return (name in tops or name.startswith(bases)
                 or (name.startswith(tree + os.sep) and os.path.basename(name) in names
                     and _project_file(os.path.join(os.path.dirname(link), "pyproject.toml")))
-                or _within(link, directory))
+                or _within(link, directory)
+                or environment_link(link, (directory, os.path.join(directory, "tree"))))
     return expected
 
 

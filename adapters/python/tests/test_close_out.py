@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -680,6 +681,44 @@ def test_check_refuses_a_scratch_with_a_link_out_of_it_as_the_run_does_and_touch
     assert (mine / "tree" / "alias").exists() and (neighbour / "keep.txt").is_file()
     code, payload, _err = close(ws, environ, capsys, ws.root)
     assert code == 3 and outcomes(payload)[str(mine)] == ("REFUSED", "1 unexpected links")
+
+
+def test_a_task_with_real_virtual_environments_closes(done, atc_tmp: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The environments `uv sync` leaves in the worktree and `atc test --sha` in a scratch: elsewhere than on Windows
+    their `python` is a link to the interpreter, which is still there afterwards."""
+    ws, topic, environ = done
+    (ws.repo / ".git/info").mkdir(exist_ok=True)
+    (ws.repo / ".git/info/exclude").write_text(".venv/\n", encoding="utf-8")
+    made = [topic / ".venv", atc_tmp / "mine/tree/.venv"]
+    for place in made:
+        subprocess.run(["uv", "venv", "-q", "--no-project", "--python", sys.executable, str(place)], check=True, timeout=60)
+        assert (place / "pyvenv.cfg").is_file()
+        assert os.name == "nt" or (place / "bin/python").is_symlink()
+    code, payload, err = close(ws, environ, capsys, ws.root)
+    assert code == 0, (payload, err)
+    assert not topic.exists() and not (atc_tmp / "mine").exists() and Path(sys.executable).is_file()
+
+
+@pytest.mark.parametrize("arguments", [(), ("--check",)], ids=["run", "check"])
+def test_a_link_that_keeps_the_worktree_is_named_before_its_refusal(
+        done, tmp_path: Path, capsys: pytest.CaptureFixture[str], arguments: tuple[str, ...]) -> None:
+    ws, topic, environ = done
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (ws.repo / ".git/info").mkdir(exist_ok=True)
+    (ws.repo / ".git/info/exclude").write_text("sub/\n", encoding="utf-8")
+    (topic / "sub").mkdir()
+    _link(topic / "sub/out", outside)
+    _code, payload, _err = close(ws, environ, capsys, ws.root, "--check")
+    items = [(item["verdict"], item["path"]) for item in payload["items"]]
+    at = items.index(("REFUSED", str(topic)))
+    assert items[at - 1] == ("ANOMALY", str(topic / "sub/out"))
+    task_command.main(["close", TASK, "-v", *arguments], root=ws.root, environ=environ, cwd=str(ws.root))
+    shown = [line.strip() for line in capsys.readouterr().out.splitlines()]
+    lines = [close_out._relative_line(line, ws.root) for line in (
+        f"ANOMALY {topic / 'sub/out'}", f"REFUSED {topic} (PATH_UNSAFE: reparse)")]
+    at = shown.index(lines[1])
+    assert shown[at - 1] == lines[0] and outside.is_dir() and topic.is_dir()
 
 
 def ledger_reports(ws: Workspace) -> list[dict]:

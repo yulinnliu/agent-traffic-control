@@ -287,6 +287,12 @@ def leftover_item(ctx: hw.Context, branch: str, check: bool) -> list[str]:
     return [f"DELETED {result.target}"]
 
 
+def refused_worktree(target: str, why: hw.Result) -> list[str]:
+    """The item lines of a worktree that stays, the link that keeps it first."""
+    link = why.evidence.get("reparse_point")
+    return [*([f"ANOMALY {link}"] if link else []), f"REFUSED {target} ({why.code}: {why.detail})"]
+
+
 def worktree_item(ctx: hw.Context, branch: str, task: str, cwd: str, check: bool, abandon: bool,
                   squash: str | None = None) -> list[str]:
     """The item lines for the task's worktree and branch; none when the task has no worktree. A topic
@@ -308,14 +314,14 @@ def worktree_item(ctx: hw.Context, branch: str, task: str, cwd: str, check: bool
         except hw.Stop as stop:
             refusal = stop.result
         if refusal is not None:
-            return [f"REFUSED {target} ({refusal.code}: {refusal.detail})"]
+            return refused_worktree(target, refusal)
         return [f"DELETE {target} (branch {branch}{kept_as}{', archived as archive/' + task if archive else ''})"]
     try:
         result = hw.remove(ctx, branch, archive, task)
     except hw.Stop as stop:
         result = stop.result
     if result.code != "OK":
-        return [f"REFUSED {target} ({result.code}: {result.detail})"]
+        return refused_worktree(target, result)
     if result.evidence.get("branch_kept"):
         return [f"DELETED {target}", f"REFUSED refs/heads/{branch} (branch kept: {result.evidence.get('git', '')})"]
     return [f"DELETED {target}"]

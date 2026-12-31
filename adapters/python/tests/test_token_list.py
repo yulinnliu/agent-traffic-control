@@ -34,7 +34,7 @@ WORDS = {
     "CONDITIONAL", "CONDITIONAL_PASS", "DOCUMENTED", "PROBLEMS", "UNOBSERVABLE", "UNVERIFIED",
 }
 # Tokens of `atc-testkit` that `atc` names; they follow its version (CLI.md § Tokens).
-TESTKIT = {"ATC_TMP_UNSUITABLE", "LINT_FAILED", "MUTANTS_RUNNING", "NOT_COVERED", "SCRATCH_TREE_EXISTS", "TREE_NOT_FOUND",
+TESTKIT = {"ANOMALY", "ATC_TMP_UNSUITABLE", "LINT_FAILED", "MUTANTS_RUNNING", "NOT_COVERED", "SCRATCH_TREE_EXISTS", "TREE_NOT_FOUND",
            "TREE_NOT_PRISTINE", "VENV_MISSING"}
 
 # First words of lines `atc` prints through modules of `atc_testkit`: they are in the list, and only there in the code.

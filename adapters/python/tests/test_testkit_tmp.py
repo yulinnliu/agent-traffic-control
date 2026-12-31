@@ -143,6 +143,45 @@ def test_a_nested_venv_without_its_pyproject_is_an_anomaly(tmp_path: Path, atc_t
     unlink_directory(link)
 
 
+def environment(place: Path, outside: Path, marker: str = "file") -> Path:
+    """The link in a virtual environment at ``place`` that leads to ``outside``."""
+    link_directory(place / "bin/python", outside)
+    if marker == "file":
+        write(place / "pyvenv.cfg")
+    elif marker == "directory":
+        (place / "pyvenv.cfg").mkdir()
+    elif marker == "link":
+        link_directory(place / "pyvenv.cfg", place / "bin")
+    return place / "bin/python"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("place", ["tree/.venv", "tree/deep/env", "env"])
+def test_a_link_in_a_virtual_environment_is_removed_and_its_target_stays(
+        tmp_path: Path, atc_tmp: Path, monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    monkeypatch.setattr(scratch, "SYMLINKS", True)
+    mine = scratch_dir(atc_tmp, "mine")
+    environment(mine / place, target(tmp_path, "python"))
+    assert clean(mine) == (0, [f"DELETED {mine}"])
+    assert not mine.exists() and (tmp_path / "outer/python/keep.txt").read_text(encoding="utf-8") == "python"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("case", ["none", "directory", "link", "top", "tree", "beside", "windows"])
+def test_a_link_outside_a_virtual_environment_is_an_anomaly(tmp_path: Path, atc_tmp: Path, case: str,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """``windows``: a whole environment under the setting of Windows, where no link in one is expected."""
+    monkeypatch.setattr(scratch, "SYMLINKS", case != "windows")
+    odd = scratch_dir(atc_tmp, "odd")
+    link = environment(odd / "tree/env", target(tmp_path, "python"),
+                       case if case in ("directory", "link") else "file" if case == "windows" else "none")
+    if case in ("top", "tree", "beside"):
+        write({"top": odd, "tree": odd / "tree", "beside": odd / "tree/other"}[case] / "pyvenv.cfg")
+    assert clean(odd) == (1, [f"ANOMALY {link}", f"REFUSED {odd} (1 unexpected links)"])
+    assert (link / "keep.txt").is_file() and (odd / "qdr/data.txt").is_file()
+    unlink_directory(link)
+
+
 @pytest.mark.integration
 def test_a_nested_venv_beside_a_link_elsewhere_is_refused_with_both_untouched(tmp_path: Path, atc_tmp: Path) -> None:
     mixed = scratch_dir(atc_tmp, "mixed")

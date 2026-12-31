@@ -21,7 +21,7 @@ from pathlib import Path
 
 import cli_conventions
 import git_preflight as gp
-from atc_testkit import locations, owner as candidate_owner
+from atc_testkit import locations, owner as candidate_owner, scratch
 import workspace_files
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -294,8 +294,16 @@ def is_reparse(path: str) -> bool:
     return bool(getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT) or stat.S_ISLNK(st.st_mode)
 
 
-def first_reparse_in_tree(top: str) -> str | None:
-    """Walk ``top`` without entering any reparse point; return the first one found."""
+def own_link(link: str, top: str) -> bool:
+    """Whether a link in the worktree ``top`` is one its project or the task's tools made: it lies in a virtual
+    environment or leads to a place in the worktree. `git worktree remove` unlinks it and never enters it; on Windows,
+    where the entry can be a junction, that is not known, so there no link is."""
+    return scratch.SYMLINKS and (scratch.environment_link(link, (top,))
+                                 or within(os.path.realpath(link), os.path.realpath(top)))
+
+
+def first_foreign_link(top: str) -> str | None:
+    """Walk ``top`` without entering any reparse point; return the first one that is no ``own_link``."""
     pending = [top]
     while pending:
         current = pending.pop()
@@ -303,8 +311,9 @@ def first_reparse_in_tree(top: str) -> str | None:
             for entry in it:
                 st = entry.stat(follow_symlinks=False)
                 if getattr(st, "st_file_attributes", 0) & FILE_ATTRIBUTE_REPARSE_POINT or stat.S_ISLNK(st.st_mode):
-                    return entry.path
-                if stat.S_ISDIR(st.st_mode):
+                    if not own_link(entry.path, top):
+                        return entry.path
+                elif stat.S_ISDIR(st.st_mode):
                     pending.append(entry.path)
     return None
 
@@ -686,7 +695,7 @@ def assess(ctx: Context, branch: str, abandon: bool = False, task_id: str = "") 
         held = commit_of(ctx.project.repo, f"refs/tags/{tag}")
         if held is not None and held != entry.get("HEAD"):
             return Result("ARCHIVE_MISMATCH", target, f"{tag} names {held}"), target, entry
-    reparse = first_reparse_in_tree(target)
+    reparse = first_foreign_link(target)
     if reparse is not None:
         return Result("PATH_UNSAFE", target, "reparse", {"reparse_point": reparse}), target, entry
     held = first_held_in_tree(target)

@@ -293,7 +293,9 @@ the same checks, and the single recursive delete in ATC's temporary tooling runs
    `<dir>\tree\.venv`, a `.venv` below `<dir>\tree` whose directory holds a
    `pyproject.toml` that is a regular file, such as a whole repository's
    `tree\adapters\python\.venv`, any link inside `<dir>\bt` or
-   `<dir>\bts`, and any link whose target, resolved through every link on
+   `<dir>\bts`, on Linux and macOS any link in a virtual environment, a
+   directory below `<dir>`, and below its `tree`, that holds the regular file
+   `pyvenv.cfg`, and any link whose target, resolved through every link on
    its way, lies inside `<dir>`, such as the junctions a test fixture leaves.
    They are removed as links, deepest first, and never entered, also when their
    target is gone. Any other link prints `ANOMALY` with its path, the `<dir>` prints `REFUSED` and is

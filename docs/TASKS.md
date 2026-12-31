@@ -264,7 +264,10 @@ cost (§ Cost).
    open, ends `REFUSED` (`PERMISSION_DENIED: held open: <path inside it>;
    ...`) before anything is changed, and `hint` says to end or archive that
    session or process first; elsewhere such a handle does not stop the
-   removal.
+   removal. A link in the worktree ends it `REFUSED` (`PATH_UNSAFE: reparse`),
+   and `-v` names the link on an `ANOMALY` line before it. On Linux and macOS
+   two kinds pass, and are removed without being followed: a link in a virtual
+   environment, and one whose target lies inside the worktree.
 3. The scratches whose registry line names the task, or whose `tree` lies
    inside the task's worktree (paths compared as real paths without case),
    with their dependent runs (`ATC_HOME.md` § Deleting), are deleted as

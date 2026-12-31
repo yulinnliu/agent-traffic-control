@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from atc_testkit import scratch
 import git_history
 import cli_conventions
 import content
@@ -715,6 +716,48 @@ def test_removal_refuses_a_tree_containing_a_reparse_point(ws: Workspace, tmp_pa
     assert (result.code, result.detail) == ("PATH_UNSAFE", "reparse")
     assert (outside / "keep.txt").exists()
     assert path.is_dir()
+
+
+def linked_task(ws: Workspace, tmp_path: Path, link: str, target: str) -> tuple[Path, Path, Path]:
+    """A merged task whose ignored folder `sub` holds a virtual environment `env` and one link: the worktree, the link
+    and the folder outside with `keep.txt`."""
+    path = merged_task(ws)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep", encoding="utf-8")
+    (path / "sub/env").mkdir(parents=True)
+    (path / "sub/env/pyvenv.cfg").write_text("", encoding="utf-8")
+    (path / "sub/real").mkdir()
+    make_link(path / link, outside if target == "outside" else path / target)
+    (ws.repo / ".git/info").mkdir(exist_ok=True)
+    (ws.repo / ".git/info/exclude").write_text("sub/\n", encoding="utf-8")
+    return path, path / link, outside
+
+
+@pytest.mark.parametrize("symlinks", [True, False], ids=["symbolic links", "windows"])
+@pytest.mark.parametrize("link, target, own", [
+    ("sub/env/python", "outside", True), ("sub/inner", "sub/real", True), ("sub/outer", "outside", False)],
+    ids=["in an environment", "to the inside", "to the outside"])
+def test_only_a_link_of_the_tasks_own_passes_and_none_on_windows(
+        ws: Workspace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, symlinks: bool, link: str, target: str,
+        own: bool) -> None:
+    monkeypatch.setattr(scratch, "SYMLINKS", symlinks)
+    path, made, _outside = linked_task(ws, tmp_path, link, target)
+    found, _, _ = hw.assess(ws.ctx(), f"claude+{TASK}", task_id=TASK)
+    if own and symlinks:
+        assert found is None
+    else:
+        assert (found.code, found.detail) == ("PATH_UNSAFE", "reparse")
+        assert os.path.normcase(found.evidence["reparse_point"]) == os.path.normcase(made)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a worktree with a link stays on Windows (docs/TASKS.md § Close-out)")
+@pytest.mark.parametrize("link, target", [("sub/env/python", "outside"), ("sub/inner", "sub/real")])
+def test_removal_unlinks_the_tasks_own_links_and_keeps_their_targets(ws: Workspace, tmp_path: Path, link: str,
+                                                                     target: str) -> None:
+    path, _, outside = linked_task(ws, tmp_path, link, target)
+    assert hw.remove(ws.ctx(), f"claude+{TASK}", task_id=TASK).code == "OK"
+    assert not path.exists() and (outside / "keep.txt").read_text(encoding="utf-8") == "keep"
 
 
 def test_branch_is_kept_when_git_refuses_to_delete_it(ws: Workspace) -> None:
