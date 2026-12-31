@@ -96,12 +96,13 @@ Know before you use it:
 ## What it guarantees
 
 - **Agents cannot integrate or publish their own work.** With ATC's hook
-  installed, a check Claude Code and Codex run before each shell command and
-  file edit, and Claude Code also before each file read, an agent's
-  `atc integrate`, `atc push` or `git push` to `main` is refused before it
-  runs, with the reason; `atc integrate --check` and `atc push --check` still
-  run ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)). You can
-  open one exception: a coordinator session may integrate kinds of work you
+  installed, and in Codex also trusted, a check Claude Code and Codex run
+  before each shell command and file edit, and Claude Code also before each
+  file read, an agent's `atc integrate`, `atc push` or `git push` to `main` is
+  refused before it runs, with the reason; `atc integrate --check` and
+  `atc push --check` still run
+  ([`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)). You can open
+  one exception: a coordinator session may integrate kinds of work you
   listed in advance, never a push
   ([`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)).
 - **`atc integrate` lands only the commit you name, after it passes.** It
@@ -188,6 +189,15 @@ atc guard --install                         # the hook, once per machine
 The install names `--python 3.12.14` because `atc` runs on Python 3.12 only, and
 the exact patch keeps uv off its `3.12` directory link, which on Windows loses
 kernel memory at each start by a desktop agent's hook or shell tool.
+
+Install Claude Code or Codex before `atc guard --install`: it writes the hook
+only for the tools it finds, so run it again after you add one.
+
+With Codex, trust the hook next: open `codex`, run `/hooks` and trust the
+entry of `atc`. Until then Codex skips it, under `codex exec` without a word,
+and `atc doctor` warns. Codex asks again when the entry changes or moves. The
+sandbox settings a Codex session needs are in
+[`docs/WORKFLOW.md`](docs/WORKFLOW.md#codexs-sandbox).
 
 `atc init` lists in `agent_write_roots` the folders outside the workspace an
 agent may write to: the temporary directory, `~/.claude` and `~/.atc`, where

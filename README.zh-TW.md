@@ -81,13 +81,14 @@ push 一律由你執行，而
 
 ## 它保證什麼
 
-- **agent 無法自己整合或發布成果。** 裝好 ATC 的 hook（Claude Code 和 Codex
-  在每個 shell 指令和檔案修改之前執行的檢查，Claude Code 在讀檔之前也會執行）
+- **agent 無法自己整合或發布成果。** 裝好 ATC 的 hook（在 Codex 還要信任它）
   之後，agent 執行 `atc integrate`、`atc push` 或往 `main` 的 `git push`，
   都會在執行前被拒絕並附上理由；`atc integrate --check` 和
   `atc push --check` 照常可以跑
-  （[`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)）。你可以開一個
-  例外：coordinator session 可以整合你事先列出的幾類工作，但永遠不能 push
+  （[`docs/ENFORCEMENT.md`](docs/ENFORCEMENT.md#pretooluse-hook)）。這個 hook 是
+  Claude Code 和 Codex 在每個 shell 指令和檔案修改之前執行的檢查，Claude Code
+  在讀檔之前也會執行。你可以開一個例外：coordinator session
+  可以整合你事先列出的幾類工作，但永遠不能 push
   （[`docs/WORKFLOW.md`](docs/WORKFLOW.md#5-the-owner-integrates)）。
 - **`atc integrate` 只收你指定的 commit，而且要先通過檢查。** 它從那個確切的
   SHA 建出 `main` 將會得到的結果，這個結果通過整合檢查才移動 `main`：整合檢查
@@ -160,6 +161,14 @@ atc guard --install                         # 安裝 hook，每台機器一次
 安裝指令寫明 `--python 3.12.14`，因為 `atc` 只支援 Python 3.12，而指定到完整的
 修訂版號，uv 才不會走它的 `3.12` 目錄連結；在 Windows 上，桌面版 agent 的 hook 或
 shell 工具每次經由那個連結啟動，都會流失核心記憶體。
+
+先裝好 Claude Code 或 Codex，再執行 `atc guard --install`：它只替找得到的工具寫入
+hook，之後多裝一個工具，就再執行一次。
+
+使用 Codex 的話，接著要信任 hook：開啟 `codex`，執行 `/hooks`，信任 `atc` 的
+項目。在那之前 Codex 會略過它，`codex exec` 連提示都沒有，`atc doctor` 則會
+警告。項目的內容或位置改變時，Codex 會再問一次。Codex session 需要的 sandbox
+設定見 [`docs/WORKFLOW.md`](docs/WORKFLOW.md#codexs-sandbox)。
 
 `atc init` 會在 `agent_write_roots` 列出 workspace 以外 agent 可以寫入的
 資料夾：暫存目錄、`~/.claude`，以及存放報告和審查的 `~/.atc`。

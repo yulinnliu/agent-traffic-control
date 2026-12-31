@@ -79,6 +79,54 @@ this repo names for its change.
 - `VENV_MISSING`: a new worktree has no `.venv`; run `uv sync --locked` there,
   or prepare it as the project's `AGENTS.md` says.
 
+### Codex's sandbox
+
+Settings for a Codex writer on Windows, in `~/.codex/config.toml`, with your own
+home folder for `<home>`:
+
+```toml
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+
+[windows]
+sandbox = "unelevated"
+
+[sandbox_workspace_write]
+writable_roots = ['<home>\.atc\tmp', '<home>\.atc\run']
+```
+
+Create the two folders if they do not exist. The others of `~/.atc` stay closed
+on purpose: `enforcement` holds the hook's rules, `cache` the programs that
+`atc integrate` also runs outside the sandbox, and `reports` the verdicts it
+reads. This lowers the risk and is no full isolation: `tmp` also holds the
+candidate trees that `atc integrate` verifies, and the workspace folder holds the
+checkouts, so a program in the sandbox can change those.
+
+Start Codex in the workspace folder: a commit in a worktree also writes to
+the project's repository under `projects/`. The first command after you add a
+large folder can take minutes, because Codex then sets permissions on everything
+in it.
+
+Approve these outside the sandbox when Codex asks. `codex exec` cannot ask, so
+with it they are yours to run:
+
+- `uv sync --locked`, which writes uv's cache and may download;
+- `atc task report`, which fetches from `origin` and writes `~/.atc/reports`;
+- `atc test` in a project with a lint stage (`TESTKIT.md` § Lint stage), whose
+  hook environments the sandbox cannot read;
+- `atc test` with `--sha` or `--candidate`, which builds an environment with
+  `uv sync`, as a reviewer runs it;
+- `atc test` in a project whose vendored atc-testkit is older than 0.26.0, where
+  pytest stops with `PermissionError: [WinError 5]` on its own temporary folder;
+- a test that starts another Python program which makes a private temporary
+  folder, and whatever needs Git Bash's `sh.exe`, such as a clone from a local
+  path.
+
+Every other `atc test <ID>` in the task's worktree runs inside the sandbox. Its
+line `NOTE input evidence: not recorded` is expected there: the tests count, and
+a later verification runs them again. Codex's administrator sandbox is not
+tested.
+
 ## 3. Writer: check and report
 
 ```text
@@ -599,6 +647,9 @@ Once per host, after the first install, the Owner also runs:
 atc guard --install
 ```
 
+With Codex, the Owner then trusts the entry in `/hooks` (`ENFORCEMENT.md`
+§ PreToolUse hook, **Trust in Codex**).
+
 The `<checkout>` URL uses forward slashes and `%20` for a space. uv builds
 the wheel at the tag, keeps it in its own tool environment and records the
 installed commit and the requested tag in the distribution's
@@ -617,10 +668,11 @@ renders, the installed release, so a workspace synced to it is READY while
 one it is `READY` (exit 0). `atc guard --install` writes the baseline of the
 PreToolUse hook's table, the hook entry `atc hook`, which runs the engine
 of whatever `atc` is installed and composes its table from `main`, so a later
-install, a policy change on `main` or `atc add` needs no new entry, and in
-Claude Code's settings `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which
-a `cd` lasts for one call (`ENFORCEMENT.md` § PreToolUse hook). `atc guard` warns
-while that setting is missing. A rollback is the same command with an
+install, a policy change on `main` or `atc add` needs no new entry, and, on a
+host with Claude Code, in its settings
+`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which a `cd` lasts for one
+call (`ENFORCEMENT.md` § PreToolUse hook). On such a host `atc guard` warns while
+that setting is missing. A rollback is the same command with an
 earlier tag; it does not loosen the hook's table, which only
 `atc guard --reset` does. On Windows, uv
 cannot replace `atc.exe` while it runs: the Owner installs when no session
@@ -663,6 +715,8 @@ From your own terminal, while no agent session runs:
 
 1. `atc guard --uninstall`, first. Without `atc`, the entry in Claude Code's
    settings blocks every call it guards, and Codex runs its calls unchecked.
+   In Codex, trust your own hooks again when the command says that they changed
+   place.
 2. In each project, integrate and `atc push` what you keep, and close its
    tasks with `atc task close <ID>`, with `--abandon` for one you drop.
 3. `atc remove <project>` for each. It keeps the checkout and its state.

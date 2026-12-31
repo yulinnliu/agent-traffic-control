@@ -683,11 +683,13 @@ composes the table in the Owner's terminal, refuses on the checks of
 baseline (the old baseline ⊕ fresh, with the two settings files below as
 protected paths), deletes the map's cache, and replaces, in Claude Code's
 `settings.json` and Codex's `hooks.json`, every PreToolUse entry running the
-engine with the entry below. Claude Code's is written on every host. Codex's is written
-where the host has Codex: `CODEX_HOME` is set, `~/.codex` is a folder, or `codex`
-is on PATH. A host with none of the three gets nothing for Codex, `atc guard`
-reads its entry as `absent`, which is no fault, and after installing Codex the
-Owner runs `atc guard --install` again.
+engine with the entry below, at the place of the first one, so that the user's
+hooks keep theirs. Each is written where the host has the harness:
+`CLAUDE_CONFIG_DIR` or `CODEX_HOME` is set, `~/.claude` or `~/.codex` is a
+folder, or `claude` or `codex` is on PATH. For one it has not, nothing is
+written, `atc guard` reads its entry as `absent`, which is no fault, and
+after installing it the Owner runs `atc guard --install` again. With neither,
+`atc guard` and `atc doctor` warn.
 
 | Harness | Matcher | Command |
 | --- | --- | --- |
@@ -716,10 +718,24 @@ When the harness cannot run `atc`, because it is not on PATH or because
 block the call (`onFailure: block`), while Codex blocks only on exit 2 and
 runs the call unchecked. A deny the hook cannot write to stdout goes to stderr
 and exits 2, whether or not stderr can be written. So the Owner installs when no session runs and checks
-that `atc` resolves in the shell each harness starts from. Codex then
-asks the Owner to trust the entry once in `/hooks`. `atc hook --table FILE`
+that `atc` resolves in the shell each harness starts from. Codex runs it only
+once the Owner trusts it (**Trust in Codex**). `atc hook --table FILE`
 reads a static table instead; `--workspace` with `--table`, or neither of
 them, is a `USAGE` deny.
+
+**Trust in Codex.** Codex runs a hook only after the Owner trusted it in
+`/hooks`. An interactive start says "Hooks need review"; `codex exec` skips an
+untrusted hook without a word. Codex records the trust in `config.toml`, in the
+folder of `hooks.json`, under that file's path and the hook's place in it, with
+a hash of the entry, so it asks again after the entry's text, its place or
+`CODEX_HOME` changes. A new `atc` release, a policy change and `atc add` change
+none of them. `atc guard`, `atc guard --install` and `atc doctor` read that file
+and warn when it holds no trust for the entry, trust for another text of it, or
+the hook or all hooks switched off, and when it cannot tell. They compare by the
+rule of Codex 0.153, so a recorded trust is no proof that a later Codex runs the
+hook, and they see no setting from a profile, a command line or an
+administrator. Where `~/.codex` is a link and `CODEX_HOME` is not set, they may
+say that they cannot tell although the hook is trusted. `/hooks` is what counts.
 
 **Reset.** `atc guard --reset`, from the Owner's terminal, is the one way to
 loosen the table. It refuses unless each entry is current or `absent`; refuses on
@@ -740,14 +756,17 @@ every other key. It reads neither the map nor the baseline, so it runs without
 a workspace and off `main`, and it reads both files before it writes one: a
 file it cannot read stops it with `SETTINGS_INVALID` and neither changes. The
 baseline and `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR` stay, and it names
-them (`WORKFLOW.md` § Leaving).
+them (`WORKFLOW.md` § Leaving). Codex keeps trust by place, so the user's hooks
+behind the entry have to be trusted again; the command says how many.
 
 **Agents.** The workspace policy denies agents `atc guard --install`,
 `--reset` and `--uninstall`, `atc hook --workspace`, `atc init --force` and `uv tool
 install`/`upgrade`/`uninstall`, so they run from the Owner's terminal, which
 no hook sees. `atc guard` without an option reports the entries, the
-baseline, whether the table composes, what is retained and a missing working
-directory setting, and writes nothing; `atc doctor` prints the same lines.
+baseline, whether the table composes, what is retained, a missing working
+directory setting on a host with Claude Code, a Codex entry without
+recorded trust and a host with neither tool, and writes nothing;
+`atc doctor` prints the same lines.
 
 **Matching uv.** uv's options before the subcommand are dropped, with the
 value of those that take one, so `uv --quiet tool install x` matches
