@@ -1,0 +1,39 @@
+name: published install
+
+# Installs a published release from PyPI as its own README.md says and takes a first task through it
+# (docs/development/TESTING.md § The published install). Started by hand only.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published version to test, such as 1.0.0
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # Above the sum of the steps' limits in the script, which writes the summary after the last step.
+    timeout-minutes: 90
+    steps:
+      # The script of the selected branch; the tags hold the documents of the version under test.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      # The folder's name is short: `atc` refuses a temporary root, `h/.atc/tmp` in it, of over 40 characters.
+      - name: from the README's installation to a first closed task, and out again
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 adapters/python/scripts/published_install.py -- "$VERSION" "$RUNNER_TEMP/i"

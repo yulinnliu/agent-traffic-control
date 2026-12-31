@@ -59,6 +59,7 @@ Exit codes, `--json`, output and naming: `shared/conformance/CLI.md`.
 | `hook` | `pretooluse_hook.py` | `--workspace MAP --home DIR --atc-home DIR`: the engine a harness's PreToolUse entry calls | `docs/ENFORCEMENT.md` § PreToolUse hook |
 | | `integration_verify.py` | the verifier `atc integrate` runs in a candidate of this checkout (root `AGENTS.md` § Integration verification) | |
 | | `build_testkit_release.py` | builds the `atc-testkit` wheel and digest record for consuming projects | |
+| | `published_install.py` | `VERSION FOLDER [--atc PROGRAM]`: installs a published release as its README says and takes a first task through it | `docs/development/TESTING.md` § The published install |
 | | `select_tests.py` | the test files a change can affect: a count and one reason per path, each file's cause with `--explain`, a JSON array with `--json` (§ Selected tests) | |
 
 ### atc-maintain
@@ -87,8 +88,8 @@ byte-for-byte copy of `shared/policies/schemas/` that `test_packaged_schemas.py`
 holds equal, ship in the `atc` wheel. `scripts/` holds this repository's own
 tools, which the wheel leaves out: the integration verifier
 (`integration_verify.py` and the argv file `AGENTS.md` names), the test
-selector `select_tests.py`, `import_cycles.py`, which the lint stage runs, and
-`build_testkit_release.py`.
+selector `select_tests.py`, `import_cycles.py`, which the lint stage runs,
+`build_testkit_release.py` and `published_install.py`.
 
 ### validate
 

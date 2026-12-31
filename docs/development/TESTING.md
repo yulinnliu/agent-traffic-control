@@ -1,8 +1,8 @@
 # Testing this repository
 
 How a maintainer's change to this repository is verified: the integration
-verifier of the workspace root, and the scripts that run the adapter's own
-suite. The commands that select and run the suite, and the rules of the
+verifier of the workspace root, the test of a published install, and the
+scripts that run the adapter's own suite. The commands that select and run the suite, and the rules of the
 selection, are `adapters/python/README.md` § Selected tests. A project's
 verifier and the testkit's behaviour are the user-facing `docs/TESTKIT.md`.
 
@@ -60,6 +60,40 @@ rules bind it as they bind a project's verifier.
   fork's only after the Owner approves it. A pull request's run tests that
   pull request merged into `main` as it then was, so it is no evidence for
   `main`.
+
+## The published install
+
+`.github/workflows/published-install.yml` tests a release as a new user meets
+it, on GitHub's Linux and macOS machines. The Owner starts it by hand with the
+version, after PyPI holds it (`docs/development/RELEASING.md` § After
+integration); nothing else starts it. Its token is read-only and it holds no
+secret.
+
+- It runs `adapters/python/scripts/published_install.py` of the selected
+  branch. The commands come from `README.md`, `docs/TESTKIT.md` § A minimal
+  project and `docs/WORKFLOW.md` § Leaving at the tag of the version, so a
+  wrong or missing command there fails its step, and so does a command of the
+  README's installation or first task that the script does not run.
+- The path: clone and install, `atc init`, `atc guard --install`, the minimal
+  project with a bare repository on the same machine as its remote, `atc add`,
+  `atc doctor`, one task from `atc task create` to `atc push`, then the
+  leaving steps.
+- The hook gets tool calls of Claude Code and Codex on standard input, by the
+  command the agent's settings file holds. No agent runs: a session needs a
+  login.
+- A command gets a home directory of its own and no variable of the CI
+  service, so `atc` runs as on a user's machine. `atc` reads the agent from the
+  environment, so an agent's command gets that agent's variables and the
+  Owner's none.
+- Each step has a time limit, their sum below the job's, and prints one
+  `RESULT` line. A failed step skips only the steps that need it; the job's
+  summary lists them all, with a line for each thing done otherwise than the
+  documents say.
+- `--atc <program>` tries a change of the script on any machine: it takes an
+  `atc` already present and leaves the install and its removal out. The folder
+  is new or empty, with a short path, outside every repository.
+
+A pass on macOS is a result for that version; CI does not run the test suite there.
 
 ## check.ps1
 

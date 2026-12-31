@@ -186,6 +186,11 @@ integrated:
    first when its version is new, then `agent-traffic-control`. A PyPI
    upload cannot be replaced or repeated: a wrong one is yanked on PyPI and
    fixed by the next version.
+6. Dispatch `.github/workflows/published-install.yml` on `main` with the
+   version. It installs the release from PyPI on Linux and macOS as the
+   README at its tag says, and takes a first task through it
+   (`docs/development/TESTING.md` § The published install). It stops nothing: the release is
+   out, and what fails is fixed by a task for the next version.
 
 Each project follows the release through its own task: `atc sync <project>`
 moves its pin, and upgrading its vendored testkit is

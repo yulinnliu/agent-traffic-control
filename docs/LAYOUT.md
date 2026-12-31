@@ -61,8 +61,8 @@ Operational description of the tree; governance semantics live under
   of work its coordinator integrates (`docs/WORKFLOW.md` § 5).
 - `CONTRIBUTING.md` — what an outside contributor sends and what happens to
   it.
-- `.github/` — the workflows (`validate.yml`, `pages.yml`, `publish.yml`), the
-  issue form and the pull request template.
+- `.github/` — the workflows (`validate.yml`, `pages.yml`, `publish.yml`,
+  `published-install.yml`), the issue form and the pull request template.
 - `.claude-plugin/` — `marketplace.json` and `plugin.json`, which make this
   repository a Claude Code plugin marketplace whose one plugin,
   `hami-skills`, is the `hami-` managed copies under `.claude/skills/`
