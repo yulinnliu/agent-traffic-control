@@ -103,6 +103,9 @@ def _mkdir(sddl: str, python: Callable[..., None]) -> Callable[..., None]:
     kernel.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(SecurityAttributes)]
     convert = security.ConvertStringSecurityDescriptorToSecurityDescriptorW
     convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    # Raises the error `os.mkdir` raises, by the same function: Python words the system's message in its own way.
+    fail = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object, ctypes.c_int, ctypes.py_object)(
+        ("PyErr_SetExcFromWindowsErrWithFilenameObject", ctypes.pythonapi))
 
     def mkdir(path, mode=0o777, *, dir_fd=None):
         name = os.fsdecode(path)
@@ -117,7 +120,7 @@ def _mkdir(sddl: str, python: Callable[..., None]) -> Callable[..., None]:
         finally:
             kernel.LocalFree(pointer)
         if code:
-            raise OSError(None, ctypes.FormatError(code).strip(), os.fspath(path), code)
+            fail(OSError, code, os.fspath(path))
         return None
 
     return mkdir

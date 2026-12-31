@@ -461,7 +461,10 @@ def test_a_token_that_cannot_be_read_leaves_os_mkdir(monkeypatch) -> None:
 @pytest.mark.integration
 @pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
 @pytest.mark.parametrize("kind", [str, Path, os.fsencode])
-def test_the_replacement_fails_as_pythons_own(tmp_path: Path, kind) -> None:
+def test_the_replacement_fails_as_pythons_own(tmp_path: Path, kind, monkeypatch) -> None:
+    """In every language of Windows: `ctypes` keeps the full stop of an English message, which Python drops."""
+    import ctypes
+    monkeypatch.setattr(ctypes, "FormatError", lambda _code=None: "It is there already. ")
     user, = private_directory._token_sids(private_directory.TOKEN_USER)
     replacement = private_directory._mkdir(private_directory.descriptor(user, SANDBOX), os.mkdir)
     (tmp_path / "there").mkdir()
