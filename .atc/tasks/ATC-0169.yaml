@@ -1,0 +1,24 @@
+task_id: ATC-0169
+title: Make the hook and the tests work for a Codex user, and say so when they do not
+repository: yulinnliu/agent-traffic-control
+base_sha: 41f24eb6a4e50133b21b99354add95dd1fcbf61d
+scope: 'An install test of 1.0.0 with Codex as the only agent on Windows found that the published documents alone do not take that user to a first finished task, and that the hook can be off while `atc guard` and `atc doctor` report no problem. In scope: - Trust: Codex runs a hook only after the user trusted it, keeps that trust in `config.toml` under the settings file''s path and the entry''s position, and `codex exec` skips an untrusted hook without a word. `atc guard`, `atc guard --install` and `atc doctor` say so when the entry of `atc` is not trusted, as far as it can be read. - Position: `atc guard --install` keeps the place of an entry that exists, so that a second install loses neither its own trust nor that of the user''s other hooks. What `--uninstall` does to the hooks behind the entry is said or avoided. - Tests in Codex''s Windows sandbox that needs no administrator: `atc test` fails there when pytest lists its own temporary folder. Find the cause, then fix it, or state what
+  does not work and what the user does instead. - Documents: the README''s installation and what it guarantees, `docs/ENFORCEMENT.md` and `docs/WORKFLOW.md` say the trust step, when it is needed again, and which writable folders and which approval a Codex writer needs. - A host without Claude Code gets no Claude Code entry and no environment variable of it, as a host without Codex already gets none for Codex. Out of scope: Codex''s administrator sandbox, its desktop app and IDE extensions, and Linux and macOS.'
+tests: standard
+governance_source: yulinnliu/agent-traffic-control
+governance_revision: 41f24eb6a4e50133b21b99354add95dd1fcbf61d
+branch: claude+ATC-0169
+authority:
+  edit: true
+  commit: true
+  push_topic: false
+  integrate_main: false
+  push_main: false
+  deploy: false
+decisions:
+- 'Owner 2026-12-31, on the proposal of two tasks, this one and an install test on Linux and macOS: 「兩個都開」'
+- 'Design first: the cause of the test failure, how the trust is read and reported, and the choices for the Owner.'
+- 'Owner 2026-12-31, design choice 1, tests in Codex''s Windows sandbox: 「修 atc-testkit（建議）」'
+- 'Owner 2026-12-31, design choice 2, an untrusted hook in atc guard and atc doctor: 「警告（建議）」'
+- 'Owner 2026-12-31, design choice 3, folders a Codex writer''s sandbox may write outside the workspace: 「只開四個（建議）」: tmp, cache, run and reports of the ATC home'
+- 'Owner 2026-12-31, on the probe results, replaces design choice 3: 「只開兩個」: a Codex writer''s sandbox may write tmp and run of the ATC home, and neither cache nor reports'
