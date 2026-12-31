@@ -10,6 +10,7 @@ enforcement files are `atc policy render`.
 from __future__ import annotations
 
 import argparse
+import copy
 import json
 import sys
 from pathlib import Path
@@ -18,8 +19,8 @@ import cli_conventions
 import generate_enforcement as ge
 import git_preflight as gp
 import hook_state
-from hook_report import (ENTRY_TOKENS, _table_of, compose, directory_warning, entries,
-                         groups, harnesses, report, settings_files, stop_of, table_refusal, warnings)
+from hook_report import (ENTRY_TOKENS, NAMES, _table_of, compose, directory_warning, entries, groups, harnesses,
+                         presence_warning, report, settings_files, stop_of, table_refusal, warnings)
 from pretooluse_hook import MAINTAIN
 import workspace_files
 
@@ -31,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
         "Check the PreToolUse hook: its harness entries, its baseline, and whether its table composes.",
         "The hook composes its table from the workspace map and each repository's main and caches it; a\n"
         "composition only tightens the baseline. --install (once per host) writes the baseline and the hook\n"
-        "entries of ~/.claude/settings.json and, on a host with Codex, ~/.codex/hooks.json (in the folder\n"
+        "entries of ~/.claude/settings.json and ~/.codex/hooks.json, each on a host with that tool (in the folder\n"
         "CLAUDE_CONFIG_DIR or CODEX_HOME names, when set), and in Claude Code's file the setting with which a cd lasts for one\n"
         f"call, {MAINTAIN}=1. --reset replaces the baseline with the\n"
         "current inputs after listing what it drops: the one way to loosen the table. --uninstall removes the\n"
@@ -123,7 +124,7 @@ def check(workspace: Path, home: Path, atc_home: Path, as_json: bool, root: Path
         print(json.dumps({"verdict": "CURRENT", **found}, indent=2))
     else:
         print("CURRENT guard")
-        for line in [*warnings(found), *filter(None, [directory_warning(found)])]:
+        for line in [*warnings(found), *filter(None, [presence_warning(found), directory_warning(found)])]:
             print(f"  WARN {line}")
     return cli_conventions.OK
 
@@ -158,6 +159,13 @@ def with_settings(table: dict, workspace: Path, home: Path) -> dict:
                                                           if path not in table["protected"])]}
 
 
+def moved_line(moved: int | None, path: Path) -> list[str]:
+    if not moved:
+        return []
+    return [f"  WARN {moved} of your own hooks in {path} changed place, and Codex keeps trust by place: open codex, "
+            "run /hooks and trust them again"]
+
+
 def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     result = _composed(workspace, home, atc_home, as_json, "--install")
     if isinstance(result, int):
@@ -184,14 +192,18 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
     finally:
         lock.release()
     installed = {}
-    environment: dict = {}
+    environment: dict = {"path": None, "added": {}}
+    moved: int | None = None
     wanted = groups(workspace, home, atc_home)
     here = harnesses(home)
     for harness, path in settings_files(home).items():
         if harness not in here:
             continue
         try:
+            before_write = ge._settings(path)
             added = ge.install_hook(path, wanted[harness], {MAINTAIN: "1"} if harness == "claude" else None)
+            if harness == "codex":
+                moved = ge.moved_hooks(before_write, ge._settings(path))
         except (OSError, ValueError) as exc:
             return cli_conventions.refuse(cli_conventions.after_change(cli_conventions.Refusal(
                 "INSTALL_FAILED", f"{path}: {exc}", "fix the settings file, then run it again",
@@ -201,14 +213,13 @@ def install(workspace: Path, home: Path, atc_home: Path, as_json: bool) -> int:
             environment = {"path": str(path), "added": added}
     if as_json:
         print(json.dumps({"verdict": "INSTALLED", "baseline_path": str(paths["baseline"]), "settings": installed,
-                          "environment": environment, "inputs": result.get("inputs")}, indent=2))
+                          "environment": environment, "moved_hooks": moved, "inputs": result.get("inputs")}, indent=2))
     else:
-        print(f"INSTALLED guard (baseline and {len(installed)} hook entries; Codex asks to trust the hook once in "
-              "/hooks)" if "codex" in installed else "INSTALLED guard (baseline and 1 hook entry)")
-        print(*(f"  {harness} {path}" for harness, path in installed.items()), sep="\n")
-        if "codex" not in installed:
-            print("  no Codex on this host, so nothing is written for it; after installing Codex, run atc guard "
-                  "--install again")
+        print(f"INSTALLED guard (baseline and {len(installed)} hook {'entry' if len(installed) == 1 else 'entries'})",
+              *(f"  {harness} {path}" for harness, path in installed.items()),
+              *moved_line(moved, settings_files(home)["codex"]),
+              *(f"  no {name} on this host, so nothing is written for it; after installing {name}, run atc guard "
+                "--install again" for harness, name in NAMES.items() if harness not in installed), sep="\n")
         for name, value in environment["added"].items():
             print(f"  env {name}={value} {environment['path']}")
         print(*result["lines"], sep="\n")
@@ -219,6 +230,7 @@ def uninstall(home: Path, atc_home: Path, as_json: bool) -> int:
     """Remove the hook's entries from both settings files. Neither the map nor the baseline is read, so that it works in
     a workspace that is broken or gone; both files are read before one is written."""
     found: dict[str, tuple[Path, dict]] = {}
+    moved: int | None = None
     keeps = []
     directory = atc_home / hook_state.ENFORCEMENT
     if any(directory.glob("baseline-*.json")):
@@ -226,6 +238,7 @@ def uninstall(home: Path, atc_home: Path, as_json: bool) -> int:
     for harness, path in settings_files(home).items():
         try:
             doc = ge._settings(path)
+            before = copy.deepcopy(doc)
             removed = ge.without_hook(doc)
             named = harness == "claude" and MAINTAIN in (doc.get("env") or {})
         except (OSError, ValueError, TypeError) as exc:
@@ -234,6 +247,8 @@ def uninstall(home: Path, atc_home: Path, as_json: bool) -> int:
                            "fix the file's JSON, then run atc guard --uninstall again", as_json)
         if removed:
             found[harness] = path, doc
+            if harness == "codex":
+                moved = ge.moved_hooks(before, doc)
         if named:
             keeps.append(f"{MAINTAIN} in {path}")
     written: dict[str, str] = {}
@@ -246,10 +261,11 @@ def uninstall(home: Path, atc_home: Path, as_json: bool) -> int:
                 cli_conventions.ERROR), list(written.values())), as_json)
         written[harness] = str(path)
     if as_json:
-        print(json.dumps({"verdict": "UNINSTALLED", "settings": written, "keeps": keeps}, indent=2))
+        print(json.dumps({"verdict": "UNINSTALLED", "settings": written, "moved_hooks": moved, "keeps": keeps}, indent=2))
     else:
         print(f"UNINSTALLED guard ({len(written)} hook entries removed)",
-              *(f"  {harness} {path}" for harness, path in written.items()), *(f"  kept {what}" for what in keeps),
+              *(f"  {harness} {path}" for harness, path in written.items()),
+              *moved_line(moved, settings_files(home)["codex"]), *(f"  kept {what}" for what in keeps),
               sep="\n")
     return cli_conventions.OK
 

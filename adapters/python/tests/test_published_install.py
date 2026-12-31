@@ -64,6 +64,10 @@ def test_the_workflow_pins_the_actions_validate_pins():
     assert uses["published-install.yml"] <= uses["validate.yml"]
 
 
+def test_the_home_stands_for_a_machine_with_both_agents(install: Install):
+    assert sorted(path.name for path in install.home.iterdir() if path.name.startswith(".")) == [".claude", ".codex"]
+
+
 def test_the_commands_are_the_documents(install: Install, monkeypatch: pytest.MonkeyPatch):
     ran = []
     monkeypatch.setattr(install, "run", lambda command, *_, **__: ran.append(command) or "atc 1.0.0 (x)")

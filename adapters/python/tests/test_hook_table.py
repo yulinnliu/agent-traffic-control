@@ -95,8 +95,9 @@ def built_projects(built: Path) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _host_has_codex(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A test here finds Codex whatever the host has installed; a test without Codex supplies that."""
+def _host_has_both(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test here finds Claude Code and Codex whatever the host has installed; a test without one supplies that."""
+    monkeypatch.setattr(hook_report, "claude_on_path", lambda: True)
     monkeypatch.setattr(hook_report, "codex_on_path", lambda: True)
 
 
@@ -981,12 +982,135 @@ def test_a_host_without_any_entry_and_without_codex_reads_not_initialized(worksp
 @pytest.mark.parametrize("environ, folder, on_path, present", [
     ({}, False, False, False), ({}, True, False, True), ({}, False, True, True),
     ({"CODEX_HOME": "elsewhere"}, False, False, True), ({"CODEX_HOME": ""}, False, False, False)])
-def test_codex_is_present_by_its_home_folder_its_variable_or_its_command(home, monkeypatch, environ, folder, on_path,
-                                                                        present):
-    monkeypatch.setattr(hook_report, "codex_on_path", lambda: on_path)
+@pytest.mark.parametrize("harness, variable", [("claude", "CLAUDE_CONFIG_DIR"), ("codex", "CODEX_HOME")])
+def test_a_harness_is_present_by_its_home_folder_its_variable_or_its_command(
+        home, monkeypatch, harness, variable, environ, folder, on_path, present):
+    monkeypatch.setattr(hook_report, f"{harness}_on_path", lambda: on_path)
     if folder:
-        (home / ".codex").mkdir()
-    assert hook_report.codex_present(home, environ) is present
+        (home / f".{harness}").mkdir()
+    environ = {variable: value for value in environ.values()}
+    assert getattr(hook_report, f"{harness}_present")(home, environ) is present
+
+
+def without(monkeypatch, *harnesses: str) -> None:
+    for harness in harnesses:
+        monkeypatch.setattr(hook_report, f"{harness}_on_path", lambda: False)
+
+
+def test_a_host_without_claude_code_gets_nothing_of_it_until_it_has_it(workspace, home, monkeypatch, capsys):
+    without(monkeypatch, "claude")
+    assert install(workspace, home) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("INSTALLED guard (baseline and 1 hook entry)\n") and SETTING not in out
+    assert ("no Claude Code on this host, so nothing is written for it; after installing Claude Code, run atc guard "
+            "--install again\n") in out
+    assert install(workspace, home, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("guard --install", result)
+    assert result["environment"] == {"path": None, "added": {}}
+    assert result["settings"] == {"codex": str(home / ".codex" / "hooks.json")}
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    assert SETTING not in capsys.readouterr().out
+    assert guard.main(["--json"], root=workspace.parent, home=home) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["entries"] == {"claude": "absent", "codex": "current"} and result["working_directory"] is None
+    lines = {c.name: c for c in doctor.hook_checks(workspace, home)}
+    assert (lines["pretooluse entries"].status, lines["pretooluse entries"].detail) == (
+        "READY", "codex entry current; no Claude Code on this host")
+    assert "pretooluse working directory" not in lines
+    assert uninstall(home) == 0
+    assert not (home / ".claude").exists()
+    assert install(workspace, home) == 0
+    (home / ".claude").mkdir()
+    capsys.readouterr()
+    assert guard.main([], root=workspace.parent, home=home) == 1
+    assert "STOP ENTRY_MISSING: the claude hook entry" in capsys.readouterr().err
+    assert install(workspace, home) == 0
+    assert claude_env(home) == {SETTING: "1"}
+
+
+def test_a_host_with_neither_gets_the_baseline_and_a_warning(workspace, home, monkeypatch, capsys):
+    without(monkeypatch, "claude", "codex")
+    assert [c.status for c in doctor.hook_checks(workspace, home)] == ["NOT_INITIALIZED"]
+    assert guard.main([], root=workspace.parent, home=home) == 1
+    assert "STOP BASELINE_MISSING" in capsys.readouterr().err
+    assert install(workspace, home) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == "INSTALLED guard (baseline and 0 hook entries)"
+    assert [line.split(",")[0] for line in lines[1:3]] == ["  no Claude Code on this host", "  no Codex on this host"]
+    assert paths(workspace, home)["baseline"].is_file()
+    assert install(workspace, home, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    json_fields.held("guard --install", result)
+    assert (result["settings"], result["moved_hooks"]) == ({}, None)
+    warning = ("no Claude Code and no Codex on this host, so no session is checked; after installing one, run atc guard "
+               "--install")
+    assert guard.main([], root=workspace.parent, home=home) == 0
+    assert capsys.readouterr().out == f"CURRENT guard\n  WARN {warning}\n"
+    line = {c.name: c for c in doctor.hook_checks(workspace, home)}["pretooluse entries"]
+    assert (line.status, line.detail) == ("WARN", warning)
+    assert uninstall(home, "--json") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert (result["settings"], result["moved_hooks"]) == ({}, None)
+    assert not (home / ".claude").exists() and not (home / ".codex").exists()
+
+
+# the entry's place
+
+
+def entry(command: str, *more: str) -> dict:
+    return {"matcher": "Bash", "hooks": [{"type": "command", "command": name} for name in (command, *more)]}
+
+
+OLD = "atc hook --harness codex"
+NEW = ge.hook_group("codex", "atc hook --harness codex --workspace w")
+
+
+@pytest.mark.parametrize("before, after, moved", [
+    ([], [NEW], 0),
+    ([entry("a"), entry("b")], [entry("a"), entry("b"), NEW], 0),
+    ([entry("a"), NEW, entry("b")], [entry("a"), NEW, entry("b")], 0),
+    ([entry("a"), entry(OLD), entry("b")], [entry("a"), NEW, entry("b")], 0),
+    ([entry("a"), entry(OLD), entry("b"), NEW, entry("c"), entry("c")],
+     [entry("a"), NEW, entry("b"), entry("c"), entry("c")], 2),
+    ([entry(OLD, "a", "b"), entry("c")], [entry("a", "b"), entry("c"), NEW], 2),
+    ([entry("a", OLD), entry("c")], [entry("a"), entry("c"), NEW], 0),
+], ids=["no file entry", "none of atc", "current", "outdated", "two", "before the user's", "behind the user's"])
+def test_install_keeps_the_entrys_place(tmp_path, before, after, moved):
+    path = tmp_path / "hooks.json"
+    path.write_text(json.dumps({"hooks": {"PreToolUse": before}}), encoding="utf-8")
+    was = ge._settings(path)
+    ge.install_hook(path, NEW)
+    assert ge._settings(path)["hooks"]["PreToolUse"] == after
+    assert ge.moved_hooks(was, ge._settings(path)) == moved
+    written = path.read_bytes()
+    ge.install_hook(path, NEW)
+    assert path.read_bytes() == written
+
+
+@pytest.mark.parametrize("own, count", [("before", 0), ("behind", 1)])
+def test_guard_says_when_the_users_codex_hooks_changed_place(workspace, home, capsys, own, count):
+    codex = files_of(home)["codex"]
+    said = (f"  WARN 1 of your own hooks in {codex} changed place, and Codex keeps trust by place: open codex, run "
+            "/hooks and trust them again")
+
+    def arrange(*entries: dict) -> None:
+        codex.write_text(json.dumps({"hooks": {"PreToolUse": list(entries)}}), encoding="utf-8")
+        capsys.readouterr()
+
+    assert install(workspace, home) == 0
+    [managed] = json.loads(codex.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    mine = entry("mine")
+    for args in ([], ["--json"]):
+        arrange(*((mine, managed) if own == "before" else (managed, mine)))
+        assert uninstall(home, *args) == 0
+        out = capsys.readouterr().out
+        assert json.loads(out)["moved_hooks"] == count if args else (said in out.splitlines()) is bool(count)
+        arrange(*((managed, mine, managed) if own == "before" else (managed, managed, mine)))
+        assert install(workspace, home, *args) == 0
+        out = capsys.readouterr().out
+        # the second entry of atc goes, so only a hook behind it moves
+        assert json.loads(out)["moved_hooks"] == count if args else (said in out.splitlines()) is bool(count)
 
 
 SETTING = "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"

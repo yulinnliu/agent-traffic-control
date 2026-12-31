@@ -487,17 +487,17 @@ def _settings(path: Path) -> dict:
     return doc
 
 
-def _unmanaged(doc: dict) -> tuple[list, bool]:
-    """The PreToolUse entries of the settings ``doc`` without the hooks that run the engine, and whether there was one.
-    The user's hooks of the same entry stay; an entry left without hooks goes. ValueError when a part it reads has
-    another type."""
+def _unmanaged(doc: dict) -> tuple[list, bool, int | None]:
+    """The PreToolUse entries of the settings ``doc`` without the hooks that run the engine, whether there was one, and
+    the place among the entries that stay of the first entry removed whole (None without one). The user's hooks of the
+    same entry stay; an entry left without hooks goes. ValueError when a part it reads has another type."""
     hooks = {} if doc.get("hooks") is None else doc["hooks"]
     if not isinstance(hooks, dict):
         raise ValueError("hooks is not a JSON object")
     entries = [] if hooks.get("PreToolUse") is None else hooks["PreToolUse"]
     if not isinstance(entries, list):
         raise ValueError("hooks.PreToolUse is not a list")
-    kept, removed = [], False
+    kept, removed, place = [], False, None
     for entry in entries:
         items = entry.get("hooks", []) if isinstance(entry, dict) else None
         if not isinstance(items, list):
@@ -509,13 +509,28 @@ def _unmanaged(doc: dict) -> tuple[list, bool]:
         removed = True
         if others:
             kept.append({**entry, "hooks": others})
-    return kept, removed
+        elif place is None:
+            place = len(kept)
+    return kept, removed, place
+
+
+def _own_hooks(doc: dict) -> list[tuple[int, int]]:
+    """The place of each PreToolUse hook of the user's: its entry and its position in it."""
+    entries = (doc.get("hooks") or {}).get("PreToolUse") or []
+    return [(index, position) for index, entry in enumerate(entries)
+            for position, hook in enumerate(entry.get("hooks", [])) if not _managed(hook)]
+
+
+def moved_hooks(before: dict, after: dict) -> int:
+    """How many of the user's PreToolUse hooks have another place in the settings ``after`` than in ``before``. The
+    change between the two keeps their order, so they are compared one by one."""
+    return sum(old != new for old, new in zip(_own_hooks(before), _own_hooks(after), strict=True))
 
 
 def without_hook(doc: dict) -> bool:
     """Take every hook that runs the engine out of the settings ``doc``, and say whether there was one (`_unmanaged`).
     Every other key stays; a `PreToolUse` and a `hooks` this leaves empty go."""
-    kept, removed = _unmanaged(doc)
+    kept, removed, _ = _unmanaged(doc)
     if removed:
         doc["hooks"]["PreToolUse"] = kept
         if not kept:
@@ -531,8 +546,9 @@ def write_settings(path: Path, doc: dict) -> None:
 
 
 def install_hook(path: Path, group: dict, env: dict[str, str] | None = None) -> dict[str, str]:
-    """Replace every PreToolUse entry running the engine with `group`, add each name of `env` the file's `env`
-    lacks, keep the rest; the names added, with their values."""
+    """Replace every PreToolUse entry running the engine with `group`, at the place of the first one removed whole or
+    else at the end; add each name of `env` the file's `env` lacks, keep the rest; the names added, with their
+    values."""
     doc = _settings(path)
     present = doc.get("env", {})
     if not isinstance(present, dict):
@@ -540,9 +556,10 @@ def install_hook(path: Path, group: dict, env: dict[str, str] | None = None) -> 
     added = {name: value for name, value in (env or {}).items() if name not in present}
     if added:
         doc["env"] = {**present, **added}
-    kept, _ = _unmanaged(doc)
+    kept, _, place = _unmanaged(doc)
+    kept.insert(len(kept) if place is None else place, group)
     doc["hooks"] = doc.get("hooks") or {}
-    doc["hooks"]["PreToolUse"] = [*kept, group]
+    doc["hooks"]["PreToolUse"] = kept
     write_settings(path, doc)
     return added
 

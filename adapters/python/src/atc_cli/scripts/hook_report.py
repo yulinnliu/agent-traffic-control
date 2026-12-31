@@ -18,7 +18,8 @@ from pretooluse_hook import MAINTAIN, returns
 
 INSTALL_HINT = "from the Owner's own terminal: atc guard --install"
 RESET_HINT = "from the Owner's own terminal: atc guard --reset"
-HARNESSES = ("claude", "codex")
+NAMES = {"claude": "Claude Code", "codex": "Codex"}
+HARNESSES = tuple(NAMES)
 
 
 def settings_files(home: Path, environ: Mapping[str, str] | None = None) -> dict[str, Path]:
@@ -33,20 +34,31 @@ def settings_files(home: Path, environ: Mapping[str, str] | None = None) -> dict
             "codex": folder("CODEX_HOME", ".codex") / "hooks.json"}
 
 
+def claude_on_path() -> bool:
+    return shutil.which("claude") is not None
+
+
 def codex_on_path() -> bool:
     return shutil.which("codex") is not None
 
 
+def claude_present(home: Path, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether this host has Claude Code: `CLAUDE_CONFIG_DIR` names a folder, `~/.claude` is one, or `claude` is on
+    PATH. Any one counts, so that a doubt writes the hook."""
+    environ = os.environ if environ is None else environ
+    return bool(environ.get("CLAUDE_CONFIG_DIR")) or (home / ".claude").is_dir() or claude_on_path()
+
+
 def codex_present(home: Path, environ: Mapping[str, str] | None = None) -> bool:
-    """Whether this host has Codex: `CODEX_HOME` names a folder, `~/.codex` is one, or `codex` is on PATH. Any one
-    counts, so that a doubt writes the hook."""
+    """Whether this host has Codex, by the same rule: `CODEX_HOME`, `~/.codex` or `codex` on PATH."""
     environ = os.environ if environ is None else environ
     return bool(environ.get("CODEX_HOME")) or (home / ".codex").is_dir() or codex_on_path()
 
 
 def harnesses(home: Path) -> tuple[str, ...]:
-    """The harnesses of this host, the ones that hold a hook entry."""
-    return HARNESSES if codex_present(home) else ("claude",)
+    """The harnesses of this host, the ones that hold a hook entry; none on a host with neither."""
+    present = {"claude": claude_present, "codex": codex_present}
+    return tuple(harness for harness in HARNESSES if present[harness](home))
 
 
 def groups(workspace: Path, home: Path, atc_home: Path) -> dict[str, dict]:
@@ -102,8 +114,9 @@ def report(workspace: Path, home: Path, atc_home: Path) -> dict:
     """What `atc guard` and `atc doctor` report; composes in memory and writes nothing."""
     paths = hook_state.state_paths(atc_home, workspace)
     found: dict = {"entries": entries(workspace, home, atc_home),
-                   "settings": {harness: str(path) for harness, path in settings_files(home).items()},
-                   "working_directory": working_directory(settings_files(home)["claude"])}
+                   "settings": {harness: str(path) for harness, path in settings_files(home).items()}}
+    found["working_directory"] = (None if found["entries"]["claude"] == "absent"
+                                  else working_directory(settings_files(home)["claude"]))
     try:
         baseline = hook_state.read_baseline(paths["baseline"])
         found["baseline"] = {"status": "READY", "written_by": baseline.get("written_by"), "at": baseline.get("at")}
@@ -141,6 +154,13 @@ def stop_of(found: dict) -> cli_conventions.Refusal | None:
         return table_refusal(found["table"]["reason"], found["table"]["detail"],
                              "fix the input it names; every session is blocked until then")
     return None
+
+
+def presence_warning(found: dict) -> str | None:
+    if any(state != "absent" for state in found["entries"].values()):
+        return None
+    return ("no Claude Code and no Codex on this host, so no session is checked; after installing one, run atc guard "
+            "--install")
 
 
 def directory_warning(found: dict) -> str | None:

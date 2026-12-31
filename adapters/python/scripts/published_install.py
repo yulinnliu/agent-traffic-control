@@ -111,7 +111,7 @@ class Install:
     def environment(self) -> dict[str, str]:
         env = {name: os.environ[name] for name in KEPT if name in os.environ}
         temporary = self.folder / "t"
-        for path in (self.home, self.bin, temporary, self.home / ".codex"):
+        for path in (self.home, self.bin, temporary, *(self.home / f".{agent}" for agent in AGENTS)):
             path.mkdir(parents=True)
         # Set only where the machine sets it: a Linux session has none, and the hook reads it.
         env |= {name: str(temporary) for name in ("TMPDIR", "TEMP", "TMP") if name in os.environ}
@@ -199,7 +199,8 @@ class Install:
         self.git(self.workspace, "push", "-q", "--tags", str(mirror), "main")
         self.git(self.workspace, "remote", "set-url", "origin", str(mirror))
         self.git(self.workspace, "fetch", "-q", "origin")
-        self.differs("~/.codex is an empty folder made beforehand: it stands for an installed Codex")
+        self.differs("~/.claude and ~/.codex are empty folders made beforehand: they stand for an installed Claude Code "
+                     "and an installed Codex")
         self.run(self.read(r"atc guard --install"), self.workspace)
 
     def set_up(self) -> None:

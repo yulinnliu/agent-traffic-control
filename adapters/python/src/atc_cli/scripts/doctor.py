@@ -287,6 +287,17 @@ def write_roots_check(write_roots: list[str], reports: Path) -> Check:
                  "workspace.yaml (workspace.yaml.example shows it), then the Owner runs atc guard --reset")
 
 
+def entries_check(entries: dict[str, str], names: dict[str, str], without: str | None) -> Check:
+    """The line of a host whose entries are each `current` or `absent`; ``without`` is the warning of one that has
+    neither harness."""
+    if without:
+        return Check("pretooluse entries", "WARN", without)
+    here = [harness for harness in names if entries[harness] == "current"]
+    gone = [f"; no {name} on this host" for harness, name in names.items() if harness not in here]
+    return Check("pretooluse entries", "READY",
+                 f"{' and '.join(here)} {'entries' if len(here) > 1 else 'entry'} current{''.join(gone)}")
+
+
 def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     """The PreToolUse hook: its entries, its baseline, whether its table composes, what the baseline keeps
     (docs/ENFORCEMENT.md § PreToolUse hook). Composes in memory; writes nothing."""
@@ -300,8 +311,7 @@ def hook_checks(workspace_file: Path, home: Path | None = None) -> list[Check]:
     bad = {h: s for h, s in entries.items() if s not in ("current", "absent")}
     checks = [Check("pretooluse entries", "ERROR", "; ".join(
         f"{hook_report.ENTRY_TOKENS[s]}: the {h} entry in {found['settings'][h]} is {s}" for h, s in bad.items()) + f"; {hook_report.INSTALL_HINT}")
-              if bad else Check("pretooluse entries", "READY", "claude entry current; no Codex on this host"
-                                if entries["codex"] == "absent" else "claude and codex entries current")]
+              if bad else entries_check(entries, hook_report.NAMES, hook_report.presence_warning(found))]
     checks.append(Check("pretooluse baseline", "READY", f"written by {baseline['written_by']} at {baseline['at']}")
                   if baseline["status"] == "READY" else
                   Check("pretooluse baseline", "ERROR", f"{baseline['status']}: {baseline['detail']}"))
